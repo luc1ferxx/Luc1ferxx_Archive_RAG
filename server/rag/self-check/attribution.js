@@ -4,6 +4,7 @@ import {
   CHINESE_ATTRIBUTION_PREFIX_PATTERN,
   CHINESE_ATTRIBUTION_VERB_PATTERN,
   CHINESE_DOCUMENT_IDENTITY_PATTERN,
+  CJK_SENTENCE_SPLIT_SOURCE,
   DOCUMENT_ATTRIBUTION_PREPOSITIONS,
   DOCUMENT_ATTRIBUTION_VERBS,
   DOCUMENT_IDENTITY_TERMS,
@@ -325,13 +326,18 @@ export const getGroupDocumentAliases = (group = {}) =>
     )
   );
 
+const SUPPORT_SENTENCE_SPLIT_PATTERN = new RegExp(
+  `(?<=[.!?])\\s+|\\n+|${CJK_SENTENCE_SPLIT_SOURCE}`,
+  "g"
+);
+
 const splitSupportSentences = (text = "") =>
   memoizeInEvidenceContext(
     "splitSupportSentences",
     text,
     () =>
       text
-        .split(/(?<=[.!?。！？])\s+|\n+/g)
+        .split(SUPPORT_SENTENCE_SPLIT_PATTERN)
         .map((sentence) => sentence.trim())
         .filter(Boolean),
     copyArray

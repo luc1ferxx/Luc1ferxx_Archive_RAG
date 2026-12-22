@@ -113,9 +113,27 @@ export const MONTH_PATTERN =
   /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}(?:,\s*\d{4})?\b/gi;
 export const DATE_PATTERN = /\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b|\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b/g;
 export const CODE_PATTERN = /\b[A-Z0-9]{2,}(?:-[A-Z0-9]{1,})+\b/g;
-export const CLAIM_SPLIT_PATTERN = /(?<=[.!?。！？])\s+|[;；]+/gi;
-export const SOURCE_AFTER_PUNCTUATION_PATTERN =
-  /([.!?。！？])\s*((?:\[(?:source|来源)\s*\d+\]\s*)+)/gi;
+// A Latin terminator ends a sentence only before whitespace ("3.5", "v1.2").
+// 。！？ end one with or without it, as in the chunker (sentence-splitter.js).
+// What closes with the sentence stays with it: quotes and brackets (at most
+// three: an unbounded lookbehind is quadratic on a long run of them), Markdown
+// emphasis before whitespace ("**…。** "; before a word it opens the next
+// sentence), and a "[" that follows ("！[来源 1]！").
+const SENTENCE_CLOSERS = "\"')\\]}”’»」』）】》";
+const CJK_SENTENCE_END_SOURCE = `[。！？][${SENTENCE_CLOSERS}]{0,3}`;
+const EMPHASIS_MARK = "[*_~`]";
+const CLOSING_EMPHASIS_SOURCE = `${EMPHASIS_MARK}+(?=\\s|$)`;
+// Keep this alternative last: it can match nothing, and then hides a
+// separator that starts at the same place ("。但", "。；").
+export const CJK_SENTENCE_SPLIT_SOURCE = `(?<=${CJK_SENTENCE_END_SOURCE}(?:${CLOSING_EMPHASIS_SOURCE})?)(?![。！？${SENTENCE_CLOSERS}\\[]|${CLOSING_EMPHASIS_SOURCE})\\s*`;
+export const CLAIM_SPLIT_PATTERN = new RegExp(
+  `(?<=[.!?])\\s+|[;；]+|${CJK_SENTENCE_SPLIT_SOURCE}`,
+  "gi"
+);
+export const SOURCE_AFTER_PUNCTUATION_PATTERN = new RegExp(
+  `([.!?]|${CJK_SENTENCE_END_SOURCE}${EMPHASIS_MARK}*)\\s*((?:\\[(?:source|来源)\\s*\\d+\\]\\s*)+)`,
+  "gi"
+);
 // Protect the abbreviation in "No. 12" or "No. A-25", not a standalone
 // "No." followed by another sentence that has a citation of its own.
 export const DOTTED_ABBREVIATION_PATTERN =
@@ -191,8 +209,10 @@ export const REQUIRE_MODALITY_PATTERN =
 export const RECOMMEND_MODALITY_PATTERN = /\b(?:should|ought\s+to|recommended)\b/i;
 export const NEGATIVE_POLARITY_PATTERN =
   /(?:\b(?:no\s+longer|no|not|never|without|absent|missing|lacks?|cannot|can't|mustn't|needn't|shouldn't|isn't|aren't|wasn't|weren't|doesn't|don't|didn't|hasn't|haven't|hadn't)\b|不|未|无|禁止|不得|不能|不可|没有|缺少)/i;
-export const MODALITY_CLAUSE_SPLIT_PATTERN =
-  /(?<=[.!?。！？])\s+|\n+|[;；]+\s*|(?:[,，]\s*)?\b(?:but|however|whereas|while|whilst|yet)\b\s*|(?:[,，]\s*)?(?:而|但是?|然而|相比之下|相较之下)\s*/gi;
+export const MODALITY_CLAUSE_SPLIT_PATTERN = new RegExp(
+  `(?<=[.!?])\\s+|\\n+|[;；]+\\s*|(?:[,，]\\s*)?\\b(?:but|however|whereas|while|whilst|yet)\\b\\s*|(?:[,，]\\s*)?(?:而|但是?|然而|相比之下|相较之下)\\s*|${CJK_SENTENCE_SPLIT_SOURCE}`,
+  "gi"
+);
 export const MODALITY_CLAIM_TERMS = new Set([
   "allow",
   "allowed",
