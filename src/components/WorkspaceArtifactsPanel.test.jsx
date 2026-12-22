@@ -121,6 +121,8 @@ describe("WorkspaceArtifactsPanel", () => {
   });
 
   afterEach(() => {
+    // Vitest 4: restoreAllMocks only undoes vi.spyOn, so the module mocks are reset here.
+    vi.resetAllMocks();
     vi.restoreAllMocks();
   });
 
