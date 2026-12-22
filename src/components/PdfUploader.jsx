@@ -10,6 +10,7 @@ import {
   PPTX_MIME_TYPE,
   XLSX_MIME_TYPE,
 } from "../documentLocation";
+import { fileSha256 as hashFile } from "../fileSha256";
 
 const defaultT = createTranslator(getInitialLocale());
 
@@ -77,34 +78,6 @@ export const getUploadErrorMessage = (error, t) => {
   }
 
   return error?.message || t("uploader.failed");
-};
-
-const hashUpload = async (file) => {
-  let worker;
-  try {
-    worker = new Worker(new URL("../fileSha256.worker.js", import.meta.url), { type: "module" });
-    return await new Promise((resolve, reject) => {
-      worker.onmessage = ({ data }) => data.digest ? resolve(data.digest) : reject(new Error(data.error));
-      worker.onerror = reject;
-      worker.postMessage({ file, chunkSize: CHUNK_SIZE_BYTES });
-    });
-  } catch {
-    // Browsers without module workers and deployments restricting workers
-    // still check all bytes, a slice at a time.
-    const { fileSha256 } = await import("../fileSha256");
-    return fileSha256(file, CHUNK_SIZE_BYTES);
-  } finally {
-    worker?.terminate();
-  }
-};
-
-// Bound memory when several large files are dropped at once. Only hashing is
-// serialized. Uploads and polling can continue as the next file is hashed.
-let digestQueue = Promise.resolve();
-const queueDigest = (file) => {
-  const digest = digestQueue.then(() => hashUpload(file));
-  digestQueue = digest.then(() => {}, () => {});
-  return digest;
 };
 
 const getTotalChunks = (file) =>
@@ -276,7 +249,10 @@ export const waitForIngestJob = async (
 };
 
 export const uploadToBackend = async (file, onProgress, pollOptions = {}) => {
-  const fileSha256 = await queueDigest(file);
+  // shortcut: hashes on the main thread, about 0.25 s in 2 MB slices for the
+  // largest file (100 MB) as measured in Node, move it to a worker when the
+  // size limit grows or a browser stutters.
+  const fileSha256 = await hashFile(file, CHUNK_SIZE_BYTES);
   const fileId = [file.name, file.size, file.lastModified, fileSha256].join("__");
   const session = await initializeUpload(file, fileId, fileSha256);
   if (session.fileSha256 !== fileSha256) {

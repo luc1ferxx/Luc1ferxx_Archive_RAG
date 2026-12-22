@@ -282,29 +282,6 @@ describe("uploadToBackend", () => {
     }
   );
 
-  it("limits concurrent file hashing to one worker and releases it after each digest", async () => {
-    const digest = createHash("sha256").update("%PDF-1.4 small").digest("hex");
-    let workers = 0;
-    let peak = 0;
-    let starts = 0;
-    vi.stubGlobal("Worker", class {
-      postMessage() {
-        starts += 1;
-        workers += 1;
-        peak = Math.max(peak, workers);
-        queueMicrotask(() => this.onmessage({ data: { digest } }));
-      }
-      terminate() { workers -= 1; }
-    });
-    try {
-      mockChunkedUpload({ status: 201, data: document });
-      await Promise.all([uploadToBackend(file), uploadToBackend(file)]);
-      expect({ starts, peak, workers }).toEqual({ starts: 2, peak: 1, workers: 0 });
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
   it("polls a 202 ingest job until it succeeds and returns its document", async () => {
     mockChunkedUpload({
       status: 202,
