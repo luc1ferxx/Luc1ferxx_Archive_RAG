@@ -261,6 +261,20 @@ test("a Chinese question tail is not part of the last comparison item", () => {
   assert.deepEqual(coveredBy("对比付款期限、保密信息是否包括技术资料", texts), [["a", "b"], []]);
 });
 
+test("the scope phrase may name papers or reports, and in Chinese any noun between a count or 这些 and 的", () => {
+  const en = { a: "We describe our methods. The datasets are SQuAD and NQ.", b: "Our methods differ. Datasets: MS MARCO." };
+  assert.deepEqual(coveredBy("Compare the methods and the datasets in these two papers", en), [["a", "b"], ["a", "b"]]);
+  assert.deepEqual(coveredBy("Compare the methods and the ablations in both reports", en), [["a", "b"], []]);
+  const zh = { a: "本文提出了一种新的检索方法。我们在 SQuAD 数据集上进行实验。", b: "我们的方法基于图神经网络。实验使用 MS MARCO 数据集。" };
+  assert.deepEqual(coveredBy("对比这两篇论文的方法、数据集", zh), [["a", "b"], ["a", "b"]]);
+  assert.deepEqual(coveredBy("比较两份年报的方法、营收", zh), [["a", "b"], []]);
+  // A listed noun without 的 keeps the item whole: 合同违约金的计算方式 is never 计算方式 alone.
+  const fee = { a: "违约金的计算方式为按日千分之一。付款期限三十日。", b: "运费计算方式见附件。付款期限六十日。" };
+  assert.deepEqual(coveredBy("对比两份合同违约金的计算方式、付款期限", fee), [["a"], ["a", "b"]]);
+  // 这些文档里的 is "in these documents".
+  assert.deepEqual(coveredBy("对比这些文档里的付款期限、违约金", fee), [["a", "b"], ["a"]]);
+});
+
 test("an appended topic stays in the retrieval query and out of the comparison item", () => {
   const query = "Compare the monthly data transfer limit and the notice period";
   const [, second] = buildEvidenceRequirements({ query, mode: "compare" });

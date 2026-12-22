@@ -22,10 +22,12 @@ export const getComparisonSourceBudget = (docIds = []) => {
 // count as item terms and read as missing. Take the items from the planner
 // when that costs too many searches.
 const SCOPE_EN =
-  /(?:^|\s)(?:in|of|for|under|between|across|among)\s+(?:(?:the|these|those|both|each|all|two|three|four|\d+|selected|uploaded|vendor|supplier)\s+)*(?:contracts?|agreements?|documents?|files?|polic(?:y|ies)|versions?)\b/gi;
-// Without 的 only the count goes: 两份合同期限 keeps 合同期限.
+  /(?:^|\s)(?:in|of|for|under|between|across|among)\s+(?:(?:the|these|those|both|each|all|two|three|four|\d+|selected|uploaded|vendor|supplier)\s+)*(?:contracts?|agreements?|documents?|files?|polic(?:y|ies)|versions?|papers?|reports?|handbooks?|manuals?)\b/gi;
+// A count (两份) or 这些/那些, then the noun. Without 的 only the count goes,
+// and only before a listed noun: 两份合同期限 keeps 合同期限. With 的 any
+// short noun is the scope (两篇论文的, 两份年报的).
 const SCOPE_ZH =
-  /^(?:请|帮我)*(?:对比|比较)?(?:一下)?(?:(?:这|那)?(?:两|三|几|\d+)(?:份|个|篇|版)(?:(?:合同|协议|文档|文件|政策|版本)(?:里|中|之间)?的|(?=合同|协议|文档|文件|政策|版本)))?/u;
+  /^(?:请|帮我)*(?:对比|比较)?(?:一下)?(?:(?:(?:这|那)?(?:两|三|几|\d+)(?:份|个|篇|版)|(?:这|那)些)(?:(?:合同|协议|文档|文件|政策|版本)(?:里|中|之间)?的|(?=合同|协议|文档|文件|政策|版本)|[^的\p{P}]{1,8}?的))?/u;
 // English question words are stop words; Chinese has no stop-word list.
 const TAIL_ZH =
   /(?:方面|上)?(?:分别|是否)?(?:(?:有(?:什么|哪些|何|无|没有)?|的)(?:不同|区别|差异|差别|异同|出入|变化)|有(?:什么|哪些)|一致|相同|一样|(?:是|为)(?:多少|什么))[吗呢]?[？?。！!\s]*$/u;
