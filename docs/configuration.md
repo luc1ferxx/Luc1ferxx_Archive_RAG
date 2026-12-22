@@ -19,7 +19,7 @@ cp server/.env.example server/.env
 
 | 变量 | 默认值 | 作用 |
 | --- | --- | --- |
-| `ARCHIVE_RAG_BIND_HOST` | `127.0.0.1` | 所有发布端口绑定的宿主机地址：`postgres` 5432、`redis` 6379、`app` 5001、`docling` 5010，以及 `compose.services.yml` 的 `api`。默认只能从本机访问；设成 `0.0.0.0` 或某块网卡的地址会让这些端口一起对外，Redis 没有密码，先设好 `POSTGRES_PASSWORD` 并开启 API 鉴权。 |
+| `ARCHIVE_RAG_BIND_HOST` | `127.0.0.1` | 所有发布端口绑定的宿主机地址：`postgres` 5432、`redis` 6379、`app` 5001、`docling` 5010，以及 `compose.services.yml` 的 `api`。默认只能从本机访问；设成 `0.0.0.0` 或某块网卡的地址会让这些端口一起对外，Redis 没有密码，先设好 `POSTGRES_PASSWORD` 并开启 API 鉴权。它只决定宿主机上哪个地址能连到发布的端口，不是后端进程自己监听的地址：那是 `ARCHIVE_RAG_LISTEN_HOST`（见下面的“跨站请求、CORS 和按 IP 限流”）。 |
 | `POSTGRES_PASSWORD` | `postgres` | `postgres` 服务的密码，也拼进 `docker-compose.yml` 和 `compose.services.yml` 里所有的数据库地址（`POSTGRES_DATABASE_URL`、`LONG_MEMORY_DATABASE_URL`）。原样拼进 URL，只用 URL 安全的字符（例如 `openssl rand -hex 24`）。只在 `pgdata` 卷第一次初始化时生效；已有数据卷要先在库里 `ALTER USER`。 |
 
 ## 最小后端配置
@@ -330,6 +330,7 @@ pgvector 稀疏检索最多使用查询里前 64 个不同的词。
 
 | 变量 | 默认值 | 作用 |
 | --- | --- | --- |
+| `ARCHIVE_RAG_LISTEN_HOST` | `127.0.0.1`（镜像里是 `0.0.0.0`） | 后端进程监听的地址，单体和四个拆分角色都读它；留空或只写空白等同于没设置。默认只有本机连得上：API 鉴权默认关闭，监听所有网卡时，同一网络里的机器不带凭据就能调用上传、删除、审批等接口。要让别的机器访问，先开鉴权，再设 `0.0.0.0` 或某块网卡的地址。镜像和 Compose 里每个跑后端的服务都把它设成 `0.0.0.0`，服务的 `environment` 优先于 `server/.env`，所以用 Compose 时写在 `server/.env` 里的值不起作用，只影响不在容器里的启动；谁能连到发布的端口由 `ARCHIVE_RAG_BIND_HOST` 决定（见 [deployment.md 的"端口与网络暴露"](deployment.md#端口与网络暴露)）。启动日志那一行里的 `host` 是实际绑定的地址。 |
 | `ALLOWED_ORIGINS` | 空（`server/.env.example` 写的是 `http://localhost:3000`） | 逗号分隔的前端来源，例如 `https://archive.example.com`。CORS 只对这些来源放行，跨站检查也用这份列表。为空时只放行本机来源（`localhost`、`127.0.0.1`、`[::1]`，任意端口）；以前为空时对任意来源放行。放在反向代理后面时，把对外地址写进来（见下面的跨站检查）。 |
 | `RATE_LIMIT_ENABLED` | `false`（`server/.env.example` 写的是 `true`） | 是否按客户端 IP 限流，窗口是 1 分钟。 |
 | `RATE_LIMIT_GLOBAL_MAX` | `300` | 每个 IP 每分钟的请求总数。探针（`/health`、`/ready`、`/livez`）、`/auth/config` 和静态前端挂在限流之前，不算在内，其他路由都算。 |
