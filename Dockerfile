@@ -20,8 +20,12 @@ ENV VITE_DOMAIN=${VITE_DOMAIN} VITE_API_AUTH_TOKEN=${VITE_API_AUTH_TOKEN}
 RUN npm run build
 
 FROM node:22-bookworm-slim
+# ARCHIVE_RAG_LISTEN_HOST: server.js listens on 127.0.0.1 unless told
+# otherwise, which inside a container reaches neither the published port nor
+# the other services, while the health checks (127.0.0.1) would still pass.
 ENV NODE_ENV=production \
     PORT=5001 \
+    ARCHIVE_RAG_LISTEN_HOST=0.0.0.0 \
     FRONTEND_BUILD_DIRECTORY=/app/build \
     RAG_DATA_DIRECTORY=/data/rag-data \
     UPLOADS_DIRECTORY=/data/uploads \

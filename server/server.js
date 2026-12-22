@@ -123,6 +123,12 @@ const handleShutdownSignals = ({ graceMs, shutdown }) => {
 // An empty PORT= counts as unset (it used to parse to NaN and fail listen).
 const PORT = Number.parseInt(String(process.env.PORT ?? "").trim() || "5001", 10);
 
+// Loopback unless ARCHIVE_RAG_LISTEN_HOST names another address (empty counts
+// as unset): auth is off by default, so every interface would hand the archive
+// to the whole network. The image sets 0.0.0.0; Compose's ARCHIVE_RAG_BIND_HOST
+// is something else, the host-side address a published port binds.
+const HOST = String(process.env.ARCHIVE_RAG_LISTEN_HOST ?? "").trim() || "127.0.0.1";
+
 // The monolith: today's start-up. With AGENT_SERVICE_URL set it also acts as
 // the public edge (app.js forwards agent work), so the topology is checked
 // here too; with no service settings the check finds nothing and says nothing.
@@ -160,14 +166,15 @@ const startMonolith = async () => {
       })
     : null;
 
-  const server = app.listen(PORT, () => {
-    // The port actually bound, so PORT=0 names the one the OS assigned.
-    const port = server.address()?.port ?? PORT;
+  const server = app.listen(PORT, HOST, () => {
+    // What was actually bound: PORT=0 names the port the OS assigned, and the
+    // address shows who can reach it.
+    const { address = HOST, port = PORT } = server.address() ?? {};
 
     console.log(
-      standaloneProfile
-        ? `server is running on port ${port} (standalone: filesystem document registry, no PostgreSQL)`
-        : `server is running on port ${port}`
+      `server is running on port ${port}, host ${address}${
+        standaloneProfile ? " (standalone: filesystem document registry, no PostgreSQL)" : ""
+      }`
     );
 
     // This process answers agent requests unless AGENT_SERVICE_URL sends them
@@ -244,6 +251,7 @@ if (serviceRole === DEFAULT_SERVICE_ROLE) {
   // Each role picks its port: PORT, or the tier's own default (see
   // resolveRolePort).
   await startServiceRole({
+    host: HOST,
     role: serviceRole,
     shutdownFinalizers: tracingFinalizers,
   });
