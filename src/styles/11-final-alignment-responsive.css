@@ -655,7 +655,8 @@
       "sidebar main"
       "preview preview";
     grid-template-columns: 304px minmax(0, 1fr);
-    grid-template-rows: 58px minmax(0, 1fr) minmax(220px, 30vh);
+    /* The conversation gets about 500px first; a taller window gives the rest to the preview, up to 42vh. */
+    grid-template-rows: 58px minmax(0, 1fr) minmax(220px, clamp(30vh, calc(100vh - 560px), 42vh));
   }
 
   .archive-preview-column {

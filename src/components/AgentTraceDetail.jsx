@@ -385,7 +385,7 @@ const TraceClaimSupport = ({ claimSupport, t }) => {
 
 // Fields the step's row already shows (its kind, attempt and status) and the
 // ids and hashes only the server reads.
-const HIDDEN_DETAIL_KEY = /^(kind|attempt|traceStatus)$|(Id|Hash)$/;
+const HIDDEN_DETAIL_KEY = /^(kind|attempt|traceStatus)$|(Ids?|Hash)$/;
 
 const isCode = (value) => typeof value === "string" && /^[a-z]+(?:_[a-z]+)+$/.test(value);
 
@@ -397,7 +397,10 @@ const GenericTraceDetail = ({ detail, exclude = [], t }) => {
     .filter(([key]) => !excludedKeys.has(key) && !HIDDEN_DETAIL_KEY.test(key))
     .map(([key, value]) => ({
       label: translateCode("trace.field", key, t) ?? formatDetailLabel(key),
-      value: isCode(value) ? formatStatusLabel(value, t) : formatDetailValue(value, t),
+      // A status is a code even as one word ("partial").
+      value: isCode(value) || (key === "status" && typeof value === "string")
+        ? formatStatusLabel(value, t)
+        : formatDetailValue(value, t),
     }))
     .filter(({ value }) => value !== null);
 
