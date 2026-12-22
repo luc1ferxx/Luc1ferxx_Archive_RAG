@@ -77,6 +77,18 @@ test("decline ambiguous, injected, mis-scoped or conditioned facts", async () =>
   assert.equal(readClauseFact({ question, docId: "other", bundle: bundle("Termination notice period is 30 days.") }), null);
 });
 
+test("the fast answer knows a fixed list of phrasings: a rewording takes the normal answer path", async () => {
+  const { clauseFactField, readClauseFact } = await import("../rag/agent-clause-fact.js");
+  const source = bundle("Termination notice period is 30 days. The total liability shall not exceed the fees paid in the 12 months preceding the claim.");
+  assert.ok(readClauseFact({ question, docId: docIds[0], bundle: source }));
+  for (const prompt of ["How many days' notice is required to terminate the agreement?",
+    "How long is the termination notice period?", "The liability cap equals how many months of fees?", "解约需要提前多少天通知？"]) {
+    assert.equal(clauseFactField(prompt), null, prompt);
+    assert.equal(readClauseFact({ question: prompt, docId: docIds[0], bundle: source }), null, prompt);
+    assert.equal(lookup(prompt).retrievalQueries[1].id, "fact-citation", prompt);
+  }
+});
+
 test("the extraction keeps complete Chinese clauses and handles invoice days separately from liability months", async () => {
   const { readClauseFact } = await import("../rag/agent-clause-fact.js");
   const source = bundle("付款期限为 15 天。合同责任上限为 6 个月的服务费。解约通知期为 30 天。");
