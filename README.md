@@ -148,7 +148,7 @@ API、Agent、入库和检索默认在一个进程里（`ARCHIVE_RAG_ROLE=all`�
 ├── .github/workflows/            # quality-gate.yml、real-model-eval.yml
 ├── .opencode/                    # opencode 接归档 MCP 的配置
 ├── docs/                         # 设计、配置、部署、运维、评测文档和 LangGraph ADR
-└── AGENTS.md                     # 给编码 Agent 的项目说明
+└── AGENTS.md                     # 给编码 Agent 的项目说明；评测命令和实现笔记在 docs/evaluation-commands.md、docs/implementation-notes.md
 ```
 
 ## 快速开始
