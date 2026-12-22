@@ -54,6 +54,12 @@ test("ordinary clause wordings are read with their figure, or left unread on pur
     ["notice_days", "missing", "本协议终止之日书面通知对方。"],
     ["notice_days", "missing", "如需解除合同，应在当月15日前书面通知对方。"],
     ["notice_days", "missing", "如需终止本协议，应于每月15日书面通知对方。"],
+    // The same day of the month as extracted text often has it: a space, 的 or 第 before the figure.
+    ["notice_days", "missing", "如需解除合同，应在当月 15 日前书面通知对方。"],
+    ["notice_days", "missing", "如需解除合同，应在每月的15日前书面通知对方。"],
+    ["notice_days", "missing", "解除合同应于次月第 15 日前书面通知对方。"],
+    ["payment_days", "missing", "乙方应在收到发票后的次月10日内完成付款。"],
+    ["payment_days", "missing", "乙方应在收到发票后的次月（10）日内完成付款。"],
     ["payment_days", "missing", "Fees are payable every 30 days in arrears."],
     ["liability_months", "missing", "乙方承担赔偿责任，并在3个月内支付违约金及相关费用。"],
     // Two clauses side by side, read or only seen: neither gives the contract's value.

@@ -8,8 +8,9 @@ const zhDays = String.raw`(?:个?(?:自然)?[天日]|(个?工作日|周|个?月)
 // "30", "(30)" or "thirty (30)". A figure in words alone is not converted.
 const figure = String.raw`(?:[a-z-]+\s+(?=\())?\(?(\d{1,4})\)?`;
 const zhNumeral = "[一二三四五六七八九十百两]";
-// Not straight after 月: 当月15日 is a date, not a period.
-const zhFigure = String.raw`(?<!月)(?:${zhNumeral}*\(?(\d{1,4})\)?|${zhNumeral}+)`;
+// Not after 月 or 第: 当月 15 日 and 每月的第 15 日 are dates, not periods.
+const noDate = String.raw`(?<!(?:月的?|第)\s?\(?)`;
+const zhFigure = String.raw`${noDate}(?:${zhNumeral}*\(?(\d{1,4})\)?|${zhNumeral}+)`;
 // 120: "…, in whole or in part, for any reason or for no reason, at its sole discretion, upon" is 107.
 const termination = String.raw`(?:\bterminat(?:e|ion)|解约|解除|终止)[^。.;；\d]{0,120}`;
 const pattern = source => new RegExp(source, "gi");
@@ -53,7 +54,7 @@ const clauses = {
       // "net 45" is a count of days by trade usage.
       pattern(String.raw`(?:payment terms?[: ]+|\b(?:due|payable)\s+)net\s*${figure}(?:\s*${enDays})?\b`),
       pattern(String.raw`(?:付款期限?|账期)\s*(?:为|[:：])?\s*\(?(\d{1,4})\)?\s*${zhDays}`),
-      pattern(String.raw`(?:发票|收票)[^。；\d]{0,20}\(?(\d{1,4})\)?\s*${zhDays}内(?:完成)?(?:付款|支付)`),
+      pattern(String.raw`(?:发票|收票)[^。；\d]{0,20}${noDate}\(?(\d{1,4})\)?\s*${zhDays}内(?:完成)?(?:付款|支付)`),
     ],
     review: "核对账期起算点及逾期付款责任",
   },
