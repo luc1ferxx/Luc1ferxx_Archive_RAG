@@ -254,10 +254,19 @@ test("a Chinese question tail is not part of the last comparison item", () => {
     a: "第五条 付款期限为三十日。第九条 违约金为合同总额的百分之十。",
     b: "第五条 付款期限为六十日。违反本合同约定的，承担相应责任；双方另有不同约定的除外。保密信息应妥善保管。",
   };
-  for (const question of ["这两份合同的付款期限、违约金有什么不同？", "两份合同的付款期限、违约金分别是多少？"]) {
+  for (const question of [
+    "这两份合同的付款期限、违约金有什么不同？",
+    "两份合同的付款期限、违约金分别是多少？",
+    // The router's other comparison words, and 的区别 followed by 是什么.
+    "两份合同的付款期限、违约金有什么不一样？",
+    "两份合同的付款期限、违约金不同吗？",
+    "两份合同的付款期限、违约金是否相似？",
+    "两份合同的付款期限、违约金有哪些共同点？",
+    "两份合同的付款期限、违约金的区别是什么？",
+  ]) {
     assert.deepEqual(coveredBy(question, texts), [["a", "b"], ["a"]], question);
   }
-  // 是否 before anything but 一致/相同/一样 belongs to the item: 保密信息 alone does not cover it.
+  // 是否 before anything but a comparison word (一致, 相同, 相似 …) belongs to the item: 保密信息 alone does not cover it.
   assert.deepEqual(coveredBy("对比付款期限、保密信息是否包括技术资料", texts), [["a", "b"], []]);
 });
 

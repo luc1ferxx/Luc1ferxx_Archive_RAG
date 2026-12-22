@@ -29,8 +29,9 @@ const SCOPE_EN =
 const SCOPE_ZH =
   /^(?:请|帮我)*(?:对比|比较)?(?:一下)?(?:(?:(?:这|那)?(?:两|三|几|\d+)(?:份|个|篇|版)|(?:这|那)些)(?:(?:合同|协议|文档|文件|政策|版本)(?:里|中|之间)?的|(?=合同|协议|文档|文件|政策|版本)|[^的\p{P}]{1,8}?的))?/u;
 // English question words are stop words; Chinese has no stop-word list.
+// Each word that routes a question to comparison (query-router.js) can end it.
 const TAIL_ZH =
-  /(?:方面|上)?(?:分别|是否)?(?:(?:有(?:什么|哪些|何|无|没有)?|的)(?:不同|区别|差异|差别|异同|出入|变化)|有(?:什么|哪些)|一致|相同|一样|(?:是|为)(?:多少|什么))[吗呢]?[？?。！!\s]*$/u;
+  /(?:方面|上)?(?:分别|是否)?(?:(?:有(?:什么|哪些|何|无|没有)?|的)(?:不同|不一样|区别|差异|差别|异同|出入|变化|共同点)(?:是什么)?|有(?:什么|哪些)|一致|相同|相似|不同|不?一样|(?:是|为)(?:多少|什么))[吗呢]?[？?。！!\s]*$/u;
 const HAN_RUN = /\p{Script=Han}+/gu;
 
 // The share of the item's terms the text contains. Han has no word boundaries
