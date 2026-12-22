@@ -355,7 +355,7 @@ Trajectory eval 有三个 `skill_graph` case。它们不再设置这个变量；
 
 Recovery 与仍需区分的证据：
 
-- `eval:recovery-observability` 的 `skill_graph_signal` 从一次 guarded `runAgentRag` 的 `skill_graph_planned` 事件统计 replan 内复用与执行后 fallback。新增的 `skill_graph_startup_resume` 不复用这组计数冒充重启证据：它向内存 store 写入部分 graph checkpoint，重建 run/recovery 服务实例，调用生产启动恢复 API 并检查同一 run 完成、已完成写节点只执行一次、待执行节点只执行一次、CAS 只领取一次、第二次扫描不再领取且没有部分执行后回落 V1。这验证续跑协议和调用链，不证明操作系统进程重启或 PostgreSQL 跨进程持久化。该评测仍只覆盖外层 plan 恰为 `custom_skills`、无待审批且 checkpoint/step 对账成功的 guarded run；unknown in-flight 或混合外层 plan 转 manual，已被领取的 run 由其他 worker 跳过，不会自动二次执行。
+- `eval:recovery-observability` 的 `skill_graph_signal` 从一次 guarded `runAgentRag` 的 `skill_graph_planned` 事件统计 replan 内复用与执行后 fallback。新增的 `skill_graph_startup_resume` 不复用这组计数冒充重启证据：它向内存 store 写入部分 graph checkpoint，重建 run/recovery 服务实例，调用生产启动恢复 API 并检查同一 run 完成、已完成写节点只执行一次、待执行节点只执行一次、CAS 只领取一次、第二次扫描不再领取且没有部分执行后回落 V1。这验证续跑协议和调用链，不证明操作系统进程重启或 PostgreSQL 跨进程持久化。该评测仍只覆盖外层 plan 恰为 `custom_skills`、无待审批且 checkpoint/step 对账成功的 guarded run；unknown in-flight 或混合外层 plan 转 manual。已被领取的图，领取者的执行租约还有效时由其他 worker 跳过；租约过期后，带租约 epoch 的领取（run 在领取之后没有停下来等用户）由下一次扫描替换一次、从 checkpoint 接着跑，有 node 停在执行中时转 manual。后一条不在这个评测里，由 `agent-run-recovery.test.mjs` 覆盖。
 - `agent-execution-graph-postgres.integration.test.mjs` 是独立的数据库集成测试：父进程将部分 graph 和已完成写节点落到 PostgreSQL，子 Node 进程重新加载服务并运行启动恢复，然后用数据库 effect 计数证明写节点未重放、后续节点只执行一次。`bash scripts/run-pgvector-integration.sh` 会在临时数据库上运行它；`FULL_SUITE=1 bash scripts/run-pgvector-integration.sh` 会运行整套后端测试，只需要 `PGVECTOR_TEST_DATABASE_URL` 的数据库用例不再跳过（例如读副本套件还要 `PGVECTOR_TEST_REPLICA_URL`，仍会跳过）。此测试不代替真实 LLM 与 clean-SHA 的 release 门禁。
 - `rollout:readiness` 要求 `AGENT_SKILL_GRAPH_ROLLOUT` 未设置或为 `guarded`、real-provider 动态 DAG case 通过、guarded runtime smoke 的两次 HTTP 运行都由 LLM 规划并执行且无 fallback，此外还要求 trajectory/recovery 和原有 planner gate。`release:gate` 再对完整报告集校验新鲜度、clean worktree、同一目标提交及报告合同。这组门禁衡量的是纯 LLM 规划能否零降级、零分歧；typed DAG 成为默认执行器（2026-09-25）和唯一执行器（2026-11-13）的依据是执行语义证据（全量测试、trajectory、recovery、PostgreSQL 跨进程恢复），不以它为前提。
 - “步骤级自动重放”“手动 resume”两项信号在 ADR 0001 阶段 9（2026-11-13）随功能一起删除：它们用的是手写的、不带 `nodeId` 的 `custom_skill` 步骤，只有已删除的 V1 chain 会产生这种步骤。现在 `eval:recovery-observability` 的启动恢复造数是两个没有图可续的中断 run（一个旧 chain 形状的 `custom_skill` 步骤、一个 web search），构建函数先断言两个都转了人工、步骤没有被动过，再产出事件；“自动恢复”这组计数（`autoReplay*`，字段名没改）只由上面那次图启动续跑提供。评测从 29 项 check 变成 27 项（去掉 `resume_after_partial_step_recorded`、`resume_step_recorded`），发布门去掉 `recoveryStepResumeCount` 的下限，其余 check 和阈值没动；manifest 1.16.0 → 1.17.0。每种情形改动前后的行为逐条写在 `test/agent-skill-step-replay.test.mjs`。
@@ -3948,7 +3948,7 @@ RR1 平均每题 3.6 次重排请求（713/200），每次最多 30 个候选。
 | 单体 ×7 | 7 | 398.1–407.8 | 78.2 / 100.2 | 同样 7 个进程，比 agent ×4 快 1.56 倍 |
 
 - 判定规则事先定好：某一层扩到 2 副本，吞吐至少 1.5 倍且 3 次的区间不重叠，才算扩了有效。只有瓶颈层（延迟 0 时是 agent，800 ms 时是网关的并发上限）符合。
-- 一台机器上拆分不提高效率：层间 HTTP 和序列化多花约 21% 的 CPU，同样进程数的单体更快。拆分换来的是按层扩容、故障隔离和集中的模型调用管控。表里的 agent ×2、×4 只是压测拓扑：部署只支持一个 agent，因为每个 agent 启动时的恢复会把别的 agent 正在跑的 run 转人工（见 [deployment.md](deployment.md#给某一层加副本) 的"给某一层加副本"）。
+- 一台机器上拆分不提高效率：层间 HTTP 和序列化多花约 21% 的 CPU，同样进程数的单体更快。拆分换来的是按层扩容、故障隔离和集中的模型调用管控。表里的 agent ×2、×4 只是压测拓扑：部署只支持一个 agent，因为后台任务的调度队列和租户并发上限的检查都只在各自进程里，多个 agent 同时认领任务时可能超过租户上限（见 [deployment.md](deployment.md#给某一层加副本) 的"给某一层加副本"）。
 - 模型并发上限在单体里按实例计，在拆分里按网关进程计；加 `--with-redis` 时都是一个全局上限，800 ms 那一行的差别会消失。
 - 主机在测量期间有约 2 核的后台负载；最后重跑的 1/1/1/1 对照与第一次的吞吐比为 1.00–1.01，没有漂移。
 
