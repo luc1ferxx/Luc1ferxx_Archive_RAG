@@ -82,7 +82,9 @@ const requestWords = /帮我|请|先|再|然后|最后|并|分别|一下|比较|
 
 const conditionFor = question => {
   const parts = question.split(conditionalMarker);
-  if (parts.length !== 2 || conditionHint.test(parts[0])) return null;
+  // The same list holds before the condition: an earlier condition in other words is asked about, not dropped.
+  if (parts.length !== 2 || conditionHint.test(parts[0]) ||
+      parts[0].replace(clauseNames, "").replace(requestWords, "").replace(/\p{P}|\band\b/giu, "")) return null;
   const match = parts[1].trim().match(/^([^,，;；。]+?)(?:[,，;；]|(?=就|则))\s*(.+)$/);
   if (!match || !supportedAction(match[2])) return null;
   const clause = match[1].trim();

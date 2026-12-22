@@ -178,6 +178,9 @@ test("a condition in other words gets the question, never an unconditional appro
     "对比两份合同的解约通知期，万一风险很高，再创建一条复核待办。",
     "比较两份合同的付款期限，账期对不上的话，创建待办",
     "对比两份合同的责任上限，责任上限差一倍以上的话，创建待办",
+    // It stands before a recognised condition, which alone must not open the approval.
+    "比较两份合同的责任上限和解约通知期，责任上限对不上的话，如果解约通知期相差超过 30 天，就创建待办",
+    "Compare the termination notice periods; in case the liability caps differ a lot, if the notice periods differ by more than 30 days, create a review task.",
   ]) {
     const result = await run({ question });
     assert.equal(result.clarification?.reason, "unsupported_task_condition", question);
@@ -224,6 +227,9 @@ test("a recognised condition is still parsed, and the card states it before anyt
       { field: "notice_days", operator: "gt", threshold: 30, actual: 60, met: true }, "条件：解约通知期相差超过 30 天。 "],
     ["比较两份合同的解约通知期，如果通知期不一致，就创建一条复核待办。",
       { field: "notice_days", operator: "ne", threshold: null, actual: 60, met: true }, "条件：解约通知期不一致。 "],
+    // The sentence before the condition only names the comparison.
+    ["Compare the liability caps and termination notice periods of the two contracts. If the notice periods differ by more than 30 days, create a review task.",
+      { field: "notice_days", operator: "gt", threshold: 30, actual: 60, met: true }, "条件：解约通知期相差超过 30 天。 "],
   ]) {
     const result = await run({ question });
     assert.deepEqual(result.plan.condition, condition, question);
