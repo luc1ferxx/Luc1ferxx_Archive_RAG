@@ -262,7 +262,7 @@ Trajectory eval 检查 AgentRAG 行为，而不是只看答案文本：
 - Custom skill 是否传递 `accessScope`
 - Budget 是否阻止无限重试
 - Goal lifecycle 是否验证 plan steps、unresolved gaps、deliverables、pending approval 和 research phases
-- Skill graph：`guarded` 下 typed DAG 是否真的执行且 `/chat` 合同不变、非法图是否在任何 node 执行前整体被拒、有界 replan 是否只重跑受影响的 node 并在上限处停下
+- Skill graph：`guarded` 下 typed DAG 是否真的执行且 `/chat` 合同不变、非法图是否在任何 node 执行前整体被拒、有界 replan 是否只应用一次 patch、只执行新增的 node，补到证据后不再触发
 
 ```bash
 cd server
@@ -342,7 +342,7 @@ Trajectory eval 有三个 `skill_graph` case。它们不再设置这个变量；
 | --- | --- | --- |
 | `skill_graph_guarded_execution` | 默认规划器 | `skill_graph_planned` 事件 `executed: true`；node 是原子 skill id 而不是复合 chain id；risk node `dependsOn` summary 并以 typed `priorFindings` 读取上游输出（第二次检索的问题带 "Upstream findings"，不带已删除的 V1 chain 的 "Previous skill outputs"）；每个 node step 持久化了只读 replay contract；`/chat` 响应保持 skill-chain 合同，没有 `graph` / `nodeRuns` / `replans` 字段。 |
 | `skill_graph_illegal_plan_rejected` | 注入的 LLM planner | planner 交出同时带伪造 `approval`、未注册 skill 和越权 `scope.docIds` 的图；整图被拒，三个 reason code 全部记录，伪造 node 没有任何一个执行；deterministic graph 在授权范围内作答；planner 拿到的上下文只有白名单视图，不含 `accessScope` / userId / workspaceId。 |
-| `skill_graph_bounded_replan` | 注入的 replanner，`maxCustomSkillCalls: 3` | 第一次 risk review 空手而归触发 `insufficient_evidence`；一次 patch 被应用，只有新增 node 执行，已完成的两个 node 状态为 `reused` 且不再计费；同范围的补救读已恢复证据，后续检查为 `replan_not_triggered`；replanner 拿到的上下文只有状态和白名单，没有证据文本和调用者身份。 |
+| `skill_graph_bounded_replan` | 注入的 replanner | 第一次 risk review 空手而归触发 `insufficient_evidence`；一次 patch 被应用，只有新增 node 执行，已完成的两个 node 状态为 `reused` 且不再计费；同范围的补救读已恢复证据，后续检查为 `replan_not_triggered`；replanner 拿到的上下文只有状态和白名单，没有证据文本和调用者身份。 |
 
 随 V1 chain 一起删除的两个 case：
 
@@ -351,7 +351,7 @@ Trajectory eval 有三个 `skill_graph` case。它们不再设置这个变量；
 
 默认 suite 因此从 19 个 case、84 项 check 变成 17 个、76 项，`retry` 分类随之消失。其余 case 的 check 一条没动，没有新增 case，没有改任何阈值。预算不够或图被整体拒绝时一次请求的回答，由 `test/agent-custom-skill-budget.test.mjs` 逐字钉住，不在 trajectory 里。
 
-三个 trajectory case 的 id、check id、response 投影，以及 `planner_dynamic_skill_graph` 的同类合同，都钉在 `quality-current-suite-manifest.js`（当时 1.17.0；删掉 v3 统一图的三个 case 之后是 1.18.0，这三个 skill graph case 的合同没有动），`quality:current` 会逐字段校验，多一个 case 或少一个 check 都会失败。`planner_dynamic_skill_graph` 在 mock/real provider 下都跑：Intent 固定为 compare-only，但 graph 必须组合 compare+risk；real provider 才调用真实 LLM DAG planner。这验证了 Skill 选择不再依赖硬编码复合 Intent，同时检查授权文档范围和最终 observability。
+三个 trajectory case 的 id、check id、response 投影，以及 `planner_dynamic_skill_graph` 的同类合同，都钉在 `quality-current-suite-manifest.js`（当时 1.17.0；删掉 v3 统一图的三个 case 之后是 1.18.0，这三个 skill graph case 的合同没有动；现在是 1.20.0，`skill_graph_bounded_replan` 的 response 投影里第二条 replan 记录从 `replan_limit_reached`、trigger `insufficient_evidence` 改成了 `replan_not_triggered`、trigger `null`，case id 和 check id 没变），`quality:current` 会逐字段校验，多一个 case 或少一个 check 都会失败。`planner_dynamic_skill_graph` 在 mock/real provider 下都跑：Intent 固定为 compare-only，但 graph 必须组合 compare+risk；real provider 才调用真实 LLM DAG planner。这验证了 Skill 选择不再依赖硬编码复合 Intent，同时检查授权文档范围和最终 observability。
 
 Recovery 与仍需区分的证据：
 
@@ -3996,7 +3996,7 @@ RR1 平均每题 3.6 次重排请求（713/200），每次最多 30 个候选。
 
 ### Claim 检查 memo（2026-10-04）
 
-改动：`evaluateClaimSupport` 在一次调用内按精确输入缓存引用拆句、别名、数字归一化等纯函数的结果；一次 `/chat` 内的 primary、follow-up、两个答案的比较和 finalizer 共用一个 context，相同文本和证据的检查只算一次（没有 follow-up 时 2 次调用算 1 次，有 follow-up 时 5 次调用算 2 次）。另外，`normalizeUnicodeDecimalDigits` 遇到不含阿拉伯-印度、天城文、孟加拉数字的字符串直接返回原值。范围和禁止缓存的内容见 AGENTS.md "Claim-check memo"。
+改动：`evaluateClaimSupport` 在一次调用内按精确输入缓存引用拆句、别名、数字归一化等纯函数的结果；一次 `/chat` 内的 primary、follow-up、两个答案的比较和 finalizer 共用一个 context，相同文本和证据的检查只算一次（没有 follow-up 时 2 次调用算 1 次，有 follow-up 时 5 次调用算 2 次）。另外，`normalizeUnicodeDecimalDigits` 遇到不含阿拉伯-印度、天城文、孟加拉数字的字符串直接返回原值。范围和禁止缓存的内容见 docs/implementation-notes.md "Claim-check memo"。这是当时的流程：现在不再比较两个答案，follow-up 通过自己的检查就取代 primary，有 follow-up 时是 3 次调用算 2 次（`test/self-check-memo.test.mjs`）；下面的数字是在那之前测的，没有重测。
 
 判定规则在测量前写好：同一并发下，3 次重复的应用 CPU ms/请求区间不重叠，才算更快；吞吐只有区间不重叠才说更高；p50/p95 只报告。
 
