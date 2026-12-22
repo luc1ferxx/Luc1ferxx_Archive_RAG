@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test, { afterEach, beforeEach } from "node:test";
@@ -379,4 +379,16 @@ test("comparison search concurrency is shared across subqueries and preserves re
   assert.equal(count, 30);
   assert.ok(peak >= 2 && peak <= 4, `peak was ${peak}`);
   assert.deepEqual([...resultsByDocument.keys()], docIds);
+});
+
+// The workbench's Compare button sends one of these two drafts.
+test("the app's own Compare drafts are one request, not a list of items to look up", async () => {
+  const source = await readFile(new URL("../../src/archiveI18n.js", import.meta.url), "utf8");
+  const drafts = [...source.matchAll(/"workflow\.compare\.draft": "([^"]+)"/g)].map((match) => match[1]);
+
+  assert.equal(drafts.length, 2);
+
+  for (const query of drafts) {
+    assert.equal(buildEvidenceRequirements({ query, mode: "compare" }).length, 1, query);
+  }
 });

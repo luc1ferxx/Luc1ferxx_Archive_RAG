@@ -808,7 +808,8 @@ export const TRANSLATIONS = {
     "view.sources": "Sources",
     "view.tasks": "Tasks",
     "view.trace": "Trace",
-    "workflow.compare.draft": "Compare the selected documents. Identify material differences, conflicts, shared obligations, and cite evidence for each point.",
+    // No " and ", ";" or 、 in the two Compare drafts: the server would read each part as an item to look up.
+    "workflow.compare.draft": "Compare the selected documents: material differences, conflicts, shared obligations. Cite evidence for each point.",
     "workflow.compare.label": "Compare documents",
     "workflow.compare.summary": "Differences, conflicts, shared obligations, and cited support.",
     "workflow.contract.draft": "Summarize the contract documents, including parties, key clauses, obligations, deadlines, and evidence-backed caveats.",
@@ -1600,7 +1601,7 @@ export const TRANSLATIONS = {
     "view.sources": "来源",
     "view.tasks": "任务",
     "view.trace": "轨迹",
-    "workflow.compare.draft": "对比已选文档。识别重要差异、冲突、共同义务，并为每一点引用证据。",
+    "workflow.compare.draft": "对比已选文档，识别重要差异，冲突和共同义务，并为每一点引用证据。",
     "workflow.compare.label": "文档对比",
     "workflow.compare.summary": "差异、冲突、共同义务和引用支持。",
     "workflow.contract.draft": "总结合同文档，包括主体、关键条款、义务、期限和有证据支持的限制。",
