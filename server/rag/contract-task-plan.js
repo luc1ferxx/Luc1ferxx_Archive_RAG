@@ -8,8 +8,8 @@ const zhDays = String.raw`(?:个?(?:自然)?[天日]|(个?工作日|周|个?月)
 // "30", "(30)" or "thirty (30)". A figure in words alone is not converted.
 const figure = String.raw`(?:[a-z-]+\s+(?=\())?\(?(\d{1,4})\)?`;
 const zhNumeral = "[一二三四五六七八九十百两]";
-// Not after 月 or 第: 当月 15 日 and 每月的第 15 日 are dates, not periods.
-const noDate = String.raw`(?<!(?:月的?|第)\s?\(?)`;
+// Not after 月 or 第: 当月 15 日, 每月的第 15 日 and 每月十五（15）日 are dates, not periods.
+const noDate = String.raw`(?<!(?:月的?|第)\s?${zhNumeral}*\(?)`;
 const zhFigure = String.raw`${noDate}(?:${zhNumeral}*\(?(\d{1,4})\)?|${zhNumeral}+)`;
 // 120: "…, in whole or in part, for any reason or for no reason, at its sole discretion, upon" is 107.
 const termination = String.raw`(?:\bterminat(?:e|ion)|解约|解除|终止)[^。.;；\d]{0,120}`;
