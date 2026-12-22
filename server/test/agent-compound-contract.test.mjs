@@ -277,7 +277,7 @@ test("partial goals and an unresolved repair are stored as failed checks, and th
   assert.deepEqual(checks(agentTrace), failed);
   assert.deepEqual(checks(stored.steps), failed);
   assert.equal(stored.steps.find(s => s.type === "gap_analysis").summary,
-    "2 of 2 requested payment_days values are still missing after the focused lookup.");
+    "2 of 2 requested payment days values are still missing after the focused lookup.");
   // A failed check neither fails the run nor offers a retry.
   assert.equal(stored.status, "completed");
   assert.deepEqual(buildAgentRunRecoveryState({ run: stored }).actions, []);
@@ -289,7 +289,7 @@ test("partial goals and an unresolved repair are stored as failed checks, and th
   // A repair that the budget did not allow is skipped: neither failed nor completed.
   const capped = await run({ agentBudget: { maxDocumentRagCalls: 1 } }, () => pages);
   assert.deepEqual(checks(capped.stored.steps), [["Evidence repair", "skipped"], ["逐项比较", "failed"], ["核对风险", "failed"]]);
-  assert.equal(capped.stored.steps.find(s => s.type === "gap_analysis").summary, "No document call was left to look for payment_days again.");
+  assert.equal(capped.stored.steps.find(s => s.type === "gap_analysis").summary, "No document call was left to look for payment days again.");
   const complete = await run();
   assert.deepEqual(checks(complete.stored.steps), [["逐项比较", "completed"], ["核对风险", "completed"]]);
   assert.equal(complete.ragEvidenceSummary.confident, true);
