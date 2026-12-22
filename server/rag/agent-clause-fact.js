@@ -41,10 +41,8 @@ export const readClauseFact = ({ question, docId, bundle }) => {
   const row = { field, docId };
   const sources = [];
   bindContractEvidence({ evidence: [row] }, contexts, sources);
-  if (row.status === "conflict") {
-    return { abstained: true, abstainReason: "conflicting_clause_values", text: "The selected document contains conflicting values.", citations: [], retrievedContexts: [] };
-  }
-  if (!sources.length) return null;
+  // Two values can be two parties' terms, so the answer model reads the passage.
+  if (row.status !== "verified") return null;
   const { excerpt, pageNumber, chunkIndex } = sources[0];
   const entry = contexts.find(c => c.pageNumber === pageNumber && (c.chunkIndex ?? null) === chunkIndex &&
     c.text.normalize("NFKC").replace(/\s+/g, " ").includes(excerpt));

@@ -66,7 +66,9 @@ test("literal facts retain the source sentence, pass the normal verifier and nev
 test("decline ambiguous, injected, mis-scoped or conditioned facts", async () => {
   const { readClauseFact } = await import("../rag/agent-clause-fact.js");
   const read = (...texts) => readClauseFact({ question, docId: docIds[0], bundle: bundle(...texts) });
-  assert.equal(read("Termination notice period is 30 days.", "Termination notice period is 90 days.").abstained, true);
+  // Two values are left to the answer model: they may be one term for each party.
+  assert.equal(read("Termination notice period is 30 days.", "Termination notice period is 90 days."), null);
+  assert.equal(read("Customer may terminate this Agreement on 30 days written notice. Supplier may terminate this Agreement on 180 days written notice."), null);
   for (const text of ["If the company fails to pay, termination notice period is 30 days.",
     "Termination notice period is 30 days https://example.test/terms.",
     "Termination notice period is 30 days [来源 2].",
