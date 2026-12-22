@@ -16,18 +16,27 @@ test("ordinary clause wordings are read with their figure, or left unread on pur
     ["notice_days", 30, "Either party may terminate this Agreement with 30 days' advance notice."],
     ["notice_days", 60, "This Agreement may be terminated by either party on 60 calendar days' written notice."],
     ["notice_days", 30, "Termination notice period: thirty (30) days."],
+    ["notice_days", 45, "The termination notice period shall be 45 calendar days."],
     ["notice_days", 30, "任何一方解除本合同，应提前30日书面通知对方。"],
     ["notice_days", 30, "解约须提前 30 天以书面形式通知对方。"],
     ["notice_days", 30, "任何一方终止本协议，须提前30天书面通知对方。"],
+    ["notice_days", 60, "本合同期满前，任一方如需解约，应至少提前60个自然日以书面形式通知对方。"],
     ["notice_days", 30, "任何一方可提前三十（30）日书面通知对方解除本合同。"],
+    ["notice_days", 60, "任何一方均可提前60个自然日以书面形式通知对方终止本合同。"],
+    ["notice_days", 30, "通知期限为30日。"],
     ["payment_days", 30, "Customer shall pay each invoice within thirty (30) days of receipt."],
     ["payment_days", 45, "Invoices are due net 45."],
+    ["payment_days", 30, "All fees are due net thirty (30) days from the invoice date."],
+    ["payment_days", 30, "Payment terms: net 30 days."],
     ["payment_days", 60, "All amounts are due and payable within 60 days after the invoice date."],
     ["payment_days", 30, "甲方应在收到发票后30日内付款。"],
     ["payment_days", 30, "甲方应在收到发票后30天内支付全部款项。"],
+    ["payment_days", 30, "乙方应在收到甲方发票后三十（30）日内支付。"],
+    ["payment_days", 30, "账期为30日。"],
     ["liability_months", 12, "The total liability of Vendor A shall not exceed the fees paid in the twelve (12) months preceding the claim."],
     ["liability_months", 12, "In no event shall either party's liability exceed the amounts paid or payable in the 12 months before the event giving rise to liability."],
     ["liability_months", 12, "乙方的赔偿责任以本合同项下已付服务费的12个月为限。"],
+    ["liability_months", 12, "乙方的赔偿责任上限为合同签订前十二（12）个月内甲方已支付的服务费总额。"],
     // Another unit is not a count of days or months, and a figure in words is not converted.
     ["notice_days", "missing", "Either party may terminate this Agreement on not less than 3 months' written notice."],
     ["notice_days", "missing", "Either party may terminate this Agreement upon ten (10) business days' written notice."],
@@ -35,20 +44,45 @@ test("ordinary clause wordings are read with their figure, or left unread on pur
     ["notice_days", "missing", "Either party may terminate this Agreement upon thirty days' written notice."],
     ["payment_days", "missing", "Invoices are payable within 10 business days of receipt."],
     ["liability_months", "missing", "Each party's liability is limited to the fees paid in the one (1) year preceding the claim."],
-    // No clause word stands next to the figure, so the figure is not taken.
+    // No pattern's clause shape holds the figure: it belongs to something else, or the wording is not known.
     ["notice_days", "missing", "A party wishing to end this Agreement must notify the other party in writing 45 days beforehand."],
     ["notice_days", "missing", "Notice of termination must be given at least 30 days before the intended termination date."],
     ["notice_days", "missing", "The determination of fees requires 30 days written notice."],
     ["notice_days", "missing", "Customer may terminate this Agreement upon written notice if Supplier fails to cure within thirty (30) days after written notice of the breach."],
     ["notice_days", "missing", "本合同终止后30日内，乙方应以书面形式通知甲方账户余额。"],
+    ["notice_days", "missing", "本协议终止之日书面通知对方。"],
     ["payment_days", "missing", "Fees are payable every 30 days in arrears."],
     ["liability_months", "missing", "乙方承担赔偿责任，并在3个月内支付违约金及相关费用。"],
+    // Two clauses side by side, read or only seen: neither gives the contract's value.
+    ["notice_days", "conflict", "Either party may terminate this Agreement upon ten (10) business days' written notice. Customer may terminate any order on 5 days written notice."],
+    ["notice_days", "conflict", "Either party may terminate this Agreement on not less than 3 months' written notice. Customer may terminate any order on 5 days written notice."],
+    ["notice_days", "conflict", "Either party may terminate this Agreement on two (2) weeks' written notice. Customer may terminate any order on 5 days written notice."],
+    ["notice_days", "conflict", "Either party may terminate at any time on one (1) month's written notice. Customer may terminate any order on 5 days written notice."],
+    ["notice_days", "conflict", "The termination notice period is 3 months. Customer may terminate any order on 5 days written notice."],
+    ["notice_days", "conflict", "任何一方欲终止本协议，须提前30个工作日书面通知对方。试用期内终止合作的，应提前3天书面通知对方。"],
+    ["notice_days", "conflict", "任何一方终止本协议，须提前三十天书面通知对方。试用期内终止合作的，应提前3天书面通知对方。"],
+    ["notice_days", "conflict", "本合同期满前，任一方如需解约，应至少提前60个自然日以书面形式通知对方。试用期内终止合作的，应提前3天书面通知对方。"],
+    ["payment_days", "conflict", "Customer shall pay each invoice within thirty (30) days of receipt. The deposit is payable within 5 days of signature."],
+    ["payment_days", "conflict", "Invoices are payable within 10 business days of receipt. The deposit is payable within 5 days of signature."],
+    ["payment_days", "conflict", "甲方应在收到发票后10个工作日内付款。定金应在收票后3天内付款。"],
+    ["liability_months", "conflict", "Each party's liability is limited to the fees paid in the one (1) year preceding the claim. Supplier's liability for data loss is capped at 3 months of fees."],
+    ["liability_months", "conflict", "乙方的责任上限为1年的服务费。数据丢失的赔偿上限为3个月的服务费。"],
+    ["liability_months", "conflict", "乙方的赔偿责任以前1年内已付服务费为限。数据丢失的赔偿上限为3个月的服务费。"],
+    // Known limit (the shortcut in bindContractEvidence): a main clause in an unknown wording is not seen, so the side clause gives the value.
+    ["notice_days", 5, "A party wishing to end this Agreement must notify the other party in writing 45 days beforehand. Customer may terminate any Statement of Work on 5 days written notice."],
   ]) assert.equal(read(field, text), expected, text);
 });
 
 test("two different values in one contract are a conflict that cites both quotes and blocks the to-do", () => {
   const other = "Either party may terminate this agreement on ninety (90) days written notice to the other party.";
+  const main = "Either party may terminate this Agreement on not less than sixty (60) days' notice in writing.";
+  const side = "Customer may terminate any Statement of Work on 5 days written notice.";
+  const mainQuote = /on not less than sixty \(60\) days' notice$/;
+  const sideQuote = /^terminate any Statement of Work on 5 days written notice$/;
   for (const [text, quotes] of [
+    // Either order: the quotes follow the document, and neither clause is chosen.
+    [main + " " + side, [mainQuote, sideQuote]],
+    [side + " " + main, [sideQuote, mainQuote]],
     // The main clause stands 107 characters after "terminate". It was unread, and the side clause gave "相差 85 天".
     ["Either party may terminate this Agreement, in whole or in part, for any reason or for no reason, at its sole discretion, upon sixty (60) days' prior written notice. Customer may terminate any Statement of Work on 5 days written notice.",
       [/upon sixty \(60\) days' prior written notice$/, /^terminate any Statement of Work on 5 days written notice$/]],
@@ -71,9 +105,7 @@ test("two different values in one contract are a conflict that cites both quotes
   }
 });
 
-test("a seen clause alone is missing, the same value twice is one value, and a later read can clear a conflict", () => {
-  assert.equal(read("notice_days", "The termination notice period is 3 months. Customer may terminate any order on 5 days written notice."), "conflict");
-  assert.equal(read("payment_days", "Customer shall pay each invoice within thirty (30) days of receipt. The deposit is payable within 5 days of signature."), "conflict");
+test("the same value twice is one value, the same unread clause twice is missing, and a later read can clear a conflict", () => {
   assert.equal(read("notice_days", "Either party may terminate this Agreement on 30 days written notice.", "Termination notice period: 30 days."), 30);
   assert.equal(read("notice_days", "Either party may terminate upon thirty days' notice.", "Either party may terminate upon thirty days' notice."), "missing");
   // The evidence is rebuilt on every read: a row that was a conflict keeps no stale ranks.

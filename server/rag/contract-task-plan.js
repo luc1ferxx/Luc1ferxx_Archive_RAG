@@ -9,6 +9,7 @@ const zhDays = String.raw`(?:个?(?:自然)?[天日]|(个?工作日|周|个?月)
 const figure = String.raw`(?:[a-z-]+\s+(?=\())?\(?(\d{1,4})\)?`;
 const zhNumeral = "[一二三四五六七八九十百两]";
 const zhFigure = String.raw`(?:${zhNumeral}*\(?(\d{1,4})\)?|${zhNumeral}+)`;
+// 120: "…, in whole or in part, for any reason or for no reason, at its sole discretion, upon" is 107.
 const termination = String.raw`(?:\bterminat(?:e|ion)|解约|解除|终止)[^。.;；\d]{0,120}`;
 const pattern = source => new RegExp(source, "gi");
 
@@ -177,6 +178,7 @@ export const bindContractEvidence = (plan, contexts, sources) => {
       row.status = "conflict";
       row.conflictRanks = [...matches.values()].map(match => cite(row, match));
     } else if (matches.size === 1 && !matches.has(NaN)) {
+      // shortcut: a side clause that is the only clause a pattern sees still gives the value, read clause scope (headings, order forms) before real contracts depend on it.
       const [value, match] = matches.entries().next().value;
       Object.assign(row, { value, status: "verified", pageNumber: match.context.pageNumber, sourceRank: cite(row, match) });
     }
