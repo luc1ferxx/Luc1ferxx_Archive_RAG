@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { Annotation, END, MemorySaver, START, StateGraph } from "@langchain/langgraph";
 import { Pregel } from "@langchain/langgraph/pregel";
 
+import { withEnvironmentOverrides as withEnv } from "../evaluation/agent-eval-harness.js";
 import { createAgentBudget } from "../rag/agent-budget.js";
 import { resumeAgentExecutionGraphRun } from "../rag/agent.js";
 import { runCustomSkillStage } from "../rag/agent-custom-skill-stage.js";
@@ -177,32 +178,6 @@ const createBarrier = (size) => {
 const turns = async (count = 20) => {
   for (let index = 0; index < count; index += 1) {
     await new Promise((resolve) => setImmediate(resolve));
-  }
-};
-
-const withEnv = async (overrides, work) => {
-  const previous = Object.fromEntries(
-    Object.keys(overrides).map((name) => [name, process.env[name]])
-  );
-
-  for (const [name, value] of Object.entries(overrides)) {
-    if (value === undefined) {
-      delete process.env[name];
-    } else {
-      process.env[name] = value;
-    }
-  }
-
-  try {
-    return await work();
-  } finally {
-    for (const [name, value] of Object.entries(previous)) {
-      if (value === undefined) {
-        delete process.env[name];
-      } else {
-        process.env[name] = value;
-      }
-    }
   }
 };
 

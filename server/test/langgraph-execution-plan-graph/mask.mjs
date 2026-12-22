@@ -59,28 +59,7 @@ export const projectAgentError = (error) => ({
   status: error?.status ?? null,
 });
 
-export const withEnv = async (overrides, work) => {
-  const previous = Object.fromEntries(
-    Object.keys(overrides).map((name) => [name, process.env[name]])
-  );
-  const apply = (values) => {
-    for (const [name, value] of Object.entries(values)) {
-      if (value === undefined) {
-        delete process.env[name];
-      } else {
-        process.env[name] = value;
-      }
-    }
-  };
-
-  apply(overrides);
-
-  try {
-    return await work();
-  } finally {
-    apply(previous);
-  }
-};
+export { withEnvironmentOverrides as withEnv } from "../../evaluation/agent-eval-harness.js";
 
 // The answer-rate flags change pinned response projections when on
 // (test/trajectory-eval.test.mjs pins them off for the same reason), so every

@@ -67,6 +67,7 @@ const { LANGGRAPH_CHECKPOINT_FORMAT, deriveLangGraphThreadId } = await import(
   "../rag/langgraph/checkpointer.js"
 );
 const { CUSTOM_SKILL_IDS } = await import("../rag/skills/registry.js");
+const { withEnvironmentOverrides: withEnv } = await import("../evaluation/agent-eval-harness.js");
 const { runTrajectoryEvaluation } = await import("../evaluation/trajectory-eval.js");
 const {
   createSkillGraphBoundedReplanCase,
@@ -88,29 +89,6 @@ const ANSWER_RATE_FLAGS_OFF = Object.freeze({
   RAG_CLAIM_JUDGE_TEMPERATURE: undefined,
   RAG_CLAIM_SOURCE_INHERITANCE: undefined,
 });
-
-const withEnv = async (overrides, work) => {
-  const previous = Object.fromEntries(
-    Object.keys(overrides).map((name) => [name, process.env[name]])
-  );
-  const apply = (values) => {
-    for (const [name, value] of Object.entries(values)) {
-      if (value === undefined) {
-        delete process.env[name];
-      } else {
-        process.env[name] = value;
-      }
-    }
-  };
-
-  apply(overrides);
-
-  try {
-    return await work();
-  } finally {
-    apply(previous);
-  }
-};
 
 const UUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 const ISO_TIMESTAMP_PATTERN = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g;

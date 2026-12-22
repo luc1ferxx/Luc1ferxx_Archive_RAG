@@ -6,6 +6,7 @@ import {
   createDagPlannerAdapter,
   createReplanAdapter,
 } from "../app-services.js";
+import { withEnvironmentOverrides as withEnv } from "../evaluation/agent-eval-harness.js";
 import { DAG_PLANNER_IDS } from "../rag/agent-dag-planner-adapter.js";
 import { REPLAN_ADAPTER_IDS } from "../rag/agent-replan-adapter.js";
 import { REPLAN_REASON_CODES } from "../rag/agent-replanner.js";
@@ -19,32 +20,6 @@ import {
 // decision, not a preference: it decides whether a model is allowed to shape a
 // plan that will actually execute. These tests pin that decision to the dials
 // the operator sets, so it cannot drift into "on" by default.
-
-const withEnv = async (overrides, callback) => {
-  const originalValues = new Map(
-    Object.keys(overrides).map((key) => [key, process.env[key]])
-  );
-
-  for (const [key, value] of Object.entries(overrides)) {
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
-
-  try {
-    return await callback();
-  } finally {
-    for (const [key, value] of originalValues.entries()) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
-  }
-};
 
 test("the DAG planner follows the rollout dial the V1 planner already reads", async () => {
   await withEnv({ AGENT_PLANNER_ROLLOUT: "llm" }, () => {

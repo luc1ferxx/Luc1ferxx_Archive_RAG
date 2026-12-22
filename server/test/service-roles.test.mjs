@@ -8,6 +8,7 @@ import path from "node:path";
 import express from "express";
 
 import { createApp as createProductionApp } from "../app.js";
+import { withEnvironmentOverrides as withEnvironment } from "../evaluation/agent-eval-harness.js";
 import { createAgentApp as createProductionAgentApp } from "../rag/agent-service/app.js";
 import {
   ADMIN_PERMISSION_CLAIM,
@@ -104,32 +105,6 @@ const baseOptions = (overrides = {}) => ({
   intentPlannerAdapter: deterministicIntentPlannerAdapter,
   ...overrides,
 });
-
-const withEnvironment = async (overrides, work) => {
-  const previous = Object.fromEntries(
-    Object.keys(overrides).map((key) => [key, process.env[key]])
-  );
-
-  for (const [key, value] of Object.entries(overrides)) {
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
-
-  try {
-    return await work();
-  } finally {
-    for (const [key, value] of Object.entries(previous)) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
-  }
-};
 
 const startServer = async (app) => {
   const server = createServer(app);

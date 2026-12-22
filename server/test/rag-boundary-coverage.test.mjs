@@ -1,5 +1,6 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { withEnvironmentOverrides as withEnv } from "../evaluation/agent-eval-harness.js";
 import { chunkDocument } from "../rag/chunker.js";
 import {
   buildCitation,
@@ -35,32 +36,6 @@ import {
 
 const originalFetch = globalThis.fetch;
 const originalConsoleError = console.error;
-
-const withEnv = async (overrides, callback) => {
-  const originalValues = new Map(
-    Object.keys(overrides).map((key) => [key, process.env[key]])
-  );
-
-  for (const [key, value] of Object.entries(overrides)) {
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
-
-  try {
-    return await callback();
-  } finally {
-    for (const [key, value] of originalValues.entries()) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
-  }
-};
 
 const makeResult = ({
   id,

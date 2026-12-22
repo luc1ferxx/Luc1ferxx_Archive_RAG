@@ -7,6 +7,7 @@ import path from "node:path";
 
 import express from "express";
 
+import { withEnvironmentOverrides as withEnvironment } from "../evaluation/agent-eval-harness.js";
 import { buildHealthReport } from "../health.js";
 import { createAgentApp } from "../rag/agent-service/app.js";
 import {
@@ -80,32 +81,6 @@ const appOptions = (overrides = {}) => ({
   ragService: createStubRagService(),
   ...overrides,
 });
-
-const withEnvironment = async (overrides, work) => {
-  const previous = Object.fromEntries(
-    Object.keys(overrides).map((key) => [key, process.env[key]])
-  );
-
-  for (const [key, value] of Object.entries(overrides)) {
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
-
-  try {
-    return await work();
-  } finally {
-    for (const [key, value] of Object.entries(previous)) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
-  }
-};
 
 const findClosedPort = async () => {
   const server = createServer();

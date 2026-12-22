@@ -5,6 +5,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
+import { withEnvironmentOverrides as withEnv } from "../evaluation/agent-eval-harness.js";
 import { createInMemoryIngestJobStore } from "../rag/ingest-job-store.js";
 import { createIngestWorker } from "../rag/ingest-worker.js";
 import { LLMOPS_OPERATIONS, recordLlmOpsMetric } from "../rag/llmops-metrics.js";
@@ -68,30 +69,6 @@ const registry = getMetricsRegistry();
 const quietLogger = { error() {}, log() {}, warn() {} };
 
 const read = async () => parseExposition(await registry.expose());
-
-const withEnv = async (overrides, work) => {
-  const previous = Object.fromEntries(Object.keys(overrides).map((key) => [key, process.env[key]]));
-
-  Object.entries(overrides).forEach(([key, value]) => {
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  });
-
-  try {
-    return await work();
-  } finally {
-    Object.entries(previous).forEach(([key, value]) => {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    });
-  }
-};
 
 const closedPort = async () => {
   const server = http.createServer();

@@ -5,6 +5,7 @@ import "./langgraph-support/langsmith-off.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { withEnvironmentOverrides as withEnv } from "../evaluation/agent-eval-harness.js";
 import { runAgentRag } from "../rag/agent.js";
 import { EXECUTION_GRAPH_CHECKPOINT_RESULT_KEY } from "../rag/agent-execution-graph-checkpoint.js";
 import { isAgentRunRevisionConflictError } from "../rag/agent-run-revision.js";
@@ -659,29 +660,6 @@ const createContractRagService = () => ({
       : null,
   listDocuments: () => [{ docId: CONTRACT_DOC_ID, fileName: "services-agreement.pdf" }],
 });
-
-const withEnv = async (overrides, work) => {
-  const previous = Object.fromEntries(
-    Object.keys(overrides).map((name) => [name, process.env[name]])
-  );
-  const apply = (values) => {
-    for (const [name, value] of Object.entries(values)) {
-      if (value === undefined) {
-        delete process.env[name];
-      } else {
-        process.env[name] = value;
-      }
-    }
-  };
-
-  apply(overrides);
-
-  try {
-    return await work();
-  } finally {
-    apply(previous);
-  }
-};
 
 // The removed runtime dials stay unset (the only setting that selects
 // nothing).

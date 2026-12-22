@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { withEnvironmentOverrides as withEnv } from "../evaluation/agent-eval-harness.js";
 import {
   getIngestJobsPostgresTable,
   getRagIngestJobLeaseMs,
@@ -69,32 +70,6 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PDF_BYTES = Buffer.from("%PDF-1.4 ingest job fixture");
 const ALICE = { userId: "alice", workspaceId: "ws-a" };
 const BOB = { userId: "bob", workspaceId: "ws-b" };
-
-const withEnv = async (overrides, callback) => {
-  const previous = Object.fromEntries(
-    Object.keys(overrides).map((key) => [key, process.env[key]])
-  );
-
-  for (const [key, value] of Object.entries(overrides)) {
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
-
-  try {
-    return await callback();
-  } finally {
-    for (const [key, value] of Object.entries(previous)) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
-  }
-};
 
 const silentLogger = { error() {}, log() {}, warn() {} };
 

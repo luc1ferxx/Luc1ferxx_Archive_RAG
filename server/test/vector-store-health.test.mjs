@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
+import { withEnvironmentOverrides as withEnv } from "../evaluation/agent-eval-harness.js";
 import { buildHealthReport } from "../health.js";
 import { derivePgvectorHealthProblems } from "../health.js";
 import { configureRagDataDirectory, getRagDataDirectory } from "../rag/storage.js";
@@ -12,32 +13,6 @@ import { resetVectorStore } from "../rag/vector-store.js";
 // The vector store health entry is the operator's first stop when retrieval
 // misbehaves. These are the branches reachable without a database; the
 // pgvector-with-database branches live in the integration suite.
-
-const withEnv = async (overrides, callback) => {
-  const originalValues = new Map(
-    Object.keys(overrides).map((key) => [key, process.env[key]])
-  );
-
-  for (const [key, value] of Object.entries(overrides)) {
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
-
-  try {
-    return await callback();
-  } finally {
-    for (const [key, value] of originalValues.entries()) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
-  }
-};
 
 const quietStores = {
   ADMIN_AUDIT_STORE_PROVIDER: "memory",

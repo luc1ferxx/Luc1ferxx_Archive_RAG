@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { withEnvironmentOverrides as withEnv } from "../evaluation/agent-eval-harness.js";
 import { runAgentRag } from "../rag/agent.js";
 import {
   createAgentRunService,
@@ -19,26 +20,6 @@ const accessScope = Object.freeze({ userId: "dial-user", workspaceId: "dial-work
 const DOC_ID = "vendor-msa";
 const QUESTION = "What notice period does the vendor require before renewal?";
 const ANSWER = "The vendor requires 30 days written notice before renewal. [Source 1]";
-
-const withEnv = async (overrides, callback) => {
-  const previous = Object.fromEntries(
-    Object.keys(overrides).map((key) => [key, process.env[key]])
-  );
-
-  for (const [key, value] of Object.entries(overrides)) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
-
-  try {
-    return await callback();
-  } finally {
-    for (const [key, value] of Object.entries(previous)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  }
-};
 
 const createRagService = () => {
   const calls = [];

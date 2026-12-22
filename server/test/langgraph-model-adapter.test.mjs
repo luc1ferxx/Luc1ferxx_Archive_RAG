@@ -11,6 +11,7 @@ import { AIMessage, HumanMessage, SystemMessage, ToolMessage } from "@langchain/
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
 import { z } from "zod";
 
+import { withEnvironmentOverrides as withEnv } from "../evaluation/agent-eval-harness.js";
 import { createChatPromptTemplate } from "../lib/prompt-template.js";
 import {
   buildIntentPlannerPrompt,
@@ -51,24 +52,6 @@ import { createRunUsage, getRunPromptUsage, runWithRunUsage } from "../rag/run-u
 // event or in an error the adapter raises.
 const PROMPT_SENTINEL = "QUOKKA-PROMPT-7731";
 const REPLY_SENTINEL = "QUOKKA-REPLY-4419";
-
-const withEnv = async (values, action) => {
-  const saved = Object.fromEntries(Object.keys(values).map((name) => [name, process.env[name]]));
-  const apply = (entries) => {
-    for (const [name, value] of Object.entries(entries)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  };
-
-  apply(values);
-
-  try {
-    return await action();
-  } finally {
-    apply(saved);
-  }
-};
 
 // Settings that change the openai.js path; cleared so a developer's shell (the
 // test process inherits it) cannot move the call to a gateway, Redis or

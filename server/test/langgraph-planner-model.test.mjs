@@ -119,28 +119,11 @@ const {
 const { createRunUsage, getRunPromptUsage, runWithRunUsage } = await import("../rag/run-usage.js");
 const { parseFirstJsonValue } = await import("../rag/structured-output.js");
 const { withSpan } = await import("../rag/tracing.js");
+const { withEnvironmentOverrides: withEnv } = await import("../evaluation/agent-eval-harness.js");
 
 // Each scenario's one side is keyed by the path it ran on: the chat model
 // (LangGraph's adapter). The golden is the deleted direct path's.
 const SIDE = "langgraph";
-
-const withEnv = async (values, action) => {
-  const saved = Object.fromEntries(Object.keys(values).map((name) => [name, process.env[name]]));
-  const apply = (entries) => {
-    for (const [name, value] of Object.entries(entries)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  };
-
-  apply(values);
-
-  try {
-    return await action();
-  } finally {
-    apply(saved);
-  }
-};
 
 // Settings that move the openai.js path elsewhere (a gateway, Redis, other
 // limits, prompt-only JSON); cleared so the developer's shell cannot.

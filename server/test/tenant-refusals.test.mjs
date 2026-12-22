@@ -13,6 +13,7 @@ import path from "node:path";
 import express from "express";
 
 import { bindDatabaseTenant, requireApiAuth } from "../auth.js";
+import { withEnvironmentOverrides as withEnv } from "../evaluation/agent-eval-harness.js";
 import { createAgentTaskService } from "../rag/agent-tasks.js";
 import {
   createInMemoryIngestJobStore,
@@ -70,24 +71,6 @@ import {
 
 const ALICE = { userId: "alice", workspaceId: "ws-a" };
 const FAMILY = "archive_rag_tenant_refusals_total";
-
-const withEnv = async (values, run) => {
-  const saved = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
-
-  for (const [key, value] of Object.entries(values)) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
-
-  try {
-    return await run();
-  } finally {
-    for (const [key, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  }
-};
 
 // The process-wide ledger, replaced by one that records what reached it.
 let refusals = [];

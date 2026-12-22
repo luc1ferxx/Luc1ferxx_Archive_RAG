@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
+import { withEnvironmentOverrides as withEnv } from "../evaluation/agent-eval-harness.js";
 import { buildTextPdf } from "../evaluation/load-bench-pdf.mjs";
 import {
   getIngestJobOutputsPostgresTable,
@@ -81,30 +82,6 @@ const ALICE = { userId: "alice", workspaceId: "ws-a" };
 const BOB = { userId: "bob", workspaceId: "ws-b" };
 const silentLogger = { error() {}, log() {}, warn() {} };
 const SPACE = Object.freeze({ key: "test-space|3" });
-
-const withEnv = async (overrides, callback) => {
-  const previous = Object.fromEntries(Object.keys(overrides).map((key) => [key, process.env[key]]));
-
-  for (const [key, value] of Object.entries(overrides)) {
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
-
-  try {
-    return await callback();
-  } finally {
-    for (const [key, value] of Object.entries(previous)) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
-  }
-};
 
 const createClock = (start = Date.parse("2026-09-27T10:00:00.000Z")) => {
   let current = start;

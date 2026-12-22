@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import test from "node:test";
 
 import { requireApiAuth } from "../auth.js";
+import { withEnvironmentOverrides as withEnv } from "../evaluation/agent-eval-harness.js";
 import { describeEffectiveAccess } from "../rag/rbac.js";
 import {
   MAX_FORWARDED_ROLE_ID_LENGTH,
@@ -66,24 +67,6 @@ const expectMalformed = (fn, label) => {
     },
     label
   );
-};
-
-const withEnv = async (overrides, fn) => {
-  const previous = Object.fromEntries(Object.keys(overrides).map((key) => [key, process.env[key]]));
-
-  Object.entries(overrides).forEach(([key, value]) => {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  });
-
-  try {
-    return await fn();
-  } finally {
-    Object.entries(previous).forEach(([key, value]) => {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    });
-  }
 };
 
 // The scope requireApiAuth builds at the edge for one public token.
