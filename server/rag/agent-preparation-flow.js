@@ -54,7 +54,8 @@ export const prepareAgentRun = async ({
   }
 
   const agentRetrievalPlan = setAgentRetrievalPlan(
-    shouldPlanAgentRetrieval(selectedSkills)
+    // The contract read runs one fixed query of its own and reports it: a plan here would be a step nothing uses.
+    shouldPlanAgentRetrieval(selectedSkills) && !plan.contractTask
       ? buildAgentRetrievalPlan({
           question,
           plan,

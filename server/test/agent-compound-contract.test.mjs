@@ -20,7 +20,8 @@ const run = async (options = {}, read = () => contexts) => {
   const response = await runAgentRag({
     agentRunService, docIds: ids, accessScope, question: request, replanAdapter: {},
     ragService: {
-      getDocument: (id, scope) => scope?.workspaceId === "compound" && docs.find(d => d.docId === id),
+      getDocument: (id, scope) => scope?.workspaceId === "compound" && docs.some(d => d.docId === id) &&
+        { ...docs.find(d => d.docId === id), publicFilePath: `/files/${id}.pdf` },
       chat: async (docIds, question, opts) => {
         calls.push({ docIds, question, opts });
         const rows = read(calls.length, docIds);
@@ -40,6 +41,9 @@ test("bind a verified comparison and risk review to one pending approval, with n
   const result = await run({ intentPlannerAdapter: { selectIntentPlan: never }, executionPlannerAdapter: { createExecutionPlan: never } });
   const { plan, calls, stored, approvalGates } = result;
   assert.equal(calls.length, 1);
+  // The one read is the only retrieval step: no planned queries are listed that nothing ran.
+  assert.deepEqual(stored.steps.filter(step => /query_planner|contract_evidence/.test(step.type)).map(step => step.type), ["contract_evidence"]);
+  assert.equal(calls[0].opts.retrievalPlan, undefined);
   assert.equal(calls[0].opts.memoryWrites, false);
   assert.deepEqual(calls[0].opts.accessScope, accessScope);
   assert.deepEqual(plan.goals.map(g => g.status), ["completed", "completed", "waiting_for_user"]);
@@ -47,6 +51,8 @@ test("bind a verified comparison and risk review to one pending approval, with n
   assert.deepEqual(plan.condition, { field: "notice_days", operator: "gt", threshold: 30, actual: 60, met: true });
   assert.equal(plan.evidence.length, 6);
   assert.ok(plan.evidence.every(c => c.status === "verified" && result.ragSources[c.sourceRank - 1]?.docId === c.docId));
+  // The preview opens the cited page only for a source that names its file.
+  assert.ok(result.ragSources.every(s => s.filePath === `/files/${s.docId}.pdf`));
   assert.equal(approvalGates.length, 1);
   assert.equal(approvalGates[0].capabilityId, "task.create");
   assert.ok(approvalGates[0].approvalObjectHash);

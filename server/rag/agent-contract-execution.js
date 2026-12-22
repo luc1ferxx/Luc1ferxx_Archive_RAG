@@ -59,6 +59,8 @@ export const executeContractRead = async ({
       if (!result.ok) throw result.error;
       contexts.push(...(result.value.retrievedContexts ?? []).filter(c => docs.includes(c.docId)));
       bindContractEvidence(taskPlan, contexts, citations);
+      // As on every other citation: without the file path the preview opens no page.
+      for (const citation of citations) citation.filePath = documents.find(d => d.docId === citation.docId)?.publicFilePath ?? "";
     } catch (error) {
       await stepLifecycle?.failStep?.({ id, error });
       if (!temporary(error)) throw error;
