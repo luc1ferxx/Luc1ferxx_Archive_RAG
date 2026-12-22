@@ -215,7 +215,8 @@ const ChatComponent = (props) => {
 
         handleResp(trimmedQuestion, data);
 
-        if (isChatModeOn) {
+        // A removed box hands its answer over, but no longer reads it aloud.
+        if (isChatModeOn && !isUnmountingRef.current) {
           talk(data?.agentAnswer ?? data?.ragAnswer);
         }
       } catch (error) {

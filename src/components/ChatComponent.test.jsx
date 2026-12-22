@@ -12,6 +12,7 @@ vi.mock("react-speech-recognition", () => ({
     stopListening: vi.fn(),
   },
   useSpeechRecognition: () => ({
+    browserSupportsSpeechRecognition: speech.supported,
     transcript: speech.transcript,
     listening: false,
     resetTranscript: () => {
@@ -20,9 +21,11 @@ vi.mock("react-speech-recognition", () => ({
   }),
 }));
 
-const { speech, speechConstructCount } = vi.hoisted(() => ({
-  // What the microphone heard; a test sets it.
-  speech: { transcript: "" },
+const { speak, speech, speechConstructCount } = vi.hoisted(() => ({
+  // As speak-tts without listeners: the promise of a spoken text never settles.
+  speak: vi.fn(() => new Promise(() => {})),
+  // What the microphone heard and whether the browser can listen; a test sets them.
+  speech: { supported: false, transcript: "" },
   speechConstructCount: { value: 0 },
 }));
 
@@ -30,7 +33,7 @@ vi.mock("speak-tts", () => {
   function MockSpeech() {
     speechConstructCount.value += 1;
     this.init = vi.fn().mockResolvedValue(undefined);
-    this.speak = vi.fn().mockResolvedValue(undefined);
+    this.speak = speak;
     this.cancel = vi.fn();
   }
   return { default: MockSpeech };
@@ -50,6 +53,8 @@ describe("ChatComponent", () => {
   beforeEach(() => {
     handleResp = vi.fn();
     setIsLoading = vi.fn();
+    speak.mockClear();
+    speech.supported = false;
     speech.transcript = "";
     mockStreamChatAnswer = vi.fn().mockResolvedValue({
       agentAnswer: "Answer",
@@ -205,6 +210,33 @@ describe("ChatComponent", () => {
     });
     expect(handleResp).not.toHaveBeenCalled();
   });
+
+  // Voice mode is the box's own: the workbench box that takes over has it off.
+  test.each([
+    [false, 1],
+    [true, 0],
+  ])(
+    "in voice mode a box reads its answer aloud, unless it was removed meanwhile (removed %j)",
+    async (removed, spokenTimes) => {
+      speech.supported = true;
+      const request = Promise.withResolvers();
+      mockStreamChatAnswer.mockReturnValueOnce(request.promise);
+      const { unmount } = renderChat({ chatRequestRef: { current: null }, showQuickActions: true });
+      await userEvent.click(screen.getByRole("button", { name: "chat.voiceMode" }));
+      await userEvent.type(screen.getByRole("textbox"), "Asked on Home{enter}");
+
+      if (removed) {
+        unmount();
+      }
+      await act(async () => {
+        request.resolve({ agentAnswer: "Late answer" });
+        // The box waits for the speech engine before it speaks.
+        await new Promise((resolve) => setTimeout(resolve));
+      });
+      expect(handleResp).toHaveBeenCalledWith("Asked on Home", { agentAnswer: "Late answer" });
+      expect(speak).toHaveBeenCalledTimes(spokenTimes);
+    }
+  );
 
   test("hides the inactive retrieval switch without hiding other tools", async () => {
     renderChat();
