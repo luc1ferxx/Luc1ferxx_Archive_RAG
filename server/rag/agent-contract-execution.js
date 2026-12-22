@@ -88,7 +88,11 @@ export const executeContractRead = async ({
         strategy: "focused_clause_query", status: repair.skipped ? "skipped" : after ? "unresolved" : "resolved",
       };
       taskPlan.replans.push(change);
-      addTraceStep({ type: "gap_analysis", label: "Evidence repair", summary: change.status, detail: change,
+      // The failed-steps panel shows this line: a sentence, not the bare status word.
+      const summary = repair.skipped ? `No document call was left to look for ${field} again.`
+        : after ? `${after} of ${targets.length} requested ${field} values are still missing after the focused lookup.`
+        : `The focused lookup found the missing ${field} evidence.`;
+      addTraceStep({ type: "gap_analysis", label: "Evidence repair", summary, detail: change,
         status: { resolved: "completed", skipped: "skipped" }[change.status] ?? "failed" });
     }
   } else if (first.error) {
