@@ -12,11 +12,6 @@ import { fileURLToPath } from "node:url";
 const databaseUrl = String(process.env.PGVECTOR_TEST_DATABASE_URL ?? "").trim();
 const workerMode = process.env.AGENT_GRAPH_POSTGRES_RESUME_WORKER ?? "";
 const execFileAsync = promisify(execFile);
-const deferred = () => {
-  let resolve;
-  const promise = new Promise((finish) => { resolve = finish; });
-  return { promise, resolve };
-};
 const question = "Compare document A and B for risk.";
 const docIds = ["doc-a", "doc-b"];
 const sessionId = "graph-postgres-integration-session";
@@ -230,8 +225,8 @@ const newRunService = (modules) => modules.createAgentRunService({
 // the production store; no fake SQL or timing-dependent sleeps are involved.
 const newBarrierRunService = (modules, eventType) => {
   const store = modules.createPostgresAgentRunStore();
-  const entered = deferred();
-  const release = deferred();
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
   let paused = false;
   const service = modules.createAgentRunService({
     agentRunStore: {
@@ -736,8 +731,8 @@ if (workerMode === "1") {
       const skills = createSkills(modules, tableName, runId);
       const registry = modules.createSkillRegistry(skills);
       const plan = { mode: modules.SKILL_CHAIN_MODE };
-      const checkpointSaved = deferred();
-      const releaseOriginal = deferred();
+      const checkpointSaved = Promise.withResolvers();
+      const releaseOriginal = Promise.withResolvers();
       let effectTableCreated = false;
       let runCreated = false;
 

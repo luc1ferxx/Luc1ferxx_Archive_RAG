@@ -51,7 +51,6 @@ import {
   checkpointId,
   collect,
   createEffects,
-  deferred,
   ids,
   loopMetadata,
   makeCheckpoint,
@@ -174,7 +173,7 @@ const createInstrumentedStore = (inner) => {
     stats,
     store,
     pauseNextGet() {
-      pausedGet = { reached: deferred(), release: deferred() };
+      pausedGet = { reached: Promise.withResolvers(), release: Promise.withResolvers() };
       return pausedGet;
     },
     setBeforeWrite(hook) {
@@ -1409,9 +1408,9 @@ test("pinned LangGraph behaviour on the run-store saver: an AbortSignal rejects 
   });
   const saver = createSaver(fixture, { agentRunService: instrumentedService });
   const fx = { a: 0, bEnd: 0, bStart: 0, c: 0 };
-  const bEntered = deferred();
-  const bRelease = deferred();
-  const bDone = deferred();
+  const bEntered = Promise.withResolvers();
+  const bRelease = Promise.withResolvers();
+  const bDone = Promise.withResolvers();
   const Trail = Annotation.Root({
     trail: Annotation({ default: () => [], reducer: (left, right) => left.concat(right) }),
   });

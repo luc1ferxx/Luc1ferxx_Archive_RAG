@@ -71,15 +71,6 @@ const withEnv = (t, values) => {
   });
 };
 
-const createDeferred = () => {
-  let resolve;
-  const promise = new Promise((settle) => {
-    resolve = settle;
-  });
-
-  return { promise, resolve };
-};
-
 const waitFor = async (check, { label = "condition", timeoutMs = 5_000 } = {}) => {
   const startedAt = Date.now();
 
@@ -124,8 +115,8 @@ const createRagService = ({ chat } = {}) => ({
 // aborts, and records what happened to it.
 const installSlowModel = (t) => {
   const calls = [];
-  let arrived = createDeferred();
-  let release = createDeferred();
+  let arrived = Promise.withResolvers();
+  let release = Promise.withResolvers();
 
   configureOpenAIProvider({
     completeText: (input, { signal } = {}) =>
@@ -155,19 +146,19 @@ const installSlowModel = (t) => {
     },
     release: () => release.resolve(),
     reset: () => {
-      arrived = createDeferred();
-      release = createDeferred();
+      arrived = Promise.withResolvers();
+      release = Promise.withResolvers();
     },
   };
 };
 
 // A model server that takes every request and never answers.
 const startHangingModel = async (t) => {
-  const arrived = createDeferred();
+  const arrived = Promise.withResolvers();
   const requests = [];
   const open = new Set();
   const server = createServer((req, res) => {
-    const closed = createDeferred();
+    const closed = Promise.withResolvers();
     const entry = { closed: closed.promise, closedAt: null };
 
     requests.push(entry);

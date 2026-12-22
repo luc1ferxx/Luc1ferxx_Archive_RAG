@@ -885,21 +885,12 @@ test("over HTTP a 503 is retried by openai.js alone: the adapter sends exactly a
 // The drain decision (docs/adr/0001-langgraph-runtime.md): LangChain's abort
 // signal does not reach openai.js; the request deadline does.
 
-const createDeferred = () => {
-  let resolve;
-  const promise = new Promise((settle) => {
-    resolve = settle;
-  });
-
-  return { promise, resolve };
-};
-
 // A provider that honours an abort signal the way a real client does: the
 // call rejects with the signal's reason as soon as it aborts.
 const withGatedProvider = async (reply, action) => {
   const calls = [];
-  const gate = createDeferred();
-  const started = createDeferred();
+  const gate = Promise.withResolvers();
+  const started = Promise.withResolvers();
 
   configureOpenAIProvider({
     completeText: (input, options) => {

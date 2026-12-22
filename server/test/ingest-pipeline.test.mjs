@@ -94,20 +94,9 @@ const createClock = (start = Date.parse("2026-09-27T10:00:00.000Z")) => {
   };
 };
 
-const createDeferred = () => {
-  let resolve;
-  let reject;
-  const promise = new Promise((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-
-  return { promise, reject, resolve };
-};
-
 // Resolves once `count` callers are waiting, then lets them all through.
 const createBarrier = (count) => {
-  const release = createDeferred();
+  const release = Promise.withResolvers();
   let waiting = 0;
 
   return {
@@ -703,8 +692,8 @@ for (const crashStage of INGEST_STAGES) {
     const clock = createClock();
     const store = createInMemoryIngestJobStore({ now: clock.now });
     const scripted = createScriptedPipeline();
-    const started = createDeferred();
-    const release = createDeferred();
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
 
     // The first worker hangs inside the stage as if its process had died.
     scripted.behaviour[crashStage] = [{ error: new Error("process killed"), hang: { release: release.promise, started: started.resolve } }];

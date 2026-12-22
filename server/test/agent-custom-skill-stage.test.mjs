@@ -37,18 +37,9 @@ import { createSkillRegistry } from "../rag/skills/registry.js";
 // it would not prove that two nodes were actually in flight together.
 // ---------------------------------------------------------------------------
 
-const createDeferred = () => {
-  let resolve;
-  const promise = new Promise((resolvePromise) => {
-    resolve = resolvePromise;
-  });
-
-  return { promise, resolve };
-};
-
 const createBarrier = (size) => {
   const arrivals = [];
-  const opened = createDeferred();
+  const opened = Promise.withResolvers();
 
   return {
     arrivals,
@@ -917,8 +908,8 @@ test("each node is charged once", async () => {
 test("the stage waits for the graph event to persist before returning results", async () => {
   const compare = createRecordingSkill({ id: "compare_documents", label: "Compare" });
   const harness = createHarness({ skills: [compare] });
-  const recordStarted = createDeferred();
-  const recordPersisted = createDeferred();
+  const recordStarted = Promise.withResolvers();
+  const recordPersisted = Promise.withResolvers();
   const order = [];
 
   const stage = runCustomSkillStage({

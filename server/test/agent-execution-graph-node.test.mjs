@@ -41,14 +41,6 @@ import { CUSTOM_RAG_SKILL_CONTRACT } from "../rag/skills/custom/custom-skill-con
 //
 // Timing is asserted with deferred promises, never with elapsed milliseconds.
 
-const createDeferred = () => {
-  let resolve;
-  const promise = new Promise((resolvePromise) => {
-    resolve = resolvePromise;
-  });
-  return { promise, resolve };
-};
-
 const createSkill = ({
   budgetKey = "customSkillCalls",
   execute = async () => ({ abstained: false, citations: [], text: "Answer" }),
@@ -490,8 +482,8 @@ test("a result the Skill's output contract refuses fails the node even when the 
 
 test("a fail_fast failure raises control.aborted before its checkpoint write resolves", async () => {
   const graph = createExecutionGraph({ nodes: [node({ nodeId: "a" })] });
-  const settle = createDeferred();
-  const entered = createDeferred();
+  const settle = Promise.withResolvers();
+  const entered = Promise.withResolvers();
   const run = createNodeRun({
     graph,
     onNodeSettled: async () => {

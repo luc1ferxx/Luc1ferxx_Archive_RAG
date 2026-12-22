@@ -149,15 +149,6 @@ const pinEnv = (t, values) => {
   });
 };
 
-const createDeferred = () => {
-  let resolve;
-  const promise = new Promise((settle) => {
-    resolve = settle;
-  });
-
-  return { promise, resolve };
-};
-
 const waitFor = async (check, { label = "condition", timeoutMs = 5_000 } = {}) => {
   const startedAt = Date.now();
 
@@ -227,8 +218,8 @@ const installStreamingModel = (t, getAnswer) => {
 // signal aborts, recording what happened to it (test/agent-cancellation).
 const installSlowModel = (t) => {
   const calls = [];
-  let arrived = createDeferred();
-  let release = createDeferred();
+  let arrived = Promise.withResolvers();
+  let release = Promise.withResolvers();
 
   configureOpenAIProvider({
     completeText: (input, { signal } = {}) =>
@@ -258,8 +249,8 @@ const installSlowModel = (t) => {
     },
     release: () => release.resolve(),
     reset: () => {
-      arrived = createDeferred();
-      release = createDeferred();
+      arrived = Promise.withResolvers();
+      release = Promise.withResolvers();
     },
   };
 };

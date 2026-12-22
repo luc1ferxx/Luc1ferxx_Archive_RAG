@@ -38,15 +38,6 @@ const FAILING_REPORT = Object.freeze({
   status: "error",
 });
 
-const deferred = () => {
-  let resolve;
-  const promise = new Promise((settle) => {
-    resolve = settle;
-  });
-
-  return { promise, resolve };
-};
-
 // The system router alone over a stub health service, on a clock the test
 // moves. untilArrivals(n) resolves once n more requests have reached the
 // router and joined (or started) the build.
@@ -101,7 +92,7 @@ describe("GET /health and /ready share one health report", () => {
     await withEnv({}, async () => {
       for (const paths of [["/ready"], ["/health"], ["/ready", "/health"]]) {
         let builds = 0;
-        const gate = deferred();
+        const gate = Promise.withResolvers();
         const router = await startRouter({
           buildHealthReport: async () => {
             builds += 1;
@@ -230,7 +221,7 @@ describe("GET /health and /ready share one health report", () => {
         // that build gets the failure, none the older report.
         router.clock.now += HEALTH_REPORT_REUSE_MS;
         fail = true;
-        const held = deferred();
+        const held = Promise.withResolvers();
         gate = held.promise;
         router.untilArrivals(10).then(held.resolve);
         const responses = await Promise.all(

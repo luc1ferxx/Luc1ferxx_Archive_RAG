@@ -37,17 +37,6 @@ import {
   TENANT_RATE_LIMITED_CODE,
 } from "../rag/tenant-limits.js";
 
-const createDeferred = () => {
-  let resolve;
-  let reject;
-  const promise = new Promise((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-
-  return { promise, reject, resolve };
-};
-
 const startServer = async (app) => {
   const server = createServer(app);
 
@@ -518,7 +507,7 @@ const createHarness = async ({ maxConcurrent = 1, rateLimiter } = {}) => {
   const app = express();
 
   app.use((req, res, next) => {
-    const closed = createDeferred();
+    const closed = Promise.withResolvers();
 
     responseClosed.push(closed.promise);
     res.on("close", () => closed.resolve());
@@ -530,15 +519,15 @@ const createHarness = async ({ maxConcurrent = 1, rateLimiter } = {}) => {
       return Promise.resolve(arrived.shift());
     }
 
-    const deferred = createDeferred();
+    const deferred = Promise.withResolvers();
 
     waiting.push(deferred);
     return deferred.promise;
   };
 
   const hold = async (req, res, next) => {
-    const finish = createDeferred();
-    const closed = createDeferred();
+    const finish = Promise.withResolvers();
+    const closed = Promise.withResolvers();
 
     res.on("close", () => closed.resolve());
 
@@ -705,8 +694,8 @@ test("a slot is released when the client leaves before the answer", async () => 
 });
 
 test("a client that leaves while the rate limit waits for Redis takes no slot", async () => {
-  const redisAnswer = createDeferred();
-  const redisAsked = createDeferred();
+  const redisAnswer = Promise.withResolvers();
+  const redisAsked = Promise.withResolvers();
   const redis = {
     eval: async () => {
       redisAsked.resolve();

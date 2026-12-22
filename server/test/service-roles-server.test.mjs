@@ -51,15 +51,6 @@ const okHealthService = {
   runStartupHealthChecks: async () => ({ checks: {}, status: "ok" }),
 };
 
-const createDeferred = () => {
-  let resolve;
-  const promise = new Promise((settle) => {
-    resolve = settle;
-  });
-
-  return { promise, resolve };
-};
-
 const createStubRagService = ({ chat } = {}) => {
   const documents = new Map([["doc-1", { docId: "doc-1", fileName: "notes.pdf" }]]);
 
@@ -113,8 +104,8 @@ const askAgent = (baseUrl) =>
   });
 
 test("role agent starts, reports its role, and drains in-flight requests on SIGTERM", async () => {
-  const release = createDeferred();
-  const chatStarted = createDeferred();
+  const release = Promise.withResolvers();
+  const chatStarted = Promise.withResolvers();
   const exitSpy = createExitSpy();
   const signals = new (await import("node:events")).EventEmitter();
 
@@ -167,8 +158,8 @@ test("role agent starts, reports its role, and drains in-flight requests on SIGT
 });
 
 test("requests still running when the grace period ends are cut, then the process exits", async () => {
-  const release = createDeferred();
-  const chatStarted = createDeferred();
+  const release = Promise.withResolvers();
+  const chatStarted = Promise.withResolvers();
   const exitSpy = createExitSpy();
 
   await withEnvironment({ ARCHIVE_RAG_ROLE: "agent" }, async () => {
@@ -501,8 +492,8 @@ test("graceful shutdown runs workers alongside the drain and finalizers after it
 
 test("a split role writes its tenant usage before a span flush that does not settle", async () => {
   const order = [];
-  const flushStarted = createDeferred();
-  const collectorAnswers = createDeferred();
+  const flushStarted = Promise.withResolvers();
+  const collectorAnswers = Promise.withResolvers();
   const exitSpy = createExitSpy();
 
   configureTenantUsageLedger(

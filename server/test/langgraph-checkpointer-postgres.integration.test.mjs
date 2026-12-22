@@ -418,10 +418,10 @@ if (!databaseUrl) {
   test("on PostgreSQL a commit between the saver's read and its CAS forces the service's retry, and both writes survive", {
     timeout: 120_000,
   }, () => withIntegration(async ({ modules, track }) => {
-    const { checkpointId, deferred, makeCheckpoint, INPUT_METADATA } = modules.contract;
+    const { checkpointId, makeCheckpoint, INPUT_METADATA } = modules.contract;
     const runId = track(newRunId());
-    const reached = deferred();
-    const release = deferred();
+    const reached = Promise.withResolvers();
+    const release = Promise.withResolvers();
     const stats = { conflicts: 0 };
     let armed = false;
     const service = newRunService(modules, (store) => ({

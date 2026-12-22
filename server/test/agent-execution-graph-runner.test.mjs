@@ -43,17 +43,6 @@ import {
 // in flight at the same moment.
 // ---------------------------------------------------------------------------
 
-const createDeferred = () => {
-  let resolve;
-  let reject;
-  const promise = new Promise((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-
-  return { promise, reject, resolve };
-};
-
 /**
  * Resolves once `size` callers have arrived. Lets a test prove that N nodes
  * were genuinely concurrent: if the scheduler serialized them, the first
@@ -61,7 +50,7 @@ const createDeferred = () => {
  */
 const createBarrier = (size) => {
   const arrivals = [];
-  const opened = createDeferred();
+  const opened = Promise.withResolvers();
 
   return {
     arrivals,
@@ -532,8 +521,8 @@ test("runExecutionGraphOnLangGraph rejects out-of-scope request docIds even with
 
 test("runExecutionGraphOnLangGraph does not start a dependent node before its dependency resolves", async () => {
   const started = [];
-  const compareStarted = createDeferred();
-  const compareGate = createDeferred();
+  const compareStarted = Promise.withResolvers();
+  const compareGate = Promise.withResolvers();
   const registry = createRegistry([
     createSkill({
       execute: async () => {
@@ -647,8 +636,8 @@ test("v2 false condition skips without execution or budget and propagates depend
 
 test("v2 true condition waits for the validated source checkpoint", async () => {
   const executed = [];
-  const checkpointEntered = createDeferred();
-  const releaseCheckpoint = createDeferred();
+  const checkpointEntered = Promise.withResolvers();
+  const releaseCheckpoint = Promise.withResolvers();
   const registry = createRegistry([
     createSkill({
       execute: async () => {
@@ -783,7 +772,7 @@ test("runExecutionGraphOnLangGraph binds an upstream output into a typed input i
 test("runExecutionGraphOnLangGraph never exceeds the configured concurrency", async () => {
   let inFlight = 0;
   let peakInFlight = 0;
-  const release = createDeferred();
+  const release = Promise.withResolvers();
   const arrivals = [];
   const registry = createRegistry([
     createSkill({
@@ -869,7 +858,7 @@ test("runExecutionGraphOnLangGraph runs a side-effecting node alone", async () =
 });
 
 test("runExecutionGraphOnLangGraph returns results in declaration order regardless of completion order", async () => {
-  const gates = { first: createDeferred(), second: createDeferred() };
+  const gates = { first: Promise.withResolvers(), second: Promise.withResolvers() };
   const registry = createRegistry([
     createSkill({
       execute: async ({ priorFindings }) => {
@@ -2098,8 +2087,8 @@ test("runExecutionGraphOnLangGraph forwards only validated declared structured o
 });
 
 test("runExecutionGraphOnLangGraph awaits checkpoint before launching a dependent node", async () => {
-  const checkpointEntered = createDeferred();
-  const releaseCheckpoint = createDeferred();
+  const checkpointEntered = Promise.withResolvers();
+  const releaseCheckpoint = Promise.withResolvers();
   const executed = [];
   const registry = createRegistry([
     createSkill({
@@ -2145,9 +2134,9 @@ test("runExecutionGraphOnLangGraph awaits checkpoint before launching a dependen
 });
 
 test("a parallel sibling cannot wake dependents while their checkpoint is pending", async () => {
-  const checkpointEntered = createDeferred();
-  const releaseCheckpoint = createDeferred();
-  const siblingSettled = createDeferred();
+  const checkpointEntered = Promise.withResolvers();
+  const releaseCheckpoint = Promise.withResolvers();
+  const siblingSettled = Promise.withResolvers();
   const executed = [];
   const registry = createRegistry([
     createSkill({
@@ -2249,9 +2238,9 @@ test("runExecutionGraphOnLangGraph stops before dependents when checkpoint persi
 });
 
 test("a sibling checkpoint success cannot hide a same-turn checkpoint failure", async () => {
-  const bothSettling = createDeferred();
-  const releaseSuccessfulCheckpoint = createDeferred();
-  const failOtherCheckpoint = createDeferred();
+  const bothSettling = Promise.withResolvers();
+  const releaseSuccessfulCheckpoint = Promise.withResolvers();
+  const failOtherCheckpoint = Promise.withResolvers();
   const executed = [];
   let settlingCount = 0;
   const registry = createRegistry([
@@ -2317,9 +2306,9 @@ test("a sibling checkpoint success cannot hide a same-turn checkpoint failure", 
 });
 
 test("checkpoint failure drains already-running siblings before rejecting", async () => {
-  const bothSettling = createDeferred();
-  const failCheckpoint = createDeferred();
-  const releaseSibling = createDeferred();
+  const bothSettling = Promise.withResolvers();
+  const failCheckpoint = Promise.withResolvers();
+  const releaseSibling = Promise.withResolvers();
   const executed = [];
   let settlingCount = 0;
   const registry = createRegistry([

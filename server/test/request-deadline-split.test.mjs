@@ -70,15 +70,6 @@ const withEnv = (t, values) => {
   });
 };
 
-const createDeferred = () => {
-  let resolve;
-  const promise = new Promise((settle) => {
-    resolve = settle;
-  });
-
-  return { promise, resolve };
-};
-
 const waitFor = async (check, { label = "condition", timeoutMs = 8_000 } = {}) => {
   const startedAt = Date.now();
 
@@ -121,7 +112,7 @@ const listen = async (t, handler) => {
 const startStandIn = async (t, answer = null) => {
   const requests = [];
   const url = await listen(t, (req, res) => {
-    const closed = createDeferred();
+    const closed = Promise.withResolvers();
     const entry = {
       closed: closed.promise,
       closedAt: null,

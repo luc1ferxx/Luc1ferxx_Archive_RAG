@@ -86,15 +86,6 @@ const embed = (text) => {
   return vector;
 };
 
-const deferred = () => {
-  let resolve;
-  const promise = new Promise((res) => {
-    resolve = res;
-  });
-
-  return { promise, resolve };
-};
-
 const settle = async (rounds = 20) => {
   for (let round = 0; round < rounds; round += 1) {
     await new Promise((resolve) => setImmediate(resolve));
@@ -283,8 +274,8 @@ test("pgvector: one quota scope's queued commits hold one pooled connection, so 
   // commit checked out a connection and then waited on the scope's advisory
   // lock in it, so the backlog held the whole pool for as long as it lasted.
   const store = createSharedRegistryStore();
-  const firstWrite = deferred();
-  const gate = deferred();
+  const firstWrite = Promise.withResolvers();
+  const gate = Promise.withResolvers();
   let writes = 0;
 
   process.env.TENANT_MAX_DOCUMENTS = "10";
@@ -334,8 +325,8 @@ test("pgvector: one quota scope's queued commits hold one pooled connection, so 
 
 test("without a quota (the default) commits into one workspace are not serialized in this process", async () => {
   const store = createSharedRegistryStore();
-  const firstWrite = deferred();
-  const gate = deferred();
+  const firstWrite = Promise.withResolvers();
+  const gate = Promise.withResolvers();
   let reached = 0;
 
   configureDocumentRegistryStore(store);

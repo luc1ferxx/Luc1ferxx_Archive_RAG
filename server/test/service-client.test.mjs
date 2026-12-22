@@ -33,15 +33,6 @@ const SECRET = "c".repeat(20) + "-client-secret-0123456789";
 const ENV = { ARCHIVE_RAG_ROLE: "api", INTERNAL_SERVICE_KEYS: `k1:${SECRET}` };
 const ALICE = { authenticated: true, userId: "alice", workspaceId: "ws-1" };
 
-const deferred = () => {
-  let resolve;
-  const promise = new Promise((settle) => {
-    resolve = settle;
-  });
-
-  return { promise, resolve };
-};
-
 const sendJson = (res, status, body) => {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(body));
@@ -84,7 +75,7 @@ const startReplica = async (name, handler = (req, res) => sendJson(res, 200, { r
     url: `http://127.0.0.1:${server.address().port}`,
     waitForHits: (count) => {
       if (hits.length >= count) return Promise.resolve();
-      const waiter = { count, ...deferred() };
+      const waiter = { count, ...Promise.withResolvers() };
       waiters.push(waiter);
       return waiter.promise;
     },
@@ -107,7 +98,7 @@ const makeClient = (urls, options = {}) =>
 const replicaOf = (result) => result.json?.replica;
 
 test("the least busy replica is chosen and ties rotate", async (t) => {
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   const a = await startReplica("a", async (req, res) => {
     if (req.url === "/hold") await gate.promise;
     sendJson(res, 200, { replica: "a" });
@@ -329,7 +320,7 @@ test("answers pass through and the client alone sets internal headers", async (t
 });
 
 test("streams pass through and keep the replica busy until the body ends", async (t) => {
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   const replica = await startReplica("s", async (req, res) => {
     res.writeHead(200, { "content-type": "text/event-stream" });
     res.write("data: one\n\n");

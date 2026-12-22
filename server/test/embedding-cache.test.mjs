@@ -274,19 +274,10 @@ const waitUntil = async (condition, label) => {
   assert.fail(`timed out waiting until ${label}`);
 };
 
-const createDeferred = () => {
-  let resolve;
-  const promise = new Promise((done) => {
-    resolve = done;
-  });
-
-  return { promise, resolve };
-};
-
 // A stand-in embedder that holds every call until released and records the
 // request context each call ran in.
 const createHeldProvider = () => {
-  const release = createDeferred();
+  const release = Promise.withResolvers();
   const seen = [];
   const provider = {
     completeText: async () => "answer",

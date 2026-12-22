@@ -16,15 +16,6 @@ import { configureOpenAIProvider, resetOpenAIProvider } from "../rag/openai.js";
 
 const SERPAPI_ERROR_PRELOAD = new URL("./chat-mcp/serpapi-error-answer.mjs", import.meta.url).href;
 
-const createDeferred = () => {
-  let resolve;
-  const promise = new Promise((settle) => {
-    resolve = settle;
-  });
-
-  return { promise, resolve };
-};
-
 const useEnvironment = (t, values) => {
   const saved = Object.fromEntries(Object.keys(values).map((name) => [name, process.env[name]]));
 
@@ -90,8 +81,8 @@ const useModel = (t, completeText) => {
 };
 
 test("a search whose own model call fails leaves the shared client to the searches still in flight", async (t) => {
-  const slowSearchStarted = createDeferred();
-  const slowSearchAnswers = createDeferred();
+  const slowSearchStarted = Promise.withResolvers();
+  const slowSearchAnswers = Promise.withResolvers();
 
   useEnvironment(t, { OPENAI_API_KEY: "test-key" });
   const connections = useSearchServer(t, async (query) => {
@@ -121,7 +112,7 @@ test("a search whose own model call fails leaves the shared client to the search
 });
 
 test("a search in flight when its connection closes is sent again on a new one", async (t) => {
-  const firstSearchStarted = createDeferred();
+  const firstSearchStarted = Promise.withResolvers();
   let searches = 0;
 
   useEnvironment(t, { OPENAI_API_KEY: "test-key" });
@@ -148,7 +139,7 @@ test("a search in flight when its connection closes is sent again on a new one",
 });
 
 test("a search that fails after its whole timeout has passed is not sent again", async (t) => {
-  const firstSearchStarted = createDeferred();
+  const firstSearchStarted = Promise.withResolvers();
   let searches = 0;
 
   useEnvironment(t, { OPENAI_API_KEY: "test-key" });

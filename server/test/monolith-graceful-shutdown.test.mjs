@@ -63,15 +63,6 @@ after(async () => {
   rmSync(tempRoot, { force: true, recursive: true });
 });
 
-const createDeferred = () => {
-  let resolve;
-  const promise = new Promise((settle) => {
-    resolve = settle;
-  });
-
-  return { promise, resolve };
-};
-
 const readBody = async (req) => {
   const chunks = [];
 
@@ -143,13 +134,13 @@ const startFakeModel = async () => {
     // Holds every embedding request (an async ingest job's embed stage) until
     // release().
     holdEmbeddings: () => {
-      embeddingHold = { arrived: createDeferred(), released: createDeferred() };
+      embeddingHold = { arrived: Promise.withResolvers(), released: Promise.withResolvers() };
       releases.add(embeddingHold.released.resolve);
 
       return { arrived: embeddingHold.arrived.promise, release: embeddingHold.released.resolve };
     },
     holdChat: () => {
-      hold = { arrived: createDeferred(), released: createDeferred() };
+      hold = { arrived: Promise.withResolvers(), released: Promise.withResolvers() };
       releases.add(hold.released.resolve);
 
       return { arrived: hold.arrived.promise, release: hold.released.resolve };

@@ -65,15 +65,6 @@ const CITED_ANSWER = {
   text: "The allocation amount is 5 units [Source 1].",
 };
 
-const createDeferred = () => {
-  let resolve;
-  const promise = new Promise((settle) => {
-    resolve = settle;
-  });
-
-  return { promise, resolve };
-};
-
 const createStubRagService = ({ chat, chatCalls = [], scopes = [] } = {}) => {
   const documents = new Map([["doc-1", { docId: "doc-1", fileName: "notes.pdf" }]]);
 
@@ -378,8 +369,8 @@ test("the edge relays /chat/stream event by event, ending with the /chat result"
 });
 
 test("a client leaving /chat/stream aborts the upstream request while the run still finishes", async () => {
-  const release = createDeferred();
-  const chatStarted = createDeferred();
+  const release = Promise.withResolvers();
+  const chatStarted = Promise.withResolvers();
   const split = await startSplitDeployment({
     agentOptions: {
       ragService: createStubRagService({
@@ -635,7 +626,7 @@ test("a slow client that leaves /chat/stream mid-relay releases the upstream str
   // The upstream always has another event ready, as a busy agent does; the
   // public client stops reading so the edge's writes back up, then leaves.
   const event = `event: trace_step\ndata: ${JSON.stringify({ pad: "x".repeat(64 * 1024) })}\n\n`;
-  const cancelled = createDeferred();
+  const cancelled = Promise.withResolvers();
   let pulls = 0;
   const client = {
     stream: async () =>

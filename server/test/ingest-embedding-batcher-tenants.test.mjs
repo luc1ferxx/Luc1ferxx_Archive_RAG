@@ -54,14 +54,6 @@ const withEnv = (t, values) => {
   });
 };
 
-const deferred = () => {
-  let resolve;
-  const promise = new Promise((res) => {
-    resolve = res;
-  });
-  return { promise, resolve };
-};
-
 // An in-process quota stand-in: records admissions and charges; `refuse`
 // names the tenants (by userId) it refuses.
 const createRecordingQuotas = ({ refuse = [] } = {}) => {
@@ -266,7 +258,7 @@ test("per tenant (the model gateway's path): each request carries one tenant's t
 
 test("under a cap, a tenant behind another tenant's backlog leaves in the next request", async () => {
   for (const mergeAcrossTenants of [true, false]) {
-    const gate = deferred();
+    const gate = Promise.withResolvers();
     const calls = [];
     const batcher = createEmbeddingBatcher({
       embed: async (texts) => {
