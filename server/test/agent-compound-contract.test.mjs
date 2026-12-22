@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { runAgentRag } from "../rag/agent.js";
 import { createAgentRunService } from "../rag/agent-runs.js";
+import { buildAgentRunRecoveryState } from "../rag/agent-run-recovery-actions.js";
 import { createAgentRunStepExecutor } from "../rag/agent-run-step-executor.js";
 import { DOCCOMPARE_FIXTURES } from "../evaluation/build-doccompare-fixtures.mjs";
 
@@ -225,6 +226,32 @@ test("an ordinary to-do beside two selected contracts opens the plain to-do appr
   assert.equal(result.approvalGates?.length, 1);
   assert.equal(result.approvalGates[0].capabilityId, "task.create");
   assert.equal(result.approvalGates[0].inputPreview.description, question);
+});
+
+test("partial goals and an unresolved repair are stored as failed checks, and the evidence panel gets its fields", async () => {
+  // Round 3 of the demo: neither contract has a payment clause.
+  const pages = contexts.map((context, i) => ({ ...context, text: docs[i].pages[1].join(" ") }));
+  const checks = steps => steps.filter(s => ["gap_analysis", "self_check"].includes(s.type)).map(s => [s.label, s.status]);
+  const { plan, stored, calls, agentTrace, ragEvidenceSummary, agentWorkingMemory } = await run({}, () => pages);
+  assert.deepEqual(plan.goals.map(g => g.status), ["partial", "partial", "blocked"]);
+  assert.deepEqual(plan.replans.map(r => r.status), ["unresolved"]);
+  const failed = [["Evidence repair", "failed"], ["逐项比较", "failed"], ["核对风险", "failed"]];
+  assert.deepEqual(checks(agentTrace), failed);
+  assert.deepEqual(checks(stored.steps), failed);
+  // A failed check neither fails the run nor offers a retry.
+  assert.equal(stored.status, "completed");
+  assert.deepEqual(buildAgentRunRecoveryState({ run: stored }).actions, []);
+  assert.deepEqual(ragEvidenceSummary, { verifiedCount: 4, requiredCount: 6, confident: false,
+    docCoverage: { selectedDocIds: ids, coveredDocIds: ids } });
+  assert.deepEqual(agentWorkingMemory.checkedQueries.map(q => [q.queryId, q.phase, q.primary, q.query]),
+    [["contract:read", "primary", true, calls[0].question], ["contract:repair", "follow_up", false, calls[1].question]]);
+
+  // A repair that the budget did not allow is skipped: neither failed nor completed.
+  const capped = await run({ agentBudget: { maxDocumentRagCalls: 1 } }, () => pages);
+  assert.deepEqual(checks(capped.stored.steps), [["Evidence repair", "skipped"], ["逐项比较", "failed"], ["核对风险", "failed"]]);
+  const complete = await run();
+  assert.deepEqual(checks(complete.stored.steps), [["逐项比较", "completed"], ["核对风险", "completed"]]);
+  assert.equal(complete.ragEvidenceSummary.confident, true);
 });
 
 test("a repair that contradicts an older clause invalidates both the value and the approval", async () => {

@@ -49,7 +49,9 @@ export const executeContractRead = async ({
     try {
       result = await executeObservedSkill(documentRagSkill, {
         accessScope, ragService, docIds: docs, question, userId, sessionId: null, evidenceOnly: true,
-      }, { phase: retry ? "follow_up" : "primary", budget });
+      }, { phase: retry ? "follow_up" : "primary", budget,
+        // The Skill plans no query on this path: the read reports the one it runs.
+        observedRetrievalPlan: { retrievalQueries: [{ id, label, query: question, primary: !retry }] } });
       throwIfRequestCancelled();
       if (buildContractAuthorization(scopedDocuments()) !== authorization) {
         throw Object.assign(new Error("The selected contracts changed. Please compare them again."), { status: 409 });
@@ -84,19 +86,26 @@ export const executeContractRead = async ({
         strategy: "focused_clause_query", status: repair.skipped ? "skipped" : after ? "unresolved" : "resolved",
       };
       taskPlan.replans.push(change);
-      addTraceStep({ type: "gap_analysis", label: "Evidence repair", summary: change.status, detail: change });
+      addTraceStep({ type: "gap_analysis", label: "Evidence repair", summary: change.status, detail: change,
+        status: { resolved: "completed", skipped: "skipped" }[change.status] ?? "failed" });
     }
   } else if (first.error) {
     throw first.error;
   }
   const text = evaluateContractTask(taskPlan, { canApprove: Boolean(authorization) });
+  // A step has no "partial" status. A goal that fell short is a failed check,
+  // as on the document path, never a completed one.
   for (const goal of taskPlan.goals.filter(goal => goal.id !== "task")) {
-    addTraceStep({ type: "self_check", label: goal.label, summary: goal.summary, detail: { goalId: goal.id, status: goal.status } });
+    addTraceStep({ type: "self_check", label: goal.label, summary: goal.summary, detail: { goalId: goal.id, status: goal.status },
+      status: goal.status === "completed" ? "completed" : "failed" });
   }
   // Citations also carry the quotes of a conflict, so they are not a count of verified values.
   const verifiedCount = taskPlan.evidence.filter(row => row.status === "verified").length;
   const value = { text, citations, abstained: citations.length === 0, evidenceSummary: {
     verifiedCount, requiredCount: taskPlan.evidence.length,
+    // Read by the evidence panel: every value verified, and the contracts the citations come from.
+    confident: verifiedCount === taskPlan.evidence.length,
+    docCoverage: { selectedDocIds: docIds, coveredDocIds: unique(citations.map(c => c.docId)) },
   } };
   // The condition goes first: the approval card shows only the start of this text.
   const draft = taskPlan.status === "waiting_for_user"
