@@ -411,8 +411,8 @@ const createGraphResumeError = (reason) => {
  * the Intent Planner, query planner, preparation flow, or outer Execution
  * Planner. A startup worker must first own the persisted CAS claim; runAgentRag
  * cannot do this job, since it always answers in a new run. A checkpoint
- * of the removed v3 unified graph (agent-removed-unified-graph.js) is not a
- * custom-Skill graph and is refused by the check below.
+ * of the removed v3 unified graph is not a custom-Skill graph and is refused
+ * by the check below.
  */
 const resumeAgentExecutionGraphRunInScope = async ({
   accessScope,

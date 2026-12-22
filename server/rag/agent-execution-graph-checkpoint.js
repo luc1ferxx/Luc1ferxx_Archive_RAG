@@ -4,9 +4,10 @@ import { normalizeText } from "../lib/normalize-text.js";
 import { normalizeTaskAccessScope } from "./tasks.js";
 
 // The custom-Skill graph's checkpoint. v2 was the checkpoint of the removed v3
-// unified graph (ADR 0001 phases 10 and 11): nothing writes or reads one any
-// more, and a run that still stores one is handled, by that version string
-// alone, in agent-removed-unified-graph.js.
+// unified graph (ADR 0001 phases 10 and 11): nothing writes one any more, and
+// no module is left for a run that still stores one. Its checkpoint cannot be
+// resealed, so it is not intact: startup recovery never resumes it, and the
+// replay guard refuses every approval and retry on it.
 const EXECUTION_GRAPH_CHECKPOINT_VERSIONS = Object.freeze({
   v1: "v1",
 });

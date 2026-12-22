@@ -13,12 +13,6 @@ import {
   reconcileExecutionGraphCheckpoint,
   isExecutionGraphCheckpointIntact,
 } from "./agent-execution-graph-checkpoint.js";
-import {
-  explainRemovedUnifiedGraphRun,
-  getRemovedUnifiedGraphClaimId,
-  isRemovedUnifiedGraphCheckpoint,
-  isRemovedUnifiedGraphClarification,
-} from "./agent-removed-unified-graph.js";
 
 const normalizeMode = (value) => {
   const mode = normalizeText(value).toLowerCase();
@@ -378,15 +372,12 @@ export const createAgentRunRecoveryService = ({
           return;
         }
 
-        // Read in both modes: a run of the removed v3 unified graph
-        // (agent-removed-unified-graph.js) is handed over under the resume
-        // claim an earlier startup may have left on it, which the run store
-        // requires before it marks a claimed run.
+        // Read in both modes: the run store marks a claimed run only for the
+        // caller that names its claim, and a retired claim is named below.
         const loadedGraph = await agentRunService.getExecutionGraphCheckpoint?.({
           accessScope,
           runId: run.runId,
         });
-        const removedGraphClaimId = getRemovedUnifiedGraphClaimId(loadedGraph?.checkpoint);
         const claim = loadedGraph?.checkpoint?.resumeClaim;
         // Only a lease-bound claim can be retired. Legacy claims have no
         // evidence that their original owner has stopped.
@@ -395,33 +386,6 @@ export const createAgentRunRecoveryService = ({
           !hasSettledAfterResumeClaim(run) ? claim.claimId : null;
 
         if (recoveryMode === "auto") {
-          if (isRemovedUnifiedGraphCheckpoint(loadedGraph?.checkpoint)) {
-            // One already finalized as a question for the user is settled:
-            // nothing crashed. Any other can never be continued, so it goes to
-            // an operator; it would otherwise wait forever unlisted. That
-            // includes a graph an earlier startup claimed and never settled:
-            // elsewhere a claim means its owner may still be running, but no
-            // process of this version can own this one.
-            if (
-              isRemovedUnifiedGraphClarification({
-                checkpoint: loadedGraph.checkpoint,
-                run,
-              })
-            ) {
-              skippedCount += 1;
-              return;
-            }
-
-            await markManualRecovery({
-              accessScope,
-              expectedGraphResumeClaimId: removedGraphClaimId,
-              fallbackReason: explainRemovedUnifiedGraphRun({ run }),
-              requestedMode: "auto",
-              run,
-            });
-            return;
-          }
-
           if (loadedGraph || hasExecutedGuardedGraph(run)) {
             if (loadedGraph?.checkpoint?.resumeClaim && !retiredClaimId) {
               // A claimed graph may still be running in another worker. The
@@ -503,7 +467,7 @@ export const createAgentRunRecoveryService = ({
 
         await markManualRecovery({
           accessScope,
-          expectedGraphResumeClaimId: removedGraphClaimId ?? retiredClaimId,
+          expectedGraphResumeClaimId: retiredClaimId,
           fallbackReason: reason,
           requestedMode: recoveryMode,
           run,
