@@ -28,6 +28,26 @@ test("colloquial signals reach comparison, risk and timeline, while negation sup
   assert.equal(buildIntentPlanCandidates({ question: "请并排看一下两份文件，不用分析风险。", docIds })[0].id, "compare_documents");
 });
 
+test("an ordinary to-do is not a contract task, whatever everyday words it holds", () => {
+  for (const [question, selected] of [
+    ["When the build finishes, create a task to notify QA", []],
+    ["Create a task to compare prices of two laptops", []],
+    ["如果老板回复了，帮我创建一个待办去订会议室", []],
+    ["新增待办：金额超过一万就上报", []],
+    ["Create a task: refund the customer if the amount is above 100 dollars", []],
+    ["Add a task: buy more paper", docIds],
+    ["帮我创建一个待办：如果周五前没收到回复就催一下供应商", docIds],
+  ]) {
+    const [first] = buildIntentPlanCandidates({ question, docIds: selected });
+    assert.equal(first.id, "workspace_action", question);
+    assert.equal(first.plan.contractTask, undefined, question);
+    assert.equal(first.plan.actionCapabilityId, "task.create", question);
+  }
+  // A to-do about two contracts still is one.
+  const [contract] = buildIntentPlanCandidates({ question: "对比两份合同，然后创建一条复核待办。", docIds });
+  assert.equal(contract.id, "compound_contract");
+});
+
 test("opted-in fact fast path runs both validators without spending planner calls", async () => {
   const { calls, planner, plan } = await select("这份合同的违约金是多少？");
   assert.deepEqual(calls, []);

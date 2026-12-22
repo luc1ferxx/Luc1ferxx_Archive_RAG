@@ -147,6 +147,16 @@ test("do not turn a partially parsed predicate into unconditional task creation"
   }
 });
 
+test("an ordinary to-do beside two selected contracts opens the plain to-do approval", async () => {
+  const question = "Add a task: buy more paper if the amount is above 100 dollars";
+  const result = await run({ question });
+  assert.equal(result.plan, undefined);
+  assert.equal(result.calls.length, 0);
+  assert.equal(result.approvalGates?.length, 1);
+  assert.equal(result.approvalGates[0].capabilityId, "task.create");
+  assert.equal(result.approvalGates[0].inputPreview.description, question);
+});
+
 test("a repair that contradicts an older clause invalidates both the value and the approval", async () => {
   const result = await run({}, n => n === 1 ?
     [contexts[0], { ...contexts[1], text: docs[1].pages[1].join(" ") }] :

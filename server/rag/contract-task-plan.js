@@ -71,6 +71,9 @@ export const detectContractTask = ({ question, signals, docIds }) => {
   const compare = signals.wantsCompareDocuments || /比较|对比|对照|相差|两份|两家|compare/i.test(question);
   const risk = signals.wantsRiskReview || /\brisks?\b|有(?:什么|哪些)坑/i.test(question);
   const unsupported = otherClause.test(question);
+  // "if", "more", "两个" are everyday words: a to-do that names no clause and
+  // no contract is an ordinary to-do, whatever else it says.
+  if (write && !fields.length && !/合同|协议|contract|agreement/i.test(question)) return null;
   if (!write) {
     // Keep open-ended comparisons on the usual Skill path. This reader is
     // only for two-document, unit-bearing clause requests.
