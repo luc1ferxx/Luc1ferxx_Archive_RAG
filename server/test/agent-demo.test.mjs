@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -36,13 +36,13 @@ test("offline demo ingests both PDFs, verifies evidence and conditions, and clea
     });
     closed.then(() => reject(new Error(errors || output)), reject);
   });
-  const post = async (path, body) => {
+  const post = async (path, body, status = 200) => {
     const response = await fetch(url + path, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
       signal: AbortSignal.timeout(10000),
     });
     const result = await response.json();
-    assert.equal(response.status, 200, result.error);
+    assert.equal(response.status, status, result.error);
     return result;
   };
   const compare = (days, extra = "") => post("/chat", {
@@ -79,6 +79,10 @@ test("offline demo ingests both PDFs, verifies evidence and conditions, and clea
   const healthy = await review();
   assert.deepEqual(healthy.nodeRuns.map(n => n.skillId), ["compare_documents", "risk_review"]);
   assert.ok(!healthy.replans.some(r => r.decision === "applied"));
+  // A thumbs click is demo data too: it lands in the temporary folder, not in server/data/feedback.
+  await post("/feedback", { feedbackType: "helpful", question: "q", answer: { agentAnswer: "a" } }, 201);
+  const [demoDirectory] = (await readdir(directory)).filter(name => name.startsWith("archive-agent-demo-"));
+  assert.match(await readFile(join(directory, demoDirectory, "feedback", "feedback.jsonl"), "utf8"), /"feedbackType":"helpful"/);
   child.kill("SIGTERM");
   assert.deepEqual(await closed, [0, null]);
   assert.equal((await readdir(directory)).some(name => name.startsWith("archive-agent-demo-")), false);

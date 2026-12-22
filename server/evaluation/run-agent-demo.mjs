@@ -41,6 +41,7 @@ try {
     AGENT_PLANNER_ROLLOUT: "llm",
     UPLOADS_DIRECTORY: uploadsDirectory,
     UPLOAD_SESSION_DIRECTORY: uploadSessionDirectory,
+    FEEDBACK_DIRECTORY: join(directory, "feedback"),
   });
   if (!apiOnly) {
     const { build } = await import("vite");
