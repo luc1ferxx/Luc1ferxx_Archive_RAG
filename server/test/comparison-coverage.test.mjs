@@ -249,6 +249,18 @@ test("a Chinese item needs its own character pairs, not single characters of ano
   assert.deepEqual(coveredBy("对比两份合同期限、保密期限", texts), [["a"], ["b"]]);
 });
 
+test("a Chinese question tail is not part of the last comparison item", () => {
+  const texts = {
+    a: "第五条 付款期限为三十日。第九条 违约金为合同总额的百分之十。",
+    b: "第五条 付款期限为六十日。违反本合同约定的，承担相应责任；双方另有不同约定的除外。保密信息应妥善保管。",
+  };
+  for (const question of ["这两份合同的付款期限、违约金有什么不同？", "两份合同的付款期限、违约金分别是多少？"]) {
+    assert.deepEqual(coveredBy(question, texts), [["a", "b"], ["a"]], question);
+  }
+  // 是否 before anything but 一致/相同/一样 belongs to the item: 保密信息 alone does not cover it.
+  assert.deepEqual(coveredBy("对比付款期限、保密信息是否包括技术资料", texts), [["a", "b"], []]);
+});
+
 test("an appended topic stays in the retrieval query and out of the comparison item", () => {
   const query = "Compare the monthly data transfer limit and the notice period";
   const [, second] = buildEvidenceRequirements({ query, mode: "compare" });
