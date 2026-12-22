@@ -1956,8 +1956,11 @@ export const createAgentRunService = ({
 
         if (
           TERMINAL_AGENT_RUN_STATUSES.has(run.status) ||
-          isRunMarkedForManualRecovery(run) ||
-          toArray(run.events).some((event) => event.type === "manual_recovery_required") ||
+          // A mark parks its run as waiting. One that is running again was
+          // approved or retried since, so this interruption is a new one.
+          (run.status !== AGENT_RUN_STATUSES.running &&
+            (isRunMarkedForManualRecovery(run) ||
+              toArray(run.events).some((event) => event.type === "manual_recovery_required"))) ||
           (expectedClaimId
             ? normalizeText(checkpoint?.resumeClaim?.claimId) !== expectedClaimId
             : Boolean(checkpoint?.resumeClaim))

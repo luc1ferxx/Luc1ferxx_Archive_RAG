@@ -1,6 +1,9 @@
 import { createTaskService } from "../rag/tasks.js";
 import { createActionTaskService } from "../rag/capabilities/actions.js";
-import { buildAgentRunRecoveryState } from "../rag/agent-run-recovery-actions.js";
+import {
+  buildAgentRunRecoveryState,
+  createAgentRunRecoveryActionService,
+} from "../rag/agent-run-recovery-actions.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -424,6 +427,58 @@ test("a lease lost during an approved capability call fences its settlement and 
   assert.equal(run.approvalGates[0].status, "approved");
   assert.equal(run.steps.find(({ kind }) => kind === "capability_call").status, "running");
   assert.equal(calls, 1);
+});
+
+// The same interruption on a run that a restart had marked while its gate
+// waited. Every later scan used to skip it for that first mark's event: it
+// stayed `running`, off the operator's list, and its cancel answered 409.
+test("an approval interrupted after a restart marked its waiting run is handed to an operator again", async () => {
+  let time = 0;
+  const agentRunStore = createInMemoryAgentRunStore({ leaseClock: () => time });
+  const first = createAgentRunService({ agentRunStore, executionLeases: true });
+  const second = createAgentRunService({ agentRunStore, executionLeases: true });
+  const recovery = createAgentRunRecoveryService({
+    agentRunService: second, recordRecoveryTrace: () => {},
+  });
+  const scan = async (options) =>
+    (await recovery.recoverOnStartup({ mode: "auto", ...options })).manualRecoveredCount;
+  const { gate } = await createPendingApprovalRun(first);
+  const target = { accessScope, runId: "run-approval" };
+
+  // Restarts while the gate waits: marked once, then left alone.
+  assert.deepEqual([await scan(), await scan()], [1, 0]);
+
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const original = createAgentRunStepExecutor({
+    agentRunService: first,
+    capabilityRegistry: {
+      execute: async () => {
+        entered.resolve();
+        await release.promise;
+        return { text: "late answer" };
+      },
+    },
+  }).applyApprovalAction({
+    ...target, action: "approve", gateId: gate.id,
+    payload: { approvalObjectHash: gate.approvalObjectHash },
+  });
+  await Promise.race([entered.promise, original]);
+  // A live approver holds the lease: no scan touches its run.
+  assert.equal(await scan(), 0);
+  // It dies inside the call. The next scan parks the run for an operator again.
+  time += 31_000;
+  assert.equal(await scan({ expiredOnly: true }), 1);
+  release.resolve();
+  await assert.rejects(original, { code: "AGENT_RUN_LEASE_LOST" });
+  const parked = await second.getRun(target);
+  assert.equal(parked.status, AGENT_RUN_STATUSES.waitingForUser);
+  assert.equal(parked.result.recovery.reason, "non_idempotent");
+  assert.equal(await scan(), 0);
+  const { run } = await createAgentRunRecoveryActionService({
+    agentRunService: second, recordRecoveryTrace: () => {},
+  }).applyRecoveryAction({ ...target, action: "cancel" });
+  assert.equal(run.status, AGENT_RUN_STATUSES.canceled);
 });
 
 test("agent run step executor resumes an approved capability step", async () => {

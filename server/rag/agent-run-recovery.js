@@ -371,7 +371,9 @@ export const createAgentRunRecoveryService = ({
             runId: listedRun.runId,
           })) ?? listedRun;
 
-        if (hasManualRecoveryEvent(run)) {
+        // Already with an operator, unless it is running again: the approval
+        // or retry made after the mark was interrupted in its turn.
+        if (hasManualRecoveryEvent(run) && run.status !== AGENT_RUN_STATUSES.running) {
           skippedCount += 1;
           return;
         }
