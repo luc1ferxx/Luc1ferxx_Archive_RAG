@@ -263,11 +263,20 @@ test("a Chinese question tail is not part of the last comparison item", () => {
     "两份合同的付款期限、违约金是否相似？",
     "两份合同的付款期限、违约金有哪些共同点？",
     "两份合同的付款期限、违约金的区别是什么？",
+    // The same words with nothing in front, as English "compare" and "difference" are stop words.
+    "两份合同的付款期限、违约金对比",
+    "两份合同的付款期限、违约金的比较",
+    "两份合同的付款期限、违约金差异",
+    // 请问 opens the question as 请 does.
+    "请问这两份合同的付款期限、违约金区别？",
   ]) {
     assert.deepEqual(coveredBy(question, texts), [["a", "b"], ["a"]], question);
   }
   // 是否 before anything but a comparison word (一致, 相同, 相似 …) belongs to the item: 保密信息 alone does not cover it.
   assert.deepEqual(coveredBy("对比付款期限、保密信息是否包括技术资料", texts), [["a", "b"], []]);
+  // 变化 with nothing in front belongs to the item: stating a price is not stating how it changes.
+  const price = { a: "付款期限三十日。价格变化须提前三十日通知。", b: "付款期限六十日。价格为每件一百元。" };
+  assert.deepEqual(coveredBy("对比付款期限、价格变化", price), [["a", "b"], ["a"]]);
 });
 
 test("the scope phrase may name papers or reports, and in Chinese any noun between a count or 这些 and 的", () => {
@@ -282,6 +291,8 @@ test("the scope phrase may name papers or reports, and in Chinese any noun betwe
   assert.deepEqual(coveredBy("对比两份合同违约金的计算方式、付款期限", fee), [["a"], ["a", "b"]]);
   // 这些文档里的 is "in these documents".
   assert.deepEqual(coveredBy("对比这些文档里的付款期限、违约金", fee), [["a", "b"], ["a"]]);
+  // The wording of the project's own contract question (agent-compound-contract.test.mjs).
+  assert.deepEqual(coveredBy("帮我比较这两份供应商合同的付款期限、违约金", fee), [["a", "b"], ["a"]]);
 });
 
 test("an appended topic stays in the retrieval query and out of the comparison item", () => {
