@@ -610,7 +610,7 @@ LangGraph 状态只放回执（`status`、`reason`、`outputDigest`）。typed �
 
 冻结和删除两个提交（b8e4d2ed..95ce9c2d）交给一个只读的独立复核。结论是没有高、中级缺陷；五条低级意见的处理如下，修正都在删除提交之后的同一分支上。
 
-- LangSmith 的拒绝范围写窄了：`streamAgentRun` 在 run 创建之前检查，所以 `/chat/stream` 拒绝的是所有流式请求，不只是走到外层计划的；`/chat` 对走不到外层计划的请求仍然回答。行为没有改（`server.js` 本来就拒绝带这种变量启动），改的是上面“拒绝已删除的取值”小节和 `AGENTS.md` 里的说法。
+- LangSmith 的拒绝范围写窄了：`streamAgentRun` 在 run 创建之前检查，所以 `/chat/stream` 拒绝的是所有流式请求，不只是走到外层计划的；`/chat` 对走不到外层计划的请求仍然回答。行为没有改（`server.js` 本来就拒绝带这种变量启动），改的是上面“拒绝已删除的取值”小节和 `AGENTS.md` 里的说法（这部分现在在 `docs/implementation-notes.md`）。
 - 测试转换时少了一项比较：两趟对照时，三个 custom-Skill DAG 用例的执行器调用记录（`boundToRun`、`nodeIds`、`reusedNodeIds`）要求两边 `deepStrictEqual`，单趟之后只剩“非空”。现在改成字面量期望。取值在冻结提交 3313b40b 上重新跑过：原生一趟和 LangGraph 一趟记录的都是这组值。
 - 七处检查点的注释只提 `AGENT_RUNTIME`，补上 `AGENT_OUTER_PLAN_RUNTIME`。两处“rollout 关着的进程不加载 LangGraph”的注释在阶段 7 之后不成立，改为：按需导入仍然让不跑 guarded 图的进程不加载图执行器和编译器，LangGraph 本身已由外层计划加载。
 - `rag/config.js` 把进程内的 0.3 ms 和压测的 5.68 → 6.68 ms 写成了一句因果，现在分开写；`docs/agent-rag.md` 补上压测的数字。
@@ -1053,7 +1053,7 @@ LangGraph 状态只放回执（`status`、`reason`、`outputDigest`）。typed �
 
 ### 评测套件的改动
 
-- manifest 从 1.17.0 升到 1.18.0（AGENTS.md 的规则：增删场景或检查项必须同一改动里升版本）。
+- manifest 从 1.17.0 升到 1.18.0（AGENTS.md 的规则，现在在 `docs/implementation-notes.md`：增删场景或检查项必须同一改动里升版本）。
 - `eval:trajectory`：17 → 15 个用例，76 → 63 项检查。删掉的是 `unified_graph_evidence_gated_skill_hand_off`（7 项）和 `unified_graph_approval_gated_action`（6 项），`unified_graph` 这个类别随之消失。
 - `eval:planner`：7 → 6 个用例，27 → 22 项检查。删掉的是 `planner_unified_graph`（5 项）。
 - `eval:recovery-observability`：不变，8 个用例 27 项检查。
@@ -1331,8 +1331,8 @@ LangGraph 状态只放回执（`status`、`reason`、`outputDigest`）。typed �
 
 - **replanner 的新规则在一种情形下反而放宽了（中级，改了）。** tokens、费用或时间用完时 `getRemainingBudget` 把所有调用键报为 0，旧规则因此拒绝；新规则先按 Skill 看，选中的 Skill 没有预算键就放行，于是会调模型。现在先判断“还有没有任何调用预算”，再按 Skill 看；补了测试（去掉修复时失败）。上线的 4 个 custom Skill 都用 `customSkillCalls`，所以生产里很少遇到。
 - **预热的测试证明不了默认加载器真的加载了图模块（中级，改了）。** 测试只看日志行，而默认加载器换成空函数也会打出成功日志。现在预热要确认加载到的模块导出 `runAgentExecutionPlanOnLangGraph`，否则算失败；agent 角色的默认预热有了自己的测试（把默认加载器改坏时失败）。
-- **文档（中级，改了）：** AGENTS.md 两处仍说“第一个请求时加载”。复核还报了“ADR 没有阶段 12 一节”，那是它读文件时这一节还没写进去。
-- **低级（都改了）：** 整图被拒的计数把“执行器准入拒绝、记为已执行”的图也算了进去，改为只数没执行的；没有 Skill 的灰度包装测试在修复前后都通过，改为记录确定性规划器收到的上下文（修复前会被问两次，第一次拿到脱敏上下文）；角色测试没有检查 retrieval 不预热，加了；monolith 测试等预热日志没有超时，改为等两种日志里任一行，预热失败时带着消息失败而不是挂住；AGENTS.md 里“任务的 approve 重入 run”和“批准不带进新 run”两句跟着改了，replanner 规则写窄了也改了；`docs/evaluation.md` 的计数列表补上新计数。
+- **文档（中级，改了）：** AGENTS.md（这部分现在在 `docs/implementation-notes.md`）两处仍说“第一个请求时加载”。复核还报了“ADR 没有阶段 12 一节”，那是它读文件时这一节还没写进去。
+- **低级（都改了）：** 整图被拒的计数把“执行器准入拒绝、记为已执行”的图也算了进去，改为只数没执行的；没有 Skill 的灰度包装测试在修复前后都通过，改为记录确定性规划器收到的上下文（修复前会被问两次，第一次拿到脱敏上下文）；角色测试没有检查 retrieval 不预热，加了；monolith 测试等预热日志没有超时，改为等两种日志里任一行，预热失败时带着消息失败而不是挂住；AGENTS.md（现在在 `docs/implementation-notes.md`）里“任务的 approve 重入 run”和“批准不带进新 run”两句跟着改了，replanner 规则写窄了也改了；`docs/evaluation.md` 的计数列表补上新计数。
 - 复核确认没有问题的：生产里没有调用方再往 `runAgentRag` 或 Capability 调用里塞批准（审批路径之外只有 `capability-steps.js` 那一处，就是审批路径本身）；没有东西 import `tools.js`；删掉的内置 Skill 字段没有读者；围栏在 CAS 里判断，外层计划的图不带 checkpointer；包装两次的规划器也认得出；预热不会拒绝，并发的动态导入共用同一个模块记录，静态 import runner 不会带进 LangGraph。
 
 ### 用户决定：第一个 custom Skill 失败时照样跑第二个（2026-11-16，方案 B）
@@ -1424,7 +1424,7 @@ LangGraph 状态只放回执（`status`、`reason`、`outputDigest`）。typed �
   - 中级，改了：流式草稿的 memo 留着每个前缀的整段结果，内存随句数平方增长，400 句约 70 MB。现在每个前缀查完就丢掉，400 句约 1 MB。
   - 中级，改了：pgvector 规模压测的 recall 一轮，没有把稠密检索的前置语句传下去，测到的是不开迭代扫描的 recall 和执行计划。
   - 低级，接受：子查询预取在问题本身向量化失败、或向量缓存设得比一次请求的查询数还小的时候，会多算向量。
-- **文档，改了**：AGENTS.md、`docs/agent-rag.md`、`docs/configuration.md` 和本 ADR 阶段 12 两处过时的说法。
+- **文档，改了**：AGENTS.md（这部分现在在 `docs/implementation-notes.md`）、`docs/agent-rag.md`、`docs/configuration.md` 和本 ADR 阶段 12 两处过时的说法。
 
 ## 后果
 

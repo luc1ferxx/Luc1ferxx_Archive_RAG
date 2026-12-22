@@ -1,6 +1,6 @@
 # 多租户隔离
 
-本文从整体上说明租户隔离是怎么做的：威胁模型、分层防御、每一层对应的开关和默认值、加固配置，以及验证证据和已知限制。每个开关的细节在 `docs/configuration.md`（"多租户治理"和"租户文件加密"），运维步骤在 `docs/operations.md`，演示在 `docs/demo-tenant-isolation.md`，实现约定在 `AGENTS.md`。
+本文从整体上说明租户隔离是怎么做的：威胁模型、分层防御、每一层对应的开关和默认值、加固配置，以及验证证据和已知限制。每个开关的细节在 `docs/configuration.md`（"多租户治理"和"租户文件加密"），运维步骤在 `docs/operations.md`，演示在 `docs/demo-tenant-isolation.md`，实现约定在 `docs/implementation-notes.md`。
 
 ## 租户模型
 
@@ -60,7 +60,7 @@
 - 开着鉴权、访问范围里有用户或工作区时，会话记忆按 `(userId, workspaceId, sessionId)` 的哈希做键，客户端选的 sessionId 单独构不成租户边界。
 - `LONG_MEMORY_SCOPE=workspace`：开着鉴权时，开启后写入的自由文本笔记和经验记忆只在写入它的工作区可见；不选工作区时写的笔记单独标记为个人范围（迁移 046），也不会出现在任何工作区里；只有固定枚举的偏好（回复语言、回答风格）写成用户级；开启前写入的记忆是用户级的，在每个工作区都可见。数据库策略同步限制。
 - 前端工作区切换器从 `/auth/me` 读可选的工作区（凭据里列出的，`TENANT_MEMBERSHIP=enforce` 下还可能加上注册表里的成员关系）；切换时清掉上一个工作区的界面状态，401 重试仍发往原来的工作区。
-- `RAG_EMBEDDING_CACHE_SCOPE=tenant`、`TENANT_REGISTRY_CACHE_SCOPE=tenant`：缓存按租户分区，命中与否不会泄露别的租户最近问过什么、用过哪个工作区。其他缓存的排查结论见 `AGENTS.md`。
+- `RAG_EMBEDDING_CACHE_SCOPE=tenant`、`TENANT_REGISTRY_CACHE_SCOPE=tenant`：缓存按租户分区，命中与否不会泄露别的租户最近问过什么、用过哪个工作区。其他缓存的排查结论见 `docs/implementation-notes.md`。
 - 公开的 run 事件 id 是每个 run 自己的序号（`runId:n`），不暴露跨租户共用的全局序列。
 
 ### 6. 数据生命周期

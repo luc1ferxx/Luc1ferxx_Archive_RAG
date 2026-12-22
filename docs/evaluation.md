@@ -425,7 +425,7 @@ npm run verify:quality
 - claim 检查没有发现不受支持的结论。
 - 差异部分覆盖每份文档。
 
-不采用时，原因写进 RAG trace 的 `modelRejectReason`，只有代码和计数，不进响应。规则见 AGENTS.md。
+不采用时，原因写进 RAG trace 的 `modelRejectReason`，只有代码和计数，不进响应。规则见 docs/implementation-notes.md。
 
 用 qwen2.5:7b 测了两轮：
 
@@ -436,7 +436,7 @@ npm run verify:quality
   - 另一个是不相关文档用例：nomic 检索让它过了覆盖门控，到答案阶段才拒答。拒答本身没错，但没有带引用，所以页码检查失败。
 - 原因是 Summary / Agreements 里没有标来源的概括句，以及差异句换了数值的说法。也就是说，这个模型的瓶颈在词法 claim 检查，不在标题写法。
 
-**结构化输出（2026-10-21，`RAG_COMPARISON_STRUCTURED_OUTPUT`，2026-11-19 已删除）**：既然 7B 的对比答案全部倒在词法 claim 检查上，就不让它写散文。打开开关后对比调用换成 `comparison_answer_structured` 模板并带 strict JSON Schema：模型按差异点返回每份文档一条逐字引文和它的 Source 编号（编号只能是这次给它看过的）；服务端把每条引文定位到所引证据块里的句子（折叠空白、大小写、引号和破折号写法，数字必须一字不差），同一差异点下引文相同的文档归为一组，少于两组的差异点丢掉，然后把每两组之间的每一对写成有依据模板同样的 `- <文档> states <句子> [Source N]` 两行，再过同一个闸门。机制见 AGENTS.md。
+**结构化输出（2026-10-21，`RAG_COMPARISON_STRUCTURED_OUTPUT`，2026-11-19 已删除）**：既然 7B 的对比答案全部倒在词法 claim 检查上，就不让它写散文。打开开关后对比调用换成 `comparison_answer_structured` 模板并带 strict JSON Schema：模型按差异点返回每份文档一条逐字引文和它的 Source 编号（编号只能是这次给它看过的）；服务端把每条引文定位到所引证据块里的句子（折叠空白、大小写、引号和破折号写法，数字必须一字不差），同一差异点下引文相同的文档归为一组，少于两组的差异点丢掉，然后把每两组之间的每一对写成有依据模板同样的 `- <文档> states <句子> [Source N]` 两行，再过同一个闸门。机制见 docs/implementation-notes.md。
 
 同一台机器、qwen2.5:7b + nomic-embed-text、`eval:synthetic -- evaluation/synthetic-corpus-compare-hard.json --openai-provider real` 各跑 3 轮加 `verify:quality` 1 轮，开关关（87a0734c）和开各一组，`RAG_OBSERVABILITY_ENABLED=true` 下按 RAG trace 的 `modelRejectReason` 统计进入闸门的 16 次对比调用（23 次对比里 7 次走近重复短路、不调模型）：
 
@@ -827,7 +827,7 @@ QASPER dev v0.3（281 篇 NLP 论文、1005 个问题，标注者选定了证据
 
 ### 抽取式作答模式：模型选证据、服务端写答案（2026-10-22，`RAG_QA_EXTRACTIVE_OUTPUT`，2026-11-19 已删除）
 
-**动机**：Agent 路径在 QASPER 上几乎不作答（train 50 题 0/41、dev 100 题 0/91），根因是模型的改写过不了词法 claim 校验；rag 面的官方 F1 停在 0.23 左右，主因是答案长（作答中位 33 词）。对比答案的结构化输出（见"对比答案闸门的拒绝原因"）证明"模型只选证据、服务端按证据写答案"能让校验按构造通过。单文档问答照此做：模型返回最短确切答案和最多 4 条逐字引文（带 Source 编号），服务端把引文定位到证据句、渲染成 finalizer 写法的行，直接答案若是引文子串也写成一行，Yes/No 只放在 `directAnswer` 字段。机制见 AGENTS.md。
+**动机**：Agent 路径在 QASPER 上几乎不作答（train 50 题 0/41、dev 100 题 0/91），根因是模型的改写过不了词法 claim 校验；rag 面的官方 F1 停在 0.23 左右，主因是答案长（作答中位 33 词）。对比答案的结构化输出（见"对比答案闸门的拒绝原因"）证明"模型只选证据、服务端按证据写答案"能让校验按构造通过。单文档问答照此做：模型返回最短确切答案和最多 4 条逐字引文（带 Source 编号），服务端把引文定位到证据句、渲染成 finalizer 写法的行，直接答案若是引文子串也写成一行，Yes/No 只放在 `directAnswer` 字段。机制见 docs/implementation-notes.md。
 
 **先核实的前提（2026-10-22，离线、不调模型）**：
 
@@ -1949,7 +1949,7 @@ train 上（400 题）的损失拆解：
 
 **核查后的修正**（结果写完后做了一次独立核查，判定都不变）：
 - 耗时：原先把扩展耗时写成 1072 题总耗时"其中"的一部分。实际上扩展耗时只算扩展过的 1010 题，结果"一部分"反而比总数大；H 那一步还含段落嵌入。已按两种分母分开写。
-- 机制：AGENTS.md 原先写成"丢掉的证据都只被原问题找到"。存档只能证明 22 题里的 6 题，已改。
+- 机制：AGENTS.md（这一条现在在 docs/implementation-notes.md）原先写成"丢掉的证据都只被原问题找到"。存档只能证明 22 题里的 6 题，已改。
 - 规则修订：原先写"在任何扩展组运行前"，实际上 M 组已经启动，只是入库途中停了，没有发出扩展调用，已改为"产出数字之前"。另外补记：规则提交后看过 6 道题的样例输出。
 
 ### 重排在 top-K 10 下重测：交叉编码器和重排概率门控（2026-11-12，规则先于运行）
@@ -2138,7 +2138,7 @@ train 上（400 题）的损失拆解：
 
 **改了什么**：新增 `RAG_ANSWER_TEMPERATURE`（0–2），只加在文档答案的三种调用上（单文档问答、它的抽取式模式、对比）。默认不设、不发送，请求和以前逐字节相同；值不合法时答案调用直接报错，不会悄悄按默认值采样。`eval:qasper-answers` 记为 `config.answerTemperature`，`compare:qasper-answers` 比较时会列出它的差别（没有这个字段的旧报告按“没发送”算，那时应用从不发送）。**应用默认值不在这一轮的决定范围内**：有的模型只接受默认温度（例如 OpenAI 的推理模型），默认发送会让这些部署的请求失败。所以这一轮只决定评测口径，并给能用温度 0 的部署一条建议。
 
-**样本与环境**：dev，`--exclude-report latest-qasper-answers-citations.json --exclude-report latest-qasper-answers-tk-B.json --cases 200 --seed 1`：182 可答 / 18 不可答 / 148 篇，是 AGENTS.md 留给下一次答案侧确认的干净样本，`--list-cases` 离线复现过。rag 面，qwen2.5:7b + nomic-embed-text，Ollama 0.34.4（`OLLAMA_CONTEXT_LENGTH=8192`），local 索引，一次问一题，机器醒着。环境变量同上一节（`env -i` 白名单加 `DOTENV_CONFIG_PATH=/dev/null`），加 `RAG_OBSERVABILITY_ENABLED=true` 和按臂命名的事件路径。
+**样本与环境**：dev，`--exclude-report latest-qasper-answers-citations.json --exclude-report latest-qasper-answers-tk-B.json --cases 200 --seed 1`：182 可答 / 18 不可答 / 148 篇，是 AGENTS.md（这一条现在在 docs/evaluation-commands.md）留给下一次答案侧确认的干净样本，`--list-cases` 离线复现过。rag 面，qwen2.5:7b + nomic-embed-text，Ollama 0.34.4（`OLLAMA_CONTEXT_LENGTH=8192`），local 索引，一次问一题，机器醒着。环境变量同上一节（`env -i` 白名单加 `DOTENV_CONFIG_PATH=/dev/null`），加 `RAG_OBSERVABILITY_ENABLED=true` 和按臂命名的事件路径。
 
 **臂**：Z 设 `RAG_ANSWER_TEMPERATURE=0`，跑两次（Z1、Z2）；B 不设（端点默认 1.0），跑一次。顺序是 Z1、B、Z2，每次各起一个新的 Ollama 进程：上一节发现同一进程里后跑的一臂会复用前一臂的提示缓存。B 夹在中间，机器越跑越慢的漂移在延迟比较里两边对称。报告名 `latest-qasper-answers-temp0-1`、`latest-qasper-answers-temp-default`、`latest-qasper-answers-temp0-2`。
 
@@ -2473,7 +2473,7 @@ node evaluation/run-qasper-answer-eval.mjs --corpus evaluation/generated/qasper-
 
 #### 第二轮：评审 + 答案模型拒答标记（QASPER train → dev，2026-10-03）
 
-**假设**：第一轮里评审放行了证据其实回答不了的问题。`RAG_QA_ANSWER_VERDICT=true`（见 AGENTS.md "Single-document QA abstention"）让答案模型在证据回答不了时以 `NOT_IN_EVIDENCE:` 开头，这样的回复在评审之前就变成拒答。所以评审加拒答标记，也许能保留答题率的提升，又不回答不可答题。
+**假设**：第一轮里评审放行了证据其实回答不了的问题。`RAG_QA_ANSWER_VERDICT=true`（见 docs/implementation-notes.md "Single-document QA abstention"）让答案模型在证据回答不了时以 `NOT_IN_EVIDENCE:` 开头，这样的回复在评审之前就变成拒答。所以评审加拒答标记，也许能保留答题率的提升，又不回答不可答题。
 
 **结论：没有通过，不改任何默认值**。train 上选出了候选 B2（评审 + 拒答标记 + 7 个开关），但 dev 上它答了 2/9 道不可答题，基线是 0/9，超过了"基线 + 1"的上限，按规则停止，没有跑护栏。7 个开关、`RAG_CLAIM_JUDGE` 和 `RAG_QA_ANSWER_VERDICT` 都保持关闭。
 
@@ -3375,7 +3375,7 @@ ML0 与上一节在 PostgreSQL 上的结果逐题一致。
 修正方案：
 - **改动**：改写找到的块凭向量分放行之前，先拿那条改写和块做一次换词否决，有替换就不放行。另修三处小问题：清洗时去掉 "Translated question:" 前缀；补一条走真实接线的集成测试；更新过时的注释。
 - **臂**：ML5，用 ML4 的 28 题和同样的配置。
-- **规则**：m1–m5′ 同 ML4。五条都过就合并 X3′。任一条不过，就合并 ML4 测过的 X3，并在 AGENTS.md 里把相邻话题的缺口写成 shortcut。
+- **规则**：m1–m5′ 同 ML4。五条都过就合并 X3′。任一条不过，就合并 ML4 测过的 X3，并在 AGENTS.md（这一条现在在 docs/implementation-notes.md）里把相邻话题的缺口写成 shortcut。
 
 **X3′ 的结果（ML5）**：提交 2839812c，题目和配置同 ML4（28 题）。
 
@@ -3390,7 +3390,7 @@ ML0 与上一节在 PostgreSQL 上的结果逐题一致。
 
 **判定**：m1 1/5，不过；m2 7、m3 0、m5′ 3/5，都过。
 
-**处理**：按规则，合并 ML4 测过的 X3，去掉否决。相邻话题的缺口写成 shortcut，见 `buildTranslationBypass`、AGENTS.md 和 docs/agent-rag.md。审查的另外几处修正保留，因为它们不改变 ML4 测过的路径：清洗时去掉 "Translated question:"，补一条走真实接线的测试，更新注释。
+**处理**：按规则，合并 ML4 测过的 X3，去掉否决。相邻话题的缺口写成 shortcut，见 `buildTranslationBypass`、docs/implementation-notes.md 和 docs/agent-rag.md。审查的另外几处修正保留，因为它们不改变 ML4 测过的路径：清洗时去掉 "Translated question:"，补一条走真实接线的测试，更新注释。
 
 **只记录**：
 - zh1–zh3 这次以 "I could not verify the answer…" 结束，也就是回答核对没过；门控拒答时的结束语会是"找到相关内容但不能确认"或者联网审批。所以 m1 的下降不像是否决造成的。
