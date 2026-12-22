@@ -230,10 +230,6 @@
   box-shadow: var(--archive-shadow-composer);
 }
 
-.archive-composer-border .rb-star-border__beam {
-  display: none;
-}
-
 .archive-composer-bar {
   gap: 8px;
   padding: 10px;
@@ -687,15 +683,6 @@
     grid-template-rows: auto auto auto auto;
   }
 
-  .archive-entry-panel-head {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .archive-entry-stats {
-    justify-content: flex-start;
-  }
-
   .archive-home .archive-skill-card-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1009,19 +996,6 @@
 
   .archive-product-nav button {
     height: 36px;
-  }
-
-  .archive-entry-panel {
-    padding-right: 16px;
-    padding-left: 16px;
-  }
-
-  .archive-entry-stats {
-    width: 100%;
-  }
-
-  .archive-entry-stats button {
-    flex: 1 1 84px;
   }
 
   .archive-home .archive-skill-card-grid {

@@ -18,7 +18,6 @@
 }
 
 .archive-source-item,
-.relevant-document-item,
 .document-item {
   width: 100%;
   border: 1px solid var(--archive-border-subtle);
@@ -37,11 +36,6 @@
   padding: 11px 10px 11px 12px;
 }
 
-.relevant-document-item {
-  padding: 9px 10px;
-  cursor: pointer;
-}
-
 .archive-source-item {
   padding: 13px 15px;
   cursor: pointer;
@@ -49,8 +43,6 @@
 
 .document-item:hover,
 .document-item.is-selected,
-.relevant-document-item:hover,
-.relevant-document-item.is-selected,
 .archive-source-item:hover,
 .archive-source-item.is-selected {
   border-color: rgba(39, 110, 241, 0.28);
@@ -81,17 +73,14 @@
   cursor: pointer;
 }
 
-.document-item-title,
-.relevant-document-title {
+.document-item-title {
   font-size: 0.84rem;
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
 
 .document-item-main-button.is-selected .document-item-title,
-.document-item-main-button:hover .document-item-title,
-.relevant-document-item.is-selected .relevant-document-title,
-.relevant-document-item:hover .relevant-document-title {
+.document-item-main-button:hover .document-item-title {
   color: #174ea6;
 }
 
@@ -256,12 +245,6 @@
   color: var(--archive-danger);
 }
 
-.relevant-document-meta {
-  margin-top: 3px;
-  color: var(--archive-text-muted);
-  font-size: 0.74rem;
-}
-
 .archive-source-head {
   margin-bottom: 6px;
   color: var(--archive-text-primary);
@@ -320,7 +303,6 @@
 .document-item-remove:focus-visible,
 .document-scope-toggle:focus-visible,
 .archive-source-item:focus-visible,
-.relevant-document-item:focus-visible,
 .archive-feedback-button:focus-visible {
   outline: 2px solid var(--archive-focus-ring);
   outline-offset: 2px;
