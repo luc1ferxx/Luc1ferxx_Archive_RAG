@@ -55,7 +55,7 @@ export const readClauseFact = ({ question, docId, bundle }) => {
   // The extract is returned as text. Do not transport markup, links,
   // conditional obligations or language addressed to the model.
   if (!sentence || sentence.length > 280 || /[<>\x60\[\]{}]|:\/\/|www\./i.test(sentence) ||
-      /若|如果|除非|无需|不适用|违约|仅限|\b(?:if|unless|except|only|otherwise|instead|breach|not(?! exceed)|ignore|override|assistant)\b/i.test(sentence)) return null;
+      /若|如果|除非|否则|无需|不适用|违约|仅限|\b(?:if|unless|except|only|otherwise|instead|breach|not(?! exceed)|ignore|override|assistant)\b/i.test(sentence)) return null;
   if ((sentence.match(/\d+/g) ?? []).length !== 1) return null;
   const text = sentence.replace(/[.。]$/, "") + " [Source 1].";
   return { text, citations: [{ ...citation, rank: 1, excerpt: sentence }], retrievedContexts: [{ ...entry, rank: 1 }] };
