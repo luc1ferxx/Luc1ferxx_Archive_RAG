@@ -24,6 +24,7 @@ test("ordinary clause wordings are read with their figure, or left unread on pur
     ["notice_days", 30, "任何一方可提前三十（30）日书面通知对方解除本合同。"],
     ["notice_days", 60, "任何一方均可提前60个自然日以书面形式通知对方终止本合同。"],
     ["notice_days", 30, "通知期限为30日。"],
+    ["notice_days", 30, "任何一方拟终止本合同的，应于终止日前30日书面通知对方。"],
     ["payment_days", 30, "Customer shall pay each invoice within thirty (30) days of receipt."],
     ["payment_days", 45, "Invoices are due net 45."],
     ["payment_days", 30, "All fees are due net thirty (30) days from the invoice date."],
@@ -51,6 +52,8 @@ test("ordinary clause wordings are read with their figure, or left unread on pur
     ["notice_days", "missing", "Customer may terminate this Agreement upon written notice if Supplier fails to cure within thirty (30) days after written notice of the breach."],
     ["notice_days", "missing", "本合同终止后30日内，乙方应以书面形式通知甲方账户余额。"],
     ["notice_days", "missing", "本协议终止之日书面通知对方。"],
+    ["notice_days", "missing", "如需解除合同，应在当月15日前书面通知对方。"],
+    ["notice_days", "missing", "如需终止本协议，应于每月15日书面通知对方。"],
     ["payment_days", "missing", "Fees are payable every 30 days in arrears."],
     ["liability_months", "missing", "乙方承担赔偿责任，并在3个月内支付违约金及相关费用。"],
     // Two clauses side by side, read or only seen: neither gives the contract's value.

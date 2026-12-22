@@ -8,7 +8,8 @@ const zhDays = String.raw`(?:个?(?:自然)?[天日]|(个?工作日|周|个?月)
 // "30", "(30)" or "thirty (30)". A figure in words alone is not converted.
 const figure = String.raw`(?:[a-z-]+\s+(?=\())?\(?(\d{1,4})\)?`;
 const zhNumeral = "[一二三四五六七八九十百两]";
-const zhFigure = String.raw`(?:${zhNumeral}*\(?(\d{1,4})\)?|${zhNumeral}+)`;
+// Not straight after 月: 当月15日 is a date, not a period.
+const zhFigure = String.raw`(?<!月)(?:${zhNumeral}*\(?(\d{1,4})\)?|${zhNumeral}+)`;
 // 120: "…, in whole or in part, for any reason or for no reason, at its sole discretion, upon" is 107.
 const termination = String.raw`(?:\bterminat(?:e|ion)|解约|解除|终止)[^。.;；\d]{0,120}`;
 const pattern = source => new RegExp(source, "gi");
