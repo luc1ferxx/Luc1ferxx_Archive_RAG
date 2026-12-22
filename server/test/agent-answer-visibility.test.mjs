@@ -175,3 +175,13 @@ test("a source label alone cannot verify a bare verdict or release its draft", a
     assert.deepEqual(events, []);
   }
 });
+
+// The verdict used to fail the check: a second lookup, then a refusal.
+test("a verdict before a supported fact is answered from one lookup, without the verdict", async () => {
+  const reply = { ...verified, text: `Yes. ${verified.text}` };
+  const { body, searches } = await runQuestion(question, [reply, reply]);
+  assert.equal(searches.length, 1);
+  assert.equal(body.agentMode, "document");
+  assert.equal(body.ragAbstained, false);
+  assert.match(body.agentAnswer, /^Employees receive 12 days of annual leave/);
+});

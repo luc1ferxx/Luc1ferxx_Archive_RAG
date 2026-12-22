@@ -383,6 +383,34 @@ test("a manual step retry refuses an answer that keeps an unverified verdict", (
   assert.equal(refused(APPROVAL_FACT), false);
 });
 
+test("a bare verdict beside a fact the claim judge supports does not fail the document check", async () => {
+  // The default path (RAG_CLAIM_JUDGE=llm): a reworded fact passes only through the judge.
+  process.env.RAG_CLAIM_JUDGE = "llm";
+  resetClaimJudgeCache();
+  const citations = [cite({ excerpt: "Remote work needs a manager's sign-off before the first remote day." })];
+  const text = "Yes. Remote work requires manager approval. [Source 1]";
+  const asked = [];
+  const claimSupport = await judgeClaimSupport({
+    citations,
+    claimSupport: evaluateClaimSupport({ answerText: text, citations }),
+    complete: async (prompt) => {
+      asked.push(...prompt.match(/^Claim \d+ .*$/gm));
+      return { text: JSON.stringify({ verdicts: [{ claim: 1, reason: "ok", supported: true }] }) };
+    },
+  });
+  const check = evaluateDocumentEvidence({
+    claimSupport,
+    docIds: ["doc-1"],
+    ragResult: { ok: true, value: { text, citations } },
+  });
+
+  // The judge is asked about the fact only, never about the verdict.
+  assert.deepEqual(asked, ["Claim 1 (cites Source 1): Remote work requires manager approval"]);
+  assert.equal(check.passed, true);
+  assert.deepEqual(check.gaps, []);
+  resetClaimJudgeCache();
+});
+
 test("heading lines, rules and numbered references are not bare verdicts", () => {
   const { claims } = splitAnswerStructure(
     "## Summary\n---\n- Review document No. 12 and file No. A-25. [Source 1]"
