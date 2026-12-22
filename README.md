@@ -171,7 +171,7 @@ docker compose up -d   # 只启动 PostgreSQL 16 + pgvector
 npm run dev            # 前端 http://localhost:3000，后端 http://localhost:5001
 ```
 
-原生启动的后端默认只监听 `127.0.0.1`，只有本机连得上。要让别的机器访问，先开鉴权，再设 `ARCHIVE_RAG_LISTEN_HOST=0.0.0.0`（或某块网卡的地址）：鉴权默认关闭，不开就这样设，连得上的机器不用凭据就能调用上传、删除、审批等接口。写在 `server/.env` 里的这个值只影响原生启动，Compose 里的后端服务固定监听 `0.0.0.0`。
+原生启动的后端默认只监听 `127.0.0.1`，只有本机连得上。要让别的机器访问，先开鉴权，再设 `ARCHIVE_RAG_LISTEN_HOST=0.0.0.0`（或某块网卡的地址）：鉴权默认关闭，不开就这样设，连得上的机器不用凭据就能调用上传、删除、审批等接口。用 Compose 时，写在 `server/.env` 里的这个值不起作用：Compose 里的后端服务固定监听 `0.0.0.0`。
 
 **本地模型（不花钱）**：装好 [Ollama](https://ollama.com)，运行 `ollama pull qwen2.5:7b` 和 `ollama pull nomic-embed-text`，在 `server/.env` 里设置：
 
