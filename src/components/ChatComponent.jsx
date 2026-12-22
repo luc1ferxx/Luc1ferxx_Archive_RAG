@@ -334,13 +334,16 @@ const ChatComponent = (props) => {
   }, []);
 
   useEffect(() => {
-    // A spoken question waits for the running answer instead of cancelling it.
-    if (!isLoading && !listening && transcript) {
+    if (!listening && transcript) {
       const spokenQuestion = transcript.trim();
       resetTranscript();
       setIsRecording(false);
 
-      if (spokenQuestion) {
+      if (spokenQuestion && isLoading) {
+        // Like typed text it waits in the box for the running answer: sent
+        // later by itself, it would outlive a reset and open the next session.
+        setSearchValue(spokenQuestion);
+      } else if (spokenQuestion) {
         void onSearch(spokenQuestion);
       }
     }

@@ -424,17 +424,35 @@ describe("ChatComponent", () => {
     }
   );
 
-  test("a spoken question waits for the running answer instead of cancelling it", async () => {
+  test("a spoken question waits in the box for the running answer, like a typed one", async () => {
     speech.transcript = "Spoken question";
     const { rerender } = renderChat({ isLoading: true });
+    const input = screen.getByRole("searchbox");
     expect(mockStreamChatAnswer).not.toHaveBeenCalled();
+    expect(input).toHaveValue("Spoken question");
 
+    // The end of the answer sends nothing by itself; Enter does.
     rerender(chat({ isLoading: false }));
+    expect(mockStreamChatAnswer).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter" });
     expect(mockStreamChatAnswer).toHaveBeenCalledWith(
       expect.objectContaining({ question: "Spoken question" })
     );
     await waitFor(() => expect(handleResp).toHaveBeenCalled());
   });
+
+  // Home New, or a removed document: the reset ends the loading too.
+  test.each([{ resetKey: 1 }, { sessionId: "session-2" }])(
+    "a reset drops a question spoken during the answer instead of asking it afterwards (%j)",
+    (change) => {
+      speech.transcript = "Spoken question";
+      const { rerender } = renderChat({ isLoading: true });
+
+      rerender(chat({ isLoading: false, ...change }));
+      expect(mockStreamChatAnswer).not.toHaveBeenCalled();
+      expect(screen.getByRole("searchbox")).toHaveValue("");
+    }
+  );
 
   test("shows a warning when voice mode is toggled in an unsupported browser", async () => {
     const warnSpy = vi.spyOn(message, "warning").mockImplementation(() => {});
