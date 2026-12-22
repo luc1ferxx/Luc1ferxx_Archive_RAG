@@ -5,7 +5,9 @@ import {
   getClaimJudgeTemperature,
 } from "../rag/config.js";
 import { assessQaConfidence, computeQueryTermCoverage } from "../rag/confidence.js";
-import { evaluateClaimSupport } from "../rag/self-check/evaluate.js";
+import { evaluateClaimSupport, evaluateDocumentEvidence } from "../rag/self-check/evaluate.js";
+import { evaluateFinalAnswerEvidence } from "../rag/agent-answer-verification.js";
+import { publicDocumentAnswer } from "../rag/agent-document-evidence.js";
 import { splitAnswerStructure } from "../rag/self-check/claims.js";
 import { buildFollowUpQuestion } from "../rag/self-check/gaps.js";
 import { judgeClaimSupport, resetClaimJudgeCache } from "../rag/self-check/claim-judge.js";
@@ -307,6 +309,78 @@ test("a bare verdict cannot inherit a later citation or survive finalization", (
       }
     });
   }
+});
+
+// The document check counted the verdict word as a failed claim, so
+// "Yes. <supported fact>" was refused and looked up again.
+const APPROVAL_FACT = "Remote work requires manager approval before the first remote day [Source 1].";
+
+const checkApprovalAnswer = (text) =>
+  evaluateDocumentEvidence({
+    docIds: ["doc-1"],
+    ragResult: { ok: true, value: { text, citations: APPROVAL_CITATIONS } },
+  });
+
+test("a bare verdict beside a supported fact does not fail the document check", () => {
+  for (const verdict of [
+    "Yes.",
+    "Yes [Source 1].",
+    "It does.",
+    "It is not.",
+    "They are not the same.",
+    "是的。",
+  ]) {
+    const check = checkApprovalAnswer(`${verdict} ${APPROVAL_FACT}`);
+
+    assert.equal(check.passed, true, verdict);
+    assert.equal(check.retryRecommended, false, verdict);
+    assert.deepEqual(check.gaps, [], verdict);
+    // Still counted as unsupported: the finalizer and a manual retry read it.
+    assert.equal(check.claimSupport.unsupportedClaimCount, 1, verdict);
+  }
+});
+
+test("a bare verdict still fails alone or beside an unsupported fact", () => {
+  for (const text of [
+    "Yes.",
+    "Yes [Source 1].",
+    "Yes. The satellite stipend is 500 dollars [Source 1].",
+  ]) {
+    assert.equal(checkApprovalAnswer(text).passed, false, text);
+  }
+
+  // Beside a supported and an unsupported fact, only that fact is a gap.
+  const mixed = checkApprovalAnswer(
+    `Yes. ${APPROVAL_FACT} The satellite stipend is 500 dollars [Source 1].`
+  );
+
+  assert.deepEqual(mixed.reasons, ["1 answer claim lacks citation support."]);
+  assert.deepEqual(
+    mixed.gaps.map((gap) => gap.claim),
+    ["The satellite stipend is 500 dollars"]
+  );
+
+  // A section heading counts as supported in a final answer, but is no fact.
+  assert.equal(
+    evaluateFinalAnswerEvidence({
+      answerText: "Summary. Yes [Source 1].",
+      citations: APPROVAL_CITATIONS,
+      docIds: ["doc-1"],
+    }).passed,
+    false
+  );
+});
+
+test("a manual step retry refuses an answer that keeps an unverified verdict", () => {
+  // No finalizer runs after publicDocumentAnswer, so "Yes." would go out as written.
+  const refused = (text) => {
+    const value = { text, citations: APPROVAL_CITATIONS };
+
+    return publicDocumentAnswer(value, checkApprovalAnswer(text)) !== value;
+  };
+
+  assert.equal(refused(`Yes. ${APPROVAL_FACT}`), true);
+  assert.equal(refused(APPROVAL_FACT), false);
 });
 
 test("heading lines, rules and numbered references are not bare verdicts", () => {

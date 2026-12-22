@@ -12,8 +12,10 @@ export const checkDocumentAnswer = ({ ragResult, docIds, retrievalPlan, evidence
 
 // A successful tool call can still be a failed answer. Approval interrupts
 // and manual retries return before the usual answer finalizer runs.
+// shortcut: no finalizer here drops an unverified "Yes." beside a supported
+// fact, so that answer is refused whole; finalize here if retries must answer it.
 export const publicDocumentAnswer = (value, check) => {
-  if (check.passed || value.abstained) return value;
+  if ((check.passed && !check.claimSupport?.unsupportedClaimCount) || value.abstained) return value;
 
   return {
     abstained: true,

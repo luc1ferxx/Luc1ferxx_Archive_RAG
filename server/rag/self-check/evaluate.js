@@ -26,7 +26,7 @@ import {
   normalizeEvidenceText,
   uniqueValues,
 } from "./text.js";
-import { buildEvidenceGaps } from "./gaps.js";
+import { buildEvidenceGaps, getBlockingClaims } from "./gaps.js";
 import {
   buildClaimSupportContentKey,
   copyStructured,
@@ -431,8 +431,10 @@ export const evaluateAnswerEvidence = ({
     );
   }
 
-  if (claimSupport.unsupportedClaimCount > 0) {
-    reasons.push(unsupportedClaimReason(claimSupport.unsupportedClaimCount));
+  const blockingClaimCount = getBlockingClaims(claimSupport.claims).length;
+
+  if (blockingClaimCount > 0) {
+    reasons.push(unsupportedClaimReason(blockingClaimCount));
   }
 
   const result = {
