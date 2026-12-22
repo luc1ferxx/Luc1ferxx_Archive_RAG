@@ -21,6 +21,11 @@ const defaultT = (key, values = {}) =>
     key
   );
 
+// Enter that only confirms input-method text. Safari ends the composition
+// before this keydown and marks it by keyCode 229 alone.
+const confirmsComposition = (event) =>
+  Boolean(event?.nativeEvent?.isComposing) || event?.keyCode === 229;
+
 const ChatComponent = (props) => {
   const {
     chatRequestRef,
@@ -53,6 +58,7 @@ const ChatComponent = (props) => {
   const [liveProgress, setLiveProgress] = useState(null);
   const localRequestRef = useRef(null);
   const abortControllerRef = chatRequestRef ?? localRequestRef;
+  const isUnmountingRef = useRef(false);
   const speechRef = useRef(null);
   const initPromiseRef = useRef(null);
   const sourceControlRef = useRef(null);
@@ -269,19 +275,39 @@ const ChatComponent = (props) => {
     onDraftQuestionConsumed?.();
   }, [draftQuestion, onDraftQuestionConsumed]);
 
+  // Declared before the reset effect: React runs the layout cleanups of a box
+  // it removes in this order, so the reset cleanup can tell a removal from a
+  // reset. Set back on setup, because development runs every effect twice.
+  useLayoutEffect(() => {
+    isUnmountingRef.current = false;
+    return () => {
+      isUnmountingRef.current = true;
+    };
+  }, []);
+
   useLayoutEffect(() => {
     setLiveProgress(null);
     setSearchValue("");
     setIsScopeOpen(false);
     setIsToolsOpen(false);
     return () => {
+      // Opening the workbench removes the Home box mid-answer: the request it
+      // shares goes on and its answer still lands (useChatSession ends it with
+      // the app). A reset cancels as before.
+      // shortcut: the live steps stay with the removed box and the workbench
+      // shows only its loading state, keep liveProgress in useChatSession when
+      // they are wanted there.
+      if (chatRequestRef && isUnmountingRef.current) {
+        return;
+      }
+
       if (abortControllerRef.current) {
         abortControllerRef.current.abort();
         abortControllerRef.current = null;
         setIsLoading(false);
       }
     };
-  }, [abortControllerRef, resetKey, sessionId, setIsLoading]);
+  }, [abortControllerRef, chatRequestRef, resetKey, sessionId, setIsLoading]);
 
   useEffect(() => {
     if (!isScopeOpen) {
@@ -308,7 +334,8 @@ const ChatComponent = (props) => {
   }, []);
 
   useEffect(() => {
-    if (!listening && transcript) {
+    // A spoken question waits for the running answer instead of cancelling it.
+    if (!isLoading && !listening && transcript) {
       const spokenQuestion = transcript.trim();
       resetTranscript();
       setIsRecording(false);
@@ -317,7 +344,7 @@ const ChatComponent = (props) => {
         void onSearch(spokenQuestion);
       }
     }
-  }, [listening, onSearch, resetTranscript, transcript]);
+  }, [isLoading, listening, onSearch, resetTranscript, transcript]);
 
   useEffect(() => {
     if (!hasDocuments) {
@@ -429,7 +456,12 @@ const ChatComponent = (props) => {
               size="large"
               value={searchValue}
               onChange={(event) => setSearchValue(event.target.value)}
-              onPressEnter={(event) => void onSearch(event.currentTarget.value)}
+              onPressEnter={(event) => {
+                // Like the send button, Enter waits for the running answer.
+                if (!isLoading && !confirmsComposition(event)) {
+                  void onSearch(event.currentTarget.value);
+                }
+              }}
             />
           ) : (
             <Search
@@ -446,7 +478,13 @@ const ChatComponent = (props) => {
                 </span>
               }
               size="large"
-              onSearch={onSearch}
+              onSearch={(value, event) => {
+                // antd skips Enter while loading or composing, but misses
+                // Safari's keyCode 229.
+                if (!confirmsComposition(event)) {
+                  void onSearch(value);
+                }
+              }}
               loading={isLoading}
               value={searchValue}
               onChange={(event) => setSearchValue(event.target.value)}

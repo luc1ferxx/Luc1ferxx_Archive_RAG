@@ -26,6 +26,10 @@ export const useChatSession = () => {
     persistSessionId(sessionId);
   }, [sessionId]);
 
+  // A question box that unmounts leaves this request running (Home, when the
+  // workbench opens): it ends with the app, as on a workspace switch.
+  useEffect(() => () => chatRequestRef.current?.abort(), []);
+
   useEffect(() => {
     if (conversation.length === 0) {
       setActiveTurnIndex(null);

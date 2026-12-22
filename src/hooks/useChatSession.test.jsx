@@ -36,3 +36,13 @@ test("session changes immediately and a delayed clear cannot overwrite a newer s
   expect(result.current.sessionId).toBe(latestId);
   expect(readStoredSessionId()).toBe(latestId);
 });
+
+test("the request ends with the app: a question box leaves it running when it unmounts", () => {
+  const { result, unmount } = renderHook(() => useChatSession());
+  const stream = new AbortController();
+  result.current.chatRequestRef.current = stream;
+
+  // A workspace switch unmounts the app.
+  unmount();
+  expect(stream.signal.aborted).toBe(true);
+});
