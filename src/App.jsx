@@ -213,6 +213,7 @@ const App = () => {
   } = useAgentRunActions({
     conversation,
     refreshAgentRunRecovery,
+    refreshTaskLog,
     setIsLoading,
     setSelectedSource,
     updateTurnByRunId,

@@ -35,6 +35,7 @@ const APPROVAL_OBJECT_HASH = `sha256:${"a".repeat(64)}`;
 // this answer, or none (the page after a reload).
 const renderWithSession = (answer) => {
   const refreshAgentRunRecovery = vi.fn().mockResolvedValue([]);
+  const refreshTaskLog = vi.fn().mockResolvedValue([]);
   const { result } = renderHook(() => {
     const session = useChatSession();
 
@@ -42,6 +43,7 @@ const renderWithSession = (answer) => {
       actions: useAgentRunActions({
         ...session,
         refreshAgentRunRecovery,
+        refreshTaskLog,
         setSelectedSource: vi.fn(),
         t: (key) => key,
       }),
@@ -55,7 +57,7 @@ const renderWithSession = (answer) => {
     });
   }
 
-  return { refreshAgentRunRecovery, result };
+  return { refreshAgentRunRecovery, refreshTaskLog, result };
 };
 
 const createHookDependencies = () => ({
@@ -275,6 +277,51 @@ describe("useAgentRunActions with the chat session", () => {
     expect(setSelectedSource).not.toHaveBeenCalled();
     expect(messageSuccess).toHaveBeenCalledWith("app.approvalRecorded");
   });
+});
+
+describe("useAgentRunActions after a Capability ran", () => {
+  // The approved capability_call step answers an approval and its own retry
+  // alike (server/rag/agent-run-step-handlers/capability-steps.js).
+  const RUN_ACTIONS = {
+    approval: (actions) =>
+      actions.handleAgentApprovalAction({
+        action: "approve",
+        gate: { approvalObjectHash: APPROVAL_OBJECT_HASH, id: "approval:task.create:1.0.0" },
+        turnIndex: 0,
+      }),
+    "recovery retry": (actions) =>
+      actions.handleAgentRecoveryAction({
+        action: "retry_failed_step",
+        runId: "run-1",
+        stepId: "capability:task.create",
+      }),
+    "step retry": (actions) =>
+      actions.handleAgentStepRetry({ step: { id: "capability:task.create" }, turnIndex: 0 }),
+  };
+  const run = async (action, { response = {}, turnAnswer = {} } = {}) => {
+    const answered = {
+      response: { agentAnswer: "The to-do was created.", agentRunId: "run-1", ...response },
+      run: { approvalGates: [], status: "completed", steps: [] },
+    };
+
+    requestAgentRunActionMock.mockResolvedValue(answered);
+    requestAgentRunRecoveryActionMock.mockResolvedValue(answered);
+    requestAgentRunStepRetryMock.mockResolvedValue(answered);
+    const rendered = renderWithSession({ agentRunId: "run-1", ...turnAnswer });
+
+    await act(() => RUN_ACTIONS[action](rendered.result.current.actions));
+
+    return rendered;
+  };
+
+  it.each(Object.keys(RUN_ACTIONS))(
+    "asks for the task list again after the %s: the Capability may have created a to-do",
+    async (action) => {
+      const { refreshTaskLog } = await run(action);
+
+      expect(refreshTaskLog).toHaveBeenCalledTimes(1);
+    }
+  );
 });
 
 describe("useAgentRunActions after a decision fails", () => {

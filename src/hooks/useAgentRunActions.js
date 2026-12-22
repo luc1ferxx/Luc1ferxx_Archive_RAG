@@ -62,6 +62,7 @@ const showRunAsServerHolds = async (
 export const useAgentRunActions = ({
   conversation,
   refreshAgentRunRecovery,
+  refreshTaskLog,
   setIsLoading,
   setSelectedSource,
   updateTurnByRunId,
@@ -141,14 +142,16 @@ export const useAgentRunActions = ({
         );
       } finally {
         // Whether the decision went through or not, the run may have joined
-        // or left the recovery list.
-        await refreshAgentRunRecovery();
+        // or left the recovery list, and an approved step may have created a
+        // to-do, which starts no task poll of its own.
+        await Promise.all([refreshAgentRunRecovery(), refreshTaskLog?.()]);
         setIsLoading(false);
       }
     },
     [
       conversation,
       refreshAgentRunRecovery,
+      refreshTaskLog,
       setIsLoading,
       setSelectedSource,
       updateTurnByRunId,
@@ -188,14 +191,15 @@ export const useAgentRunActions = ({
         await showRunAsServerHolds(runId, updateTurnByRunId);
       } finally {
         // A failed retry adds a failed step, which the recovery card's Retry
-        // must name next.
-        await refreshAgentRunRecovery();
+        // must name next; a retried Capability may have created a task.
+        await Promise.all([refreshAgentRunRecovery(), refreshTaskLog?.()]);
         setIsLoading(false);
       }
     },
     [
       conversation,
       refreshAgentRunRecovery,
+      refreshTaskLog,
       setIsLoading,
       setSelectedSource,
       updateTurnByRunId,
@@ -253,14 +257,16 @@ export const useAgentRunActions = ({
         message.error(backendMessage);
         await showRunAsServerHolds(resolvedRunId, updateTurnByRunId);
       } finally {
-        // As after a step retry: the card must name the run's new failed step.
-        await refreshAgentRunRecovery();
+        // As after a step retry: the card must name the run's new failed
+        // step, and the retried Capability may have created a task.
+        await Promise.all([refreshAgentRunRecovery(), refreshTaskLog?.()]);
         setIsLoading(false);
       }
     },
     [
       conversation,
       refreshAgentRunRecovery,
+      refreshTaskLog,
       setIsLoading,
       setSelectedSource,
       updateTurnByRunId,
