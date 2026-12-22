@@ -447,6 +447,9 @@ test("an approval interrupted after a restart marked its waiting run is handed t
 
   // Restarts while the gate waits: marked once, then left alone.
   assert.deepEqual([await scan(), await scan()], [1, 0]);
+  // The store refuses by itself too: the removed-graph refusal asks it with no scan in front.
+  const again = await second.markManualRecovery({ ...target, recovery: { reason: "again" } });
+  assert.equal(again.marked, false);
 
   const entered = Promise.withResolvers();
   const release = Promise.withResolvers();
