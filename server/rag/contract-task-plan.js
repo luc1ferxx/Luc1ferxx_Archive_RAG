@@ -47,9 +47,18 @@ const conditionHint = /(?:时|才|就|则)(?:帮我|请|给我)?(?:创|生|建|�
 const negated = /不要|别(?:帮|再|给|建|创)|无需|不用|不必|不(?:要|应|创建|生成|建立)|除非|或|且|否则|\b(?:not|unless|or|and if)\b/i;
 // Require the *entire* action suffix to be understood. Never take only the
 // first predicate in "if X, and also Y, create ...".
-const action = /^(?:就|则|再|然后)?(?:请)?(?:帮我|给我|为我)?(?:创建|生成|添加|新增|建|加)(?:一?[个条项])?(?:法务)?(?:合同)?(?:复核|审查|审核)?(?:待办|任务|事项)(?:事项)?(?:[,，](?:创建前)?先?(?:让我确认|征得我的同意|问我))?[。.!！]?$/;
+const confirmation = "(?:创建前)?先?(?:让我确认|征得我的同意|问我)";
+const action = new RegExp(`^(?:就|则|再|然后|并)?(?:请)?(?:帮我|给我|为我)?(?:创建|生成|添加|新增|建|加)(?:一?[个条项])?(?:法务)?(?:合同)?(?:复核|审查|审核)?(?:待办|任务|事项)(?:事项)?(?:[,，]${confirmation})?[。.!！]?$`);
 const englishAction = /^(?:then )?(?:please )?(?:create|add|make) (?:a )?(?:legal )?(?:review )?(?:task|to-?do)[.!]?$/i;
 const supportedAction = text => action.test(text.replace(/\s/g, "")) || englishAction.test(text.trim());
+// A trailing confirmation stays with the action it belongs to.
+const partBoundary = new RegExp(`[,，。；;](?!\\s*${confirmation}$)|\\band\\b`, "i");
+// What a plain "compare, then create" request may say before the action. Text
+// left after removing these may be a condition in other words, so it is asked
+// about. The `ask` patterns cannot do this: they leave pieces of names behind.
+// shortcut: a whitelist, so a plain request with a word outside it gets the question; add the word when a normal phrasing is refused.
+const clauseNames = /(?:解约|终止)?通知期限?|termination notice(?: periods?)?|notice periods?|责任上限|赔偿上限|limitation of liability|liability (?:caps?|limits?)|付款条[件款]|付款期限?|账期|payment (?:terms?|periods?|deadlines?)/gi;
+const requestWords = /帮我|请|先|再|然后|最后|并|分别|一下|比较|对比|对照|这?两份|这?两家|供应商|合同|协议|的|和|与|及|找出|列出|说明|给出|指出|其中|风险|\b(?:compare|the|two|both|contracts?|agreements?|vendors?|of|in|across|between|review|assess|list|flag|risks?|then|please)\b|['’]s?|[\s、]/gi;
 
 const conditionFor = question => {
   const parts = question.split(conditionalMarker);
@@ -84,9 +93,11 @@ export const detectContractTask = ({ question, signals, docIds }) => {
     return null;
   }
   const condition = write && conditional ? conditionFor(question) : null;
-  const directAction = question.trim().replace(/[。.!！]$/, "").split(/[,，。；;]|\band\b/i).at(-1);
+  const parts = question.trim().replace(/[。.!！]$/, "").split(partBoundary);
+  const directAction = parts.pop();
+  const unknown = parts.join(" ").replace(clauseNames, "").replace(requestWords, "");
   const ambiguous = write && (!fields.length || negated.test(question) || unsupported ||
-    (conditional ? !condition : !supportedAction(directAction)));
+    (conditional ? !condition : !(supportedAction(directAction) && !unknown)));
   return { fields, risk, write, condition, ambiguous };
 };
 
@@ -150,6 +161,10 @@ export const bindContractEvidence = (plan, contexts, sources) => {
 
 const describeItem = (row) => row.status === "verified"
   ? `${row.value} ${row.unit === "days" ? "天" : "个月"} [Source ${row.sourceRank}]` : row.status === "conflict" ? "原文存在冲突" : "缺少可核对的原文";
+
+// What the approver reads first: the condition that was applied, or that none was.
+export const describeCondition = condition => !condition ? "条件：无，按无条件创建。"
+  : "条件：" + clauses[condition.field].label + (condition.operator === "gt" ? `相差超过 ${condition.threshold} 天。` : "不一致。");
 
 export const evaluateContractTask = (plan, { canApprove = false } = {}) => {
   const { evidence, condition, goals } = plan;

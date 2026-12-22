@@ -119,7 +119,7 @@ test("denial and approval update the persisted goal without repeating earlier re
     assert.equal(calls.length, 1);
     assert.equal(updated.result.agentTaskPlan.goals.at(-1).status, action === "deny" ? "skipped" : "completed");
     if (writes.length) {
-      assert.match(writes[0].payload.input.description, /60/);
+      assert.match(writes[0].payload.input.description, /^条件：解约通知期相差超过 30 天。 .*60/);
       assert.ok(writes[0].payload.services.artifactExecution.idempotencyKey);
     }
     await assert.rejects(executor.applyApprovalAction(input));
@@ -144,6 +144,69 @@ test("do not turn a partially parsed predicate into unconditional task creation"
     const result = await run({ question });
     assert.equal(result.clarification?.needed, true, question);
     assert.equal(result.approvalGates?.length ?? 0, 0, question);
+  }
+});
+
+test("a condition in other words gets the question, never an unconditional approval", async () => {
+  for (const question of [
+    "比较两份合同的解约通知期，要是差别很大，再创建一条复核待办。",
+    "对比两份合同的解约通知期，假如有出入，再创建一条复核待办。",
+    "比较两份合同的解约通知期，万一对不上，再帮我创建一个复核待办。",
+    "Compare the termination notice periods, and in case the gap is large, create a review task.",
+    "Compare the termination notice periods; should they be far apart, create a review task.",
+    "比较两份合同的解约通知期，差三十天以上的话，创建待办",
+    "比较两份合同的解约通知期，要是差30天以上，创建待办",
+    "Compare the termination notice periods of the two contracts, in case they differ a lot, create a task",
+    // The unknown condition repeats a clause, comparison or risk word.
+    "比较两份合同的解约通知期，要是通知期差别很大，再创建一条复核待办。",
+    "Compare the termination notice periods, and in case the notice periods are far apart, create a review task.",
+    "对比两份合同的解约通知期，万一风险很高，再创建一条复核待办。",
+    "比较两份合同的付款期限，账期对不上的话，创建待办",
+    "对比两份合同的责任上限，责任上限差一倍以上的话，创建待办",
+  ]) {
+    const result = await run({ question });
+    assert.equal(result.clarification?.reason, "unsupported_task_condition", question);
+    assert.equal(result.approvalGates?.length ?? 0, 0, question);
+    assert.equal(result.calls.length, 0, question);
+  }
+});
+
+test("a plain compare-then-create request proceeds, and its card says that no condition applies", async () => {
+  for (const question of [
+    "对比两份合同的解约通知期，再创建一条复核待办。",
+    "Compare the termination notice periods and create a review task.",
+    "Compare the termination notice periods, and create a review task.",
+    "Compare the termination notice periods and payment terms and create a review task.",
+    "比较两份合同的责任上限、付款条件和解约通知期，找出风险，再创建一条复核待办。",
+    "比较这两份合同的解约通知期。然后创建一条复核待办。",
+    "Compare both agreements' termination notice periods, then create a legal review task.",
+    "请分别对比这两家供应商合同的责任上限和付款条款，然后帮我创建一个法务复核待办。",
+    "Please compare the liability caps of the two contracts, list the risks, then create a review task.",
+    // The confirmation phrase belongs to the action; 并 may introduce it.
+    "对比两份合同的解约通知期，再创建一条复核待办，创建前先让我确认。",
+    "比较两份合同的解约通知期，并创建一条复核待办。",
+  ]) {
+    const result = await run({ question });
+    assert.equal(result.plan?.condition, null, question);
+    assert.equal(result.approvalGates?.length, 1, question);
+    assert.ok(result.approvalGates[0].inputPreview.description.startsWith("条件：无，按无条件创建。 "), question);
+  }
+});
+
+test("a recognised condition is still parsed, and the card states it before anything else", async () => {
+  for (const [question, condition, line] of [
+    ["比较两份合同的责任上限和解约通知期，找出风险。如果解约通知期相差超过 30 天，就生成一条法务复核待办。",
+      { field: "notice_days", operator: "gt", threshold: 30, actual: 60, met: true }, "条件：解约通知期相差超过 30 天。 "],
+    ["如果两份合同的解约通知期相差超过 30 天，就生成一条法务复核待办，创建前先让我确认。",
+      { field: "notice_days", operator: "gt", threshold: 30, actual: 60, met: true }, "条件：解约通知期相差超过 30 天。 "],
+    ["比较两份合同的解约通知期，如果通知期不一致，就创建一条复核待办。",
+      { field: "notice_days", operator: "ne", threshold: null, actual: 60, met: true }, "条件：解约通知期不一致。 "],
+  ]) {
+    const result = await run({ question });
+    assert.deepEqual(result.plan.condition, condition, question);
+    assert.ok(result.approvalGates[0].inputPreview.description.startsWith(line), question);
+    // The scorer pins the task line: the condition is on the card, not in the answer.
+    assert.doesNotMatch(result.plan.goals.at(-1).summary, /条件/);
   }
 });
 

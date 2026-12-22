@@ -4,6 +4,7 @@ import {
   bindContractEvidence,
   contractQuery,
   createContractTaskPlan,
+  describeCondition,
   evaluateContractTask,
 } from "./contract-task-plan.js";
 import { throwIfRequestCancelled } from "./request-deadline.js";
@@ -95,9 +96,11 @@ export const executeContractRead = async ({
   const value = { text, citations, abstained: citations.length === 0, evidenceSummary: {
     verifiedCount: citations.length, requiredCount: taskPlan.evidence.length,
   } };
+  // The condition goes first: the approval card shows only the start of this text.
   const draft = taskPlan.status === "waiting_for_user"
     ? { title: "合同条款复核", contractAuthorization: authorization,
-        description: taskPlan.goals.filter(g => g.id !== "task").map(g => g.summary).join("\n")
+        description: describeCondition(taskPlan.condition) + "\n"
+        + taskPlan.goals.filter(g => g.id !== "task").map(g => g.summary).join("\n")
         + "\n" + citations.map(c => `[Source ${c.rank}] ${c.fileName} p.${c.pageNumber}`).join(" / ") }
     : null;
   return { taskPlan, draft, ragResult: { ok: true, citations, value } };
