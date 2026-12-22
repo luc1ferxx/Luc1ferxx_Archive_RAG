@@ -101,7 +101,7 @@ export const executeContractRead = async ({
   }
   // Citations also carry the quotes of a conflict, so they are not a count of verified values.
   const verifiedCount = taskPlan.evidence.filter(row => row.status === "verified").length;
-  const value = { text, citations, abstained: citations.length === 0, evidenceSummary: {
+  const value = { text, citations, abstained: verifiedCount === 0, evidenceSummary: {
     verifiedCount, requiredCount: taskPlan.evidence.length,
     // Read by the evidence panel: every value verified, and the contracts the citations come from.
     confident: verifiedCount === taskPlan.evidence.length,

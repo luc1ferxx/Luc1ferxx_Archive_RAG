@@ -94,6 +94,13 @@ test("conflicting evidence, unknown conditions, duplicate docs or out-of-scope r
   assert.match(conflict.agentAnswer, /^解约通知期 — vendor-a\.pdf 原文存在冲突 \[Source 1\] \[Source 2\]，vendor-b\.pdf 90 天 \[Source 5\]。\n/);
   assert.equal(conflict.ragEvidenceSummary.verifiedCount, 5);
   assert.equal(conflict.ragSources.length, 7);
+  assert.equal(conflict.ragAbstained, false);
+  // An answer with no verified value is an abstention, whatever quotes it cites.
+  const none = await run({ question: "比较两份合同的解约通知期" },
+    () => contexts.map(context => ({ ...context, text: context.text + " Termination notice period: 15 days." })));
+  assert.deepEqual(none.plan.evidence.map(c => c.status), ["conflict", "conflict"]);
+  assert.equal(none.ragSources.length, 4);
+  assert.equal(none.ragAbstained, true);
   const extra = await run({}, () => [contexts[0], { ...contexts[1], docId: "unselected" }]);
   assert.equal(extra.approvalGates?.length ?? 0, 0);
   assert.doesNotMatch(JSON.stringify(extra.plan), /unselected/);
