@@ -11,7 +11,6 @@ let idToken = "";
 let refreshHandler = null;
 let reauthHandler = null;
 let inFlightRefresh = null;
-const listeners = new Set();
 
 const getSessionStorage = () => {
   try {
@@ -19,16 +18,6 @@ const getSessionStorage = () => {
   } catch {
     return null;
   }
-};
-
-const notify = () => {
-  listeners.forEach((listener) => {
-    try {
-      listener();
-    } catch {
-      // A broken listener must not break token bookkeeping.
-    }
-  });
 };
 
 export const getAccessToken = () => accessToken;
@@ -59,8 +48,6 @@ export const setOidcTokens = (tokens = {}, now = Date.now()) => {
   if (tokens.refresh_token) {
     storage?.setItem(REFRESH_TOKEN_STORAGE_KEY, String(tokens.refresh_token));
   }
-
-  notify();
 };
 
 export const clearOidcTokens = () => {
@@ -69,13 +56,6 @@ export const clearOidcTokens = () => {
   idToken = "";
   inFlightRefresh = null;
   getSessionStorage()?.removeItem(REFRESH_TOKEN_STORAGE_KEY);
-  notify();
-};
-
-export const subscribeToTokens = (listener) => {
-  listeners.add(listener);
-
-  return () => listeners.delete(listener);
 };
 
 // The auth provider registers how to refresh (it knows the token endpoint)
@@ -125,7 +105,6 @@ export const handleUnauthorizedResponse = async () => {
 
   accessToken = "";
   accessTokenExpiresAt = 0;
-  notify();
   reauthHandler?.();
 
   return false;
@@ -141,6 +120,5 @@ export const resetTokenStoreForTests = () => {
   refreshHandler = null;
   reauthHandler = null;
   inFlightRefresh = null;
-  listeners.clear();
   getSessionStorage()?.removeItem(REFRESH_TOKEN_STORAGE_KEY);
 };

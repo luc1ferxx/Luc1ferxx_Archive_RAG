@@ -75,10 +75,6 @@ export const fetchTasks = async (type) => {
   return apiGet(`/tasks${query}`);
 };
 
-export const fetchTask = async (taskId) => {
-  return apiGet(`/tasks/${encodeURIComponent(taskId)}`);
-};
-
 export const requestTaskAction = async (taskId, action, payload = {}) => {
   return apiPost(
     `/tasks/${encodeURIComponent(taskId)}/actions/${encodeURIComponent(action)}`,
