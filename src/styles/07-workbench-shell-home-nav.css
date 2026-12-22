@@ -8,7 +8,8 @@
   grid-template-areas:
     "sidebar global global"
     "sidebar main preview";
-  grid-template-columns: 326px minmax(620px, 1fr) minmax(420px, 460px);
+  /* The minimums add up to 1280px: narrower windows get the stacked layout (max-width: 1279px). */
+  grid-template-columns: 326px minmax(534px, 1fr) minmax(420px, 460px);
   grid-template-rows: 58px minmax(0, 1fr);
   width: 100%;
   max-width: none;

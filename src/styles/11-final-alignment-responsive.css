@@ -659,7 +659,7 @@
       "sidebar main"
       "preview preview";
     grid-template-columns: 304px minmax(0, 1fr);
-    grid-template-rows: 58px minmax(0, 1fr) minmax(360px, 42vh);
+    grid-template-rows: 58px minmax(0, 1fr) minmax(220px, 30vh);
   }
 
   .archive-preview-column {
