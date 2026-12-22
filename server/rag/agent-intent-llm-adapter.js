@@ -132,6 +132,15 @@ export const deterministicIntentPlannerAdapter = {
 export const llmIntentPlannerAdapter = {
   id: "llm",
   selectIntentPlan: async (plannerContext = {}) => {
+    // One candidate: the schema allows only its id and a failed call falls back
+    // to it, so the reply could not change the plan.
+    if (plannerContext.candidates?.length === 1) {
+      return {
+        selectedIntentId: plannerContext.candidates[0].id,
+        reason: "Only one candidate; no model call.",
+      };
+    }
+
     const promptTemplate = getIntentPlannerPromptDescriptor();
     const completion = await completePlannerText(
       buildIntentPlannerPrompt(plannerContext),
