@@ -1380,7 +1380,10 @@ const assertExecutionGraphRunOwner = ({ expectedResumeClaimId = null, run } = {}
   }
 
   if (
-    isRunMarkedForManualRecovery(run) ||
+    // The operator's mark fences a graph that can still execute. A settled one
+    // has nothing left to fence: a gate approved after the mark ends its run.
+    (isRunMarkedForManualRecovery(run) &&
+      !SETTLED_EXECUTION_GRAPH_CHECKPOINT_PHASES.has(checkpoint.phase)) ||
     !isExecutionGraphCheckpointIntact(checkpoint) ||
     normalizeText(checkpoint.resumeClaim?.claimId) !==
       normalizeText(expectedResumeClaimId)

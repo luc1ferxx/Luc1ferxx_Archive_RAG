@@ -206,6 +206,9 @@ const appendGuardedGraphCompletedEvent = (agentRunService, {
 });
 
 const createGuardedApprovalRun = async (agentRunService, {
+  // The graph's own terminal event, recorded before the gate: what proves the
+  // gate was created after the graph.
+  graphEvent = false,
   phase = "running",
   runId = "run-approval",
 } = {}) => {
@@ -224,6 +227,9 @@ const createGuardedApprovalRun = async (agentRunService, {
     status: AGENT_RUN_STATUSES.running,
   });
   await persistGuardedGraphCheckpoint(agentRunService, { goal, phase, runId });
+  if (graphEvent) {
+    await appendGuardedGraphCompletedEvent(agentRunService, { runId, status: phase });
+  }
   await agentRunService.completeRun({
     accessScope,
     approvalGates: [approval.gate],
@@ -2057,6 +2063,66 @@ test("terminal guarded graph allows approval gate provably created after graph c
     assert.equal(result.run.status, AGENT_RUN_STATUSES.completed);
     assert.equal(result.run.approvalGates[0].status, action === "approve" ? "approved" : "denied");
     assert.equal(calls.length, action === "approve" ? 1 : 0);
+  }
+});
+
+// A restart's recovery scan marks every waiting run for an operator. On a run
+// whose graph had settled that mark fenced the completion: the approved
+// Capability ran, the request answered 409 and the run stayed `running` for
+// good.
+test("a recovery mark does not fence a gate approved after its graph settled", async () => {
+  for (const { fails = false, mode, phase } of [
+    { mode: "auto", phase: "completed" },
+    { mode: "manual", phase: "partial" },
+    { fails: true, mode: "manual", phase: "completed" },
+  ]) {
+    const agentRunService = createAgentRunService({
+      agentRunStore: createInMemoryAgentRunStore(),
+      executionLeases: true,
+    });
+    let calls = 0;
+    const executor = createAgentRunStepExecutor({
+      agentRunService,
+      capabilityRegistry: {
+        execute: async () => {
+          calls += 1;
+          if (fails) throw Object.assign(new Error("search backend down"), { status: 502 });
+          return { citations: [], text: "Approved post-graph search." };
+        },
+      },
+    });
+    const target = { accessScope, runId: `marked-post-graph-${phase}` };
+    const approval = await createGuardedApprovalRun(agentRunService, {
+      graphEvent: true, phase, runId: target.runId,
+    });
+    const scan = await createAgentRunRecoveryService({
+      agentRunService, recordRecoveryTrace: () => {},
+    }).recoverOnStartup({ mode });
+    assert.equal(scan.manualRecoveredCount, 1);
+
+    const approve = () => executor.applyApprovalAction({
+      ...target, action: "approve", gateId: approval.gate.id,
+      payload: { approvalObjectHash: approval.gate.approvalObjectHash },
+    });
+    // Two approvals at once: the lease admits one, so the action runs once.
+    const [winner, loser] = await Promise.allSettled([approve(), approve()]);
+    const run = await agentRunService.getRun(target);
+
+    assert.equal(loser.reason?.code, "AGENT_RUN_LEASE_BUSY");
+    assert.equal(calls, 1);
+    if (fails) {
+      // The Capability's own error, and a failed step the user can retry.
+      assert.equal(winner.reason?.status, 502);
+      assert.equal(run.status, AGENT_RUN_STATUSES.failed);
+      assert.deepEqual(
+        buildAgentRunRecoveryState({ run }).actions.map(({ type }) => type),
+        ["retry_failed_step"]
+      );
+    } else {
+      assert.ifError(winner.reason);
+      assert.equal(winner.value.run.status, AGENT_RUN_STATUSES.completed);
+      assert.equal(run.events.filter(({ type }) => type === "run_completed").length, 1);
+    }
   }
 });
 
