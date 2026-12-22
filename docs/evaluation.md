@@ -32,6 +32,9 @@ Node 自定义评测是主回归，因为它能覆盖产品行为：
 | `cd server && npm run coverage:targets` | 把目标覆盖率作为硬门控运行。 |
 | `cd server && npm run eval:synthetic` | 运行默认 synthetic RAG eval。 |
 | `cd server && npm run eval:trajectory` | 评测 AgentRAG 执行轨迹。 |
+| `cd server && npm run eval:agent-benchmark` | 两份生成的合同 PDF 上的 Agent 回归场景，见 [agent-benchmark.md](agent-benchmark.md)。默认用脚本模拟的模型，不需要 key；加 `-- --real` 才调用环境变量里配置的模型。索引建在临时目录里，跑完删除；各组的汇总打印到标准输出，加 `-- --output <文件>` 时把完整报告写进这个文件（文件已存在就拒绝）。 |
+| `cd server && npm run eval:agent-papers` | 固定论文语料上的多步任务，见 [agent-papers.md](agent-papers.md)。默认用模拟模型，加 `-- --real` 才调用环境变量里配置的模型；汇总打印到标准输出，加 `-- --output <文件>` 时写完整报告（文件已存在就拒绝）。 |
+| `cd server && npm run eval:agent-routing` | 路由挑战，见 [agent-benchmark.md 的这一节](agent-benchmark.md#单独的-20-题路由挑战)。只做意图路由和执行计划，不执行工具；结果是打印到标准输出的一份 JSON，不写文件。默认用确定性的模拟向量和脚本化的选择器，`-- --real-embeddings` 换成真实向量（要 `OPENAI_API_KEY`），再加 `--real-selector` 把多候选的题交给真实的意图模型选一次。 |
 | `cd server && npm run eval:planner` | 用 mock LLM provider 评测 execution planner、validator、fallback 和 guarded 原子 Skill DAG 组合；`-- --provider real` 会让 DAG case 调用真实 LLM planner 并生成 real-provider 报告。 |
 | `cd server && npm run eval:recovery-observability` | 生成 recovery/replay observability report，覆盖转人工的中断 run、自动续跑的图、人工 step retry、planner fallback、guarded replan signal，以及 checkpoint + 重建服务实例的 graph-only startup resume；真实 PostgreSQL 跨进程验证另见 `bash scripts/run-pgvector-integration.sh`。 |
 | `cd server && npm run planner:gate -- --provider real` | 强制检查 real planner report、unexpected fallback rate 和 mock/real planner 分歧。 |
