@@ -38,5 +38,5 @@
 
 ```sh
 cd server
-node --test test/agent-context-memory.test.mjs test/agent-experience-memory.test.mjs test/memory-rewrite-v3.test.mjs test/session-memory-tenant-isolation.test.mjs test/long-memory-workspace-scope.test.mjs test/agent-execution-graph-checkpoint.test.mjs
+node --import ./test/keep-event-loop-alive.mjs --test test/agent-context-memory.test.mjs test/agent-experience-memory.test.mjs test/memory-rewrite-v3.test.mjs test/session-memory-tenant-isolation.test.mjs test/long-memory-workspace-scope.test.mjs test/agent-execution-graph-checkpoint.test.mjs
 ```

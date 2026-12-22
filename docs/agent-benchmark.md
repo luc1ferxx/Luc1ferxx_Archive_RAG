@@ -5,7 +5,7 @@
 ```sh
 npm run eval:agent-benchmark -- --output /tmp/contracts.json
 npm run eval:agent-benchmark -- --only gap-06,conditional-04,conditional-06,recovery-01 --arms llm,llm-replan
-node --test test/agent-benchmark.test.mjs
+node --import ./test/keep-event-loop-alive.mjs --test test/agent-benchmark.test.mjs
 ```
 
 真实模型需显式传 `--real`，直接读取 shell 环境。先用以下命令做本机小样本验证。端口与模型名按本地服务调整。连接计费端点会产生实际费用。

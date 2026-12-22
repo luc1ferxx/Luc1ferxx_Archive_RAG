@@ -21,7 +21,7 @@ OPENAI_BASE_URL=http://127.0.0.1:11434/v1 OPENAI_API_KEY=ollama \
 OPENAI_EMBEDDING_MODEL=nomic-embed-text OPENAI_CHAT_MODEL=qwen2.5:7b \
 RAG_ANSWER_TEMPERATURE=0 RAG_ANSWER_MAX_TOKENS=600 \
 npm run eval:agent-papers -- --real --output /tmp/papers-real.json
-node --test test/agent-papers.test.mjs test/agent-dynamic-replan.test.mjs
+node --import ./test/keep-event-loop-alive.mjs --test test/agent-papers.test.mjs test/agent-dynamic-replan.test.mjs
 ```
 
 ## 读一条失败记录
