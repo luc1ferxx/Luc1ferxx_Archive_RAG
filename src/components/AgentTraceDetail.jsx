@@ -541,7 +541,9 @@ const AgentTraceDetail = ({ step, t }) => {
     );
   }
 
-  if (step.type === "self_check") {
+  // The contract path records a goal as self_check and a repair as
+  // gap_analysis without these fields: its steps show their own fields below.
+  if (step.type === "self_check" && "passed" in detail) {
     return (
       <div className="archive-agent-detail">
         <div className="archive-agent-budget-grid">
@@ -575,7 +577,7 @@ const AgentTraceDetail = ({ step, t }) => {
     );
   }
 
-  if (step.type === "gap_analysis") {
+  if (step.type === "gap_analysis" && "gaps" in detail) {
     return (
       <div className="archive-agent-detail">
         <TraceDetailRows
