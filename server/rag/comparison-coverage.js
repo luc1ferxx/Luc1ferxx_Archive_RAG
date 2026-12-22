@@ -1,6 +1,6 @@
 import { getMaxComparisonSources, getMinQueryTermCoverage } from "./config.js";
-import { computeQueryTermCoverage } from "./confidence.js";
 import { getResultKey } from "./citations.js";
+import { buildTermSet } from "./text-utils.js";
 
 export const getComparisonSourceBudget = (docIds = []) => {
   const limit = getMaxComparisonSources();
@@ -16,14 +16,44 @@ export const getComparisonSourceBudget = (docIds = []) => {
   return { limit, required, exceeded, reason };
 };
 
+// shortcut: the scope phrase is a fixed word list ("in these two contracts",
+// "两份合同的"). Other wording ("in the lease agreements", "…有什么不同") and a
+// party name split off as its own item still count as item terms and read as
+// missing. Take the items from the planner when that costs too many searches.
+const SCOPE_EN =
+  /(?:^|\s)(?:in|of|for|under|between|across|among)\s+(?:(?:the|these|those|both|each|all|two|three|four|\d+|selected|uploaded|vendor|supplier)\s+)*(?:contracts?|agreements?|documents?|files?|polic(?:y|ies)|versions?)\b/gi;
+// Without 的 only the count goes: 两份合同期限 keeps 合同期限.
+const SCOPE_ZH =
+  /^(?:请|帮我)*(?:对比|比较)?(?:一下)?(?:(?:这|那)?(?:两|三|几|\d+)(?:份|个|篇|版)(?:(?:合同|协议|文档|文件|政策|版本)(?:里|中|之间)?的|(?=合同|协议|文档|文件|政策|版本)))?/u;
+const HAN_RUN = /\p{Script=Han}+/gu;
+
+// The share of the item's terms the text contains. Han has no word boundaries
+// and the tokenizer keeps one character per token, so 违反 + 约定 would cover
+// 违约金: Han counts by adjacent character pairs, other scripts by word.
+const itemCoverage = (item, text) => {
+  const pairs = new Set((item.match(HAN_RUN) ?? []).flatMap((run) => {
+    const chars = [...run];
+    return chars.length < 2 ? chars : chars.slice(1).map((char, index) => chars[index] + char);
+  }));
+  const words = [...buildTermSet(item.replace(HAN_RUN, " "))];
+  if (pairs.size + words.length === 0) return null;
+  // A wrapped PDF line puts a line break or a space inside a Han word.
+  const joined = text.replace(/(?<=\p{Script=Han})\s+(?=\p{Script=Han})/gu, "");
+  const textWords = buildTermSet(text);
+  const found = [...pairs].filter((pair) => joined.includes(pair)).length +
+    words.filter((word) => textWords.has(word)).length;
+  return found / (pairs.size + words.length);
+};
+
 // Only a retrieval signal. A term match does not establish claim support.
 // A filename shared by every chunk cannot satisfy a comparison item.
 export const matchesComparisonItem = (result, requirement) => {
   const { pageContent, metadata } = result.document;
-  const coverage = computeQueryTermCoverage({
-    queryText: requirement.query.replace(/^(?:请)?(?:对比|比较)/u, ""),
-    resultText: [metadata?.sectionHeading, pageContent].filter(Boolean).join("\n"),
-  });
+  const coverage = itemCoverage(
+    // The splitter's own fragment: its retrieval query may carry an appended topic.
+    (requirement.item ?? requirement.query).replace(SCOPE_ZH, "").replace(SCOPE_EN, ""),
+    [metadata?.sectionHeading, pageContent].filter(Boolean).join("\n")
+  );
   return coverage !== null && coverage >= getMinQueryTermCoverage();
 };
 

@@ -114,6 +114,9 @@ export const buildEvidenceRequirements = ({ query, mode = "qa" } = {}) => {
       id: `requirement-${index + 1}`,
       label: addTopicToFragment(fragment, topic),
       query: addTopicToFragment(fragment, topic),
+      // The user's own words for comparison coverage: the appended topic can be
+      // garbled ("the notice period for the Compare the limit").
+      item: fragment,
       primary: false,
       mode,
     }))

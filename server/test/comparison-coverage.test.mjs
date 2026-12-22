@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { afterEach, beforeEach } from "node:test";
 import { buildAgentRetrievalQueries } from "../rag/agent-retrieval-queries.js";
+import { buildComparisonCoverage } from "../rag/comparison-coverage.js";
 import { configureEmbeddingDimensions } from "../rag/config.js";
 import {
   executeDocumentRag,
@@ -12,6 +13,7 @@ import {
 } from "../rag/document-rag-execution.js";
 import { resetEmbeddingCache } from "../rag/embedding-cache.js";
 import { configureOpenAIProvider, resetOpenAIProvider } from "../rag/openai.js";
+import { buildEvidenceRequirements } from "../rag/query-decomposer.js";
 import { createRunUsage, runWithRunUsage } from "../rag/run-usage.js";
 import { configureRagDataDirectory, getRagDataDirectory } from "../rag/storage.js";
 import { addDocumentsToIndex, resetVectorStore } from "../rag/vector-store.js";
@@ -217,6 +219,41 @@ test("a missing comparison item never triggers repeated queries or a no-differen
   assert.equal(response.retrieval.queryCount, 2);
   assert.deepEqual(response.evidenceSummary.requirementCoverage[1].missingDocIds, ["a", "b"]);
   assert.equal(response.comparisonAnalysisSummary.shouldShortCircuitNoMaterialDifference, false);
+});
+
+test("the question's scope phrase is not part of the last comparison item", async () => {
+  await addDocumentsToIndex({
+    documents: ["a", "b"].map((id) => chunk(id, 0, "Notice period is 10 days. The termination fee is 500 dollars.")),
+  });
+  const stated = await compare(["a", "b"], "Compare the notice period and the termination fee in these two contracts");
+  assert.deepEqual(stated.response.evidenceSummary.requirementCoverage.map((row) => row.missingDocIds), [[], []]);
+  assert.equal(stated.response.retrieval.queryCount, 1);
+  assert.equal(stated.response.comparisonAnalysisSummary.shouldShortCircuitNoMaterialDifference, true);
+  const absent = await compare(["a", "b"], "Compare the notice period and the indemnity cap in both contracts");
+  assert.deepEqual(absent.response.evidenceSummary.requirementCoverage[1].missingDocIds, ["a", "b"]);
+});
+
+const coveredBy = (query, texts) =>
+  buildComparisonCoverage({
+    requirements: buildEvidenceRequirements({ query, mode: "compare" }),
+    resultsByDocument: new Map(Object.entries(texts).map(([docId, text]) => [docId, [{ document: chunk(docId, 0, text) }]])),
+  }).map((row) => row.coveredDocIds);
+
+test("a Chinese item needs its own character pairs, not single characters of another clause", () => {
+  const texts = {
+    a: "第三条 合同期限为三年。第五条 付款期限为收到发票后三十日，付款的方式为银行转账。",
+    b: "第十条 保密。双方对商业秘密负有保密义务，保密期限为终止后三年，本条款继续有效。",
+  };
+  assert.deepEqual(coveredBy("对比两份合同的合同期限、付款期限以及付款方式", texts), [["a"], ["a"], ["a"]]);
+  // Without 的 the item is 合同期限, never 期限 alone.
+  assert.deepEqual(coveredBy("对比两份合同期限、保密期限", texts), [["a"], ["b"]]);
+});
+
+test("an appended topic stays in the retrieval query and out of the comparison item", () => {
+  const query = "Compare the monthly data transfer limit and the notice period";
+  const [, second] = buildEvidenceRequirements({ query, mode: "compare" });
+  assert.match(second.query, /^the notice period for the .*monthly data transfer limit$/);
+  assert.deepEqual(coveredBy(query, { a: "The notice period is 60 days." }), [[], ["a"]]);
 });
 
 test("an unrelated hit on a targeted search cannot replace or dilute earlier evidence", async () => {
