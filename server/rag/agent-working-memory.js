@@ -1,4 +1,5 @@
 import { buildEvidenceGaps } from "./agent-self-check.js";
+import { getBlockingClaims } from "./self-check/gaps.js";
 
 const normalizeText = (value) =>
   typeof value === "string" && value.trim().length > 0 ? value.trim() : "";
@@ -86,6 +87,8 @@ export const createAgentWorkingMemory = ({
     }
 
     const descriptor = getSkillDescriptor(skill);
+    // A verdict the finalizer drops ("Yes." beside a supported fact) is not an open claim of the delivered answer.
+    const blockingClaims = new Set(getBlockingClaims(claims));
 
     for (const claim of claims) {
       const text = normalizeText(claim.text);
@@ -122,6 +125,7 @@ export const createAgentWorkingMemory = ({
       }
 
       if (
+        blockingClaims.has(claim) &&
         !workingMemoryState.supportedClaimKeys.has(key) &&
         !workingMemoryState.unsupportedClaimKeys.has(key)
       ) {

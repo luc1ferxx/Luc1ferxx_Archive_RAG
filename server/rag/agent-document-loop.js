@@ -358,8 +358,9 @@ export const runDocumentRagLoop = async ({
           ...followUpRequest,
           focus: {
             ...followUpRequest.focus,
+            // A bare verdict ("Yes") holds nothing to search for.
             unsupportedClaims: primaryCheck.claimSupport.claims
-              .filter((claim) => !claim.supported)
+              .filter((claim) => !claim.supported && !(claim.missingAnchors ?? []).includes("substantive_claim"))
               .map((claim) => claim.text),
           },
         });

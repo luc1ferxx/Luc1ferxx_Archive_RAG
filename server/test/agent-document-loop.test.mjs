@@ -245,6 +245,23 @@ test("the follow-up asks the resolved question and puts the gaps only in retriev
   assert.equal(harness.executionLoop.stoppedReason, "follow_up_resolved");
 });
 
+test("a bare verdict is not sent to retrieval as an unsupported claim", async () => {
+  const citations = [
+    { docId: "doc-1", fileName: "policy.pdf", pageNumber: 2, excerpt: "Remote work requires manager approval before the first remote day." },
+  ];
+  const harness = createLoopHarness({
+    ragResponses: [
+      { text: "Yes. Remote work requires manager approval. [Source 1] The satellite stipend is 500 dollars. [Source 1]", citations, abstained: false },
+      { text: "Remote work requires manager approval before the first remote day. [Source 1]", citations, abstained: false },
+    ],
+  });
+
+  await runDocumentRagLoop(harness.args);
+  const queries = harness.lookupPlans[1].retrievalQueries.map((query) => query.query);
+  assert.ok(queries.some((query) => /Unsupported claim: The satellite stipend is 500 dollars/.test(query)));
+  assert.ok(!queries.some((query) => /Unsupported claim: Yes/.test(query)), queries.join(" | "));
+});
+
 test("an unsupported follow-up answer still ends in a clarification", async () => {
   const citations = [
     {
