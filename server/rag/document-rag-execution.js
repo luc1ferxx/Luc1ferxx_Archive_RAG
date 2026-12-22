@@ -361,52 +361,18 @@ export const normalizeRetrievalPlan = (retrievalPlan = null) => {
   };
 };
 
-// Share a small expansion budget between replacement races and comparison
-// gaps. The service's configured query ceiling is also respected locally.
+// A small budget of extra searches for comparison gaps. The service's
+// configured query ceiling is also respected locally.
 const MAX_SUPPLEMENTAL_QUERIES = 4;
 const retrievalQueryLimit = (planned) =>
   Math.min(planned + MAX_SUPPLEMENTAL_QUERIES, getRetrievalServiceMaxQueries());
 
-// If a replacement committed between subqueries, retry each affected query
-// once, restricted to the selected documents whose chunks went stale. This
-// does not buy another top-K. The final merge still filters versions in case
-// another replacement raced the retry or the run had no budget left.
 const runRetrievalSearches = async ({ docIds, retrievalQueries, search }) => {
   const searches = await Promise.all(retrievalQueries.map((query) => search(query, docIds)));
-  const routes = searches.map((entry) => entry.routes);
-  const versionRefreshes = [];
-  const limit = retrievalQueryLimit(searches.length);
-  if (searches.length > 1 && searches.length < limit) {
-    const groups = searches.map((entry) => entry.results ?? [...entry.resultsByDocument.values()].flat());
-    const current = keepNewestDocumentVersion(...groups);
-    for (const [index, group] of groups.entries()) {
-      if (current[index].length === group.length) continue;
-      if (routes.length >= limit || !checkRunUsage(getActiveRunUsage()).ok) break;
-      throwIfRequestCancelled();
-      const kept = new Set(current[index]);
-      const stale = new Set(
-        group.filter((result) => !kept.has(result)).map((result) => result.document.metadata.docId)
-      );
-      const affected = docIds.filter((docId) => stale.has(docId));
-      if (!affected.length) continue;
-      const original = searches[index];
-      const retry = await search(original.retrievalQuery, affected);
-      if (original.results) {
-        original.results.push(...retry.results);
-      } else {
-        for (const docId of affected) {
-          original.resultsByDocument.set(docId, retry.resultsByDocument.get(docId) ?? []);
-        }
-      }
-      routes.push(retry.routes);
-      versionRefreshes.push({ queryId: original.retrievalQuery.id, docIds: affected });
-    }
-  }
   const retrieval = buildRetrievalSummary({
-    queryCount: routes.length,
-    routes: mergeRouteSummaries(...routes),
+    queryCount: searches.length,
+    routes: mergeRouteSummaries(...searches.map((entry) => entry.routes)),
   });
-  if (versionRefreshes.length) retrieval.versionRefreshes = versionRefreshes;
   return { searches, retrieval };
 };
 

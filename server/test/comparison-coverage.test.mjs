@@ -274,7 +274,7 @@ test("an exhausted run budget skips supplemental comparison searches", async () 
   assert.deepEqual(response.evidenceSummary.requirementCoverage[1].missingDocIds, ["b"]);
 });
 
-test("only the stale subquery/document is retried once when a replacement races the first pass", async () => {
+test("a replacement between subqueries leaves one version per document and is not searched again", async () => {
   process.env.VECTOR_STORE_PROVIDER = "pgvector";
   const { runtime } = createFakeVersionDatabase();
   const reads = [];
@@ -301,11 +301,9 @@ test("only the stale subquery/document is retried once when a replacement races 
     retrievalQueries: ["notice period", "payment terms"].map((query) => ({ query, id: query })),
     retrievalOptions: { topKPerDoc: 1 },
   });
-  assert.equal(reads.length, 5);
-  assert.equal(reads[4].docId, "b");
-  assert.equal(reads[4].chunkIndex, reads.find((read) => read.docId === "b").chunkIndex);
-  assert.equal(retrieval.queryCount, 3);
-  assert.deepEqual(resultsByDocument.get("b").map(({ document }) => document.metadata.documentVersion), [2, 2]);
+  assert.equal(reads.length, 4);
+  assert.equal(retrieval.queryCount, 2);
+  assert.deepEqual(resultsByDocument.get("b").map(({ document }) => document.metadata.documentVersion), [2]);
   assert.equal(resultsByDocument.get("a").length, 2);
 });
 
