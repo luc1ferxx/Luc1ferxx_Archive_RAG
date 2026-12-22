@@ -1,8 +1,10 @@
 // The compar-, differ-, similar- and contrast- words in their
 // inflections ("differs", "compared", "similarities"), but not "compartment"
 // or the technical terms "differential", "contrastive" and "similarity" (相似度).
+// between/across/among and 之间 count only next to a word for the documents:
+// alone they are in fact questions ("between the parties", "双方之间").
 export const COMPARE_DOCUMENTS_SIGNAL_PATTERN =
-  /\b(compar(?:e[ds]?|ing|isons?|ative|able)|differ(?:s|ed|ing|ences?|ent(?:ly)?)?|similar(?:ly|ities)?|contrast(?:s|ed|ing)?|common ground|missing terms?|versus|vs|same|between|across|side by side)\b|区别|差别|差异|不同|不一样|异同|对比|比较|相比|相较|比起|缺失条款|遗漏条款|之间|一致|相同|相似(?!度)|类似|共同点|对照(?!组|实验|试验)|并排看|孰优孰劣/i;
+  /\b(compar(?:e[ds]?|ing|isons?|ative|able)|differ(?:s|ed|ing|ences?|ent(?:ly)?)?|similar(?:ly|ities)?|contrast(?:s|ed|ing)?|common ground|missing terms?|versus|vs|same|(?:between|across|among)\b[^?？]*\b(?:documents|files|policies|manuals|handbooks|contracts|agreements|versions)|side by side)\b|区别|差别|差异|不同|不一样|异同|对比|比较|相比|相较|比起|缺失条款|遗漏条款|(?:合同|协议|文档|文件|政策|版本)之间|一致|相同|相似(?!度)|共同点|对照(?!组|实验|试验)|并排看|孰优孰劣/i;
 
 const INTENT_THRESHOLD = 0.5;
 

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildIntentPlanCandidates, buildPlan } from "../rag/agent-intent-rules.js";
+import { buildIntentPlanCandidates, buildPlan, detectPlanSignals } from "../rag/agent-intent-rules.js";
 import { classifyAgentQueryIntent } from "../rag/agent-query-planner.js";
 import { buildPreExecutionClarification } from "../rag/agent-planner.js";
 import { routeQuery } from "../rag/query-router.js";
@@ -18,6 +18,40 @@ test("comparison terms agree across candidates, planner and retrieval", () => {
   const question = "文中的两种方法有什么区别？";
   assert.equal(buildPlan({ question, docIds: ["a"] }).mode, "document");
   assert.equal(routeQuery({ query: question, docIds: ["a"] }).mode, "qa");
+});
+
+test("between, across, 之间 and 类似 alone leave a fact question a fact question", () => {
+  const docIds = ["a", "b"];
+  for (const question of [
+    "How many days must pass between the invoice date and payment?",
+    "What is the confidentiality obligation between the supplier and the customer?",
+    "Is the discount applied across all orders?",
+    "What is stored between the two firewalls?",
+    "甲方和乙方之间的付款期限是多少天？",
+    "合同里有没有不可抗力或类似的免责情形？",
+    "买卖双方之间的保密期限是多久？",
+  ]) {
+    assert.equal(routeQuery({ query: question, docIds }).mode, "qa", question);
+    assert.equal(detectPlanSignals({ question, docIds }).wantsCompareDocuments, false, question);
+    assert.equal(buildPlan({ question, docIds }).mode, "document", question);
+    assert.notEqual(classifyAgentQueryIntent({ question, docIds }), "comparison", question);
+  }
+  // Nine documents: the comparison source limit must not stop a fact question.
+  const fact = "买卖双方之间的保密期限是多久？";
+  const nine = Array.from({ length: 9 }, (_, i) => String(i));
+  const plan = buildPlan({ question: fact, docIds: nine });
+  assert.equal(buildPreExecutionClarification({ plan, docIds: nine, question: fact }), null);
+
+  for (const question of [
+    "What are the payment terms across the three contracts?",
+    "How does the liability cap vary across these agreements?",
+    "两份合同之间的付款期限有何出入？",
+    "这两个版本之间改了什么？",
+  ]) {
+    assert.equal(routeQuery({ query: question, docIds }).mode, "compare", question);
+    assert.equal(detectPlanSignals({ question, docIds }).wantsCompareDocuments, true, question);
+    assert.equal(classifyAgentQueryIntent({ question, docIds }), "comparison", question);
+  }
 });
 
 test("Chinese requests for a task or a research brief survive question phrasing", () => {
