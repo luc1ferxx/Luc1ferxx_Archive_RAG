@@ -36,6 +36,7 @@ const APPROVAL_OBJECT_HASH = `sha256:${"a".repeat(64)}`;
 const renderWithSession = (answer) => {
   const refreshAgentRunRecovery = vi.fn().mockResolvedValue([]);
   const refreshTaskLog = vi.fn().mockResolvedValue([]);
+  const setSelectedSource = vi.fn();
   const { result } = renderHook(() => {
     const session = useChatSession();
 
@@ -44,7 +45,7 @@ const renderWithSession = (answer) => {
         ...session,
         refreshAgentRunRecovery,
         refreshTaskLog,
-        setSelectedSource: vi.fn(),
+        setSelectedSource,
         t: (key) => key,
       }),
       session,
@@ -57,7 +58,7 @@ const renderWithSession = (answer) => {
     });
   }
 
-  return { refreshAgentRunRecovery, refreshTaskLog, result };
+  return { refreshAgentRunRecovery, refreshTaskLog, result, setSelectedSource };
 };
 
 const createHookDependencies = () => ({
@@ -322,6 +323,41 @@ describe("useAgentRunActions after a Capability ran", () => {
       expect(refreshTaskLog).toHaveBeenCalledTimes(1);
     }
   );
+
+  const QUOTED = [
+    {
+      chunkIndex: 3,
+      docId: "doc-a",
+      excerpt: "on thirty (30) days written notice",
+      fileName: "a.pdf",
+      pageNumber: 2,
+      rank: 1,
+    },
+  ];
+  // A contract task answers with its plan's evidence rows, which hold no quote.
+  const PLAN_ROWS = [{ docId: "doc-a", fileName: "a.pdf", pageNumber: 2, rank: 1 }];
+
+  it.each(Object.keys(RUN_ACTIONS))(
+    "keeps the quotes behind a contract task's numbers after the %s",
+    async (action) => {
+      const { result, setSelectedSource } = await run(action, {
+        response: { agentTaskPlan: { status: "completed" }, ragSources: PLAN_ROWS },
+        turnAnswer: { ragSources: QUOTED },
+      });
+
+      expect(result.current.session.currentTurn.answer.ragSources).toEqual(QUOTED);
+      expect(setSelectedSource).toHaveBeenLastCalledWith(QUOTED[0]);
+    }
+  );
+
+  it("shows any other approved answer (a web search) with the sources it came with", async () => {
+    const { result } = await run("approval", {
+      response: { ragSources: PLAN_ROWS },
+      turnAnswer: { ragSources: QUOTED },
+    });
+
+    expect(result.current.session.currentTurn.answer.ragSources).toEqual(PLAN_ROWS);
+  });
 });
 
 describe("useAgentRunActions after a decision fails", () => {

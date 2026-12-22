@@ -20,6 +20,13 @@ const buildAgentRunActionAnswer = (currentAnswer = {}, result = {}) => {
     : {
         ...currentAnswer,
       };
+
+  // A contract task answers with its plan's evidence rows, which hold no
+  // quote: the turn's own sources are the same documents, pages and ranks.
+  if (nextAnswer.agentTaskPlan && currentAnswer?.ragSources?.length) {
+    nextAnswer.ragSources = currentAnswer.ragSources;
+  }
+
   // A decision may return only the run. Both projections must then replace
   // the plan that was waiting for approval on the original turn.
   const plan = run?.result?.agentTaskPlan;
