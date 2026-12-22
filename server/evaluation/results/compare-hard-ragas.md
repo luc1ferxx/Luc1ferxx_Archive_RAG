@@ -1,7 +1,7 @@
 # Ragas Evaluation
 
 - Created: `2026-04-21T21:02:41.264348+00:00`
-- Input file: `C:\Users\Jxx\Desktop\agentai\server\evaluation\results\compare-hard.json`
+- Input file: `<repo>\server\evaluation\results\compare-hard.json`
 - Source run ID: `2026-04-21T20-11-33-312Z`
 - Judge model: `gpt-4o-mini`
 - Embedding model: `text-embedding-3-small`
