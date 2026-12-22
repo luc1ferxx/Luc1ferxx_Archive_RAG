@@ -85,6 +85,7 @@ const ensureConnected = async () => {
 
 const withRetry = async (operation) => {
   let lastError = null;
+  const startedAt = Date.now();
 
   for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
     try {
@@ -92,7 +93,12 @@ const withRetry = async (operation) => {
     } catch (error) {
       lastError = error;
 
-      if (attempt === RETRY_DELAYS_MS.length || getRequestSignal()?.aborted) {
+      // A search that already took its whole timeout is not sent again.
+      if (
+        attempt === RETRY_DELAYS_MS.length ||
+        getRequestSignal()?.aborted ||
+        Date.now() - startedAt >= SEARCH_TOOL_TIMEOUT_MS
+      ) {
         break;
       }
 

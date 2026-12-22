@@ -2648,8 +2648,9 @@ export const getModelGatewayPort = () =>
   toListenPort(process.env.MODEL_GATEWAY_PORT) ?? toListenPort(process.env.PORT) ?? 5003;
 
 // Whole budget of one call through the gateway, its retries, backoff and
-// failover included; sent to the gateway as the call's deadline. The default
-// covers the four tries of the default 120 s request timeout plus backoff.
+// failover included; sent to the gateway as the call's deadline. A hung call
+// is one try of the default 120 s request timeout per model (openai.js stops
+// retrying after 60 s), so the default leaves room for the failover models.
 export const getModelGatewayTimeoutMs = () =>
   Math.floor(toPositiveNumber(process.env.MODEL_GATEWAY_TIMEOUT_MS, 600_000));
 
