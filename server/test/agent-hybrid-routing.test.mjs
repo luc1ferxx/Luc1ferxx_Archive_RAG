@@ -37,6 +37,9 @@ test("an ordinary to-do is not a contract task, whatever everyday words it holds
     ["Create a task: refund the customer if the amount is above 100 dollars", []],
     ["Add a task: buy more paper", docIds],
     ["帮我创建一个待办：如果周五前没收到回复就催一下供应商", docIds],
+    // "contractor" and "disagreement" only contain a contract word.
+    ["Add a task: pay the contractor when the invoice arrives", []],
+    ["Add a todo: escalate if there is a disagreement between the two teams", docIds],
   ]) {
     const [first] = buildIntentPlanCandidates({ question, docIds: selected });
     assert.equal(first.id, "workspace_action", question);
@@ -44,8 +47,9 @@ test("an ordinary to-do is not a contract task, whatever everyday words it holds
     assert.equal(first.plan.actionCapabilityId, "task.create", question);
   }
   // A to-do about two contracts still is one.
-  const [contract] = buildIntentPlanCandidates({ question: "对比两份合同，然后创建一条复核待办。", docIds });
-  assert.equal(contract.id, "compound_contract");
+  for (const question of ["对比两份合同，然后创建一条复核待办。", "If the two agreements differ, create a review task."]) {
+    assert.equal(buildIntentPlanCandidates({ question, docIds })[0].id, "compound_contract", question);
+  }
 });
 
 test("opted-in fact fast path runs both validators without spending planner calls", async () => {
