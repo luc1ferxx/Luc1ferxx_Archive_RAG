@@ -442,7 +442,9 @@ export const getAgentFactFastPath = () => toBoolean(process.env.AGENT_FACT_FAST_
 export const getChatFallbackModel = () =>
   String(process.env.OPENAI_CHAT_FALLBACK_MODEL ?? "").trim();
 
-// Per-request timeout for model calls. A timed-out request is retried like a 5xx.
+// Per-request timeout for model calls. A timed-out request is retried like a
+// 5xx, but no call is sent again once it has taken 60 s (RETRY_BUDGET_MS in
+// openai.js): at this default a hung call is sent once.
 export const getLlmRequestTimeoutMs = () => {
   const parsed = Number(process.env.RAG_LLM_REQUEST_TIMEOUT_MS);
 
