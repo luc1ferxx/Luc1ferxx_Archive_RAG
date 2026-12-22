@@ -608,9 +608,10 @@ const PROVIDER_FAILURES = Object.freeze([
 // A LangSmith tracing variable keeps the planner call on the direct path, so
 // the LLM planners (the default dials) still plan with the model and a
 // request that builds no LangGraph graph answers as it did before the
-// migration (AGENTS.md, "Deliberate difference"); nothing goes through
-// LangChain, so there is no run a tracer could attach to. First in the file,
-// so it can show that this path loads no LangChain module at all.
+// migration (docs/implementation-notes.md, "LangSmith and the goldens");
+// nothing goes through LangChain, so there is no run a tracer could attach to.
+// First in the file, so it can show that this path loads no LangChain module
+// at all.
 test("a LangSmith tracing variable keeps every planner on the direct call: it decides as natively and loads no LangChain", async () => {
   for (const planner of PLANNERS) {
     for (const [kind, call] of [

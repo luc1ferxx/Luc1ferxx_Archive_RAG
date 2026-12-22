@@ -50,11 +50,11 @@ let rerankMetricsCollector = null;
 // exact passage text sent (rerankResultsWithCrossEncoder). A hit skips the
 // model call and its quota, so it shows: shared across tenants, it would tell
 // a tenant that another one recently asked the same question about the same
-// text (AGENTS.md "Cross-tenant cache timing"). Only successful scores are
-// stored; the oldest entry goes first. A score lives ten minutes: long enough
-// for one question's steps, short enough that a reranker restarted on another
-// model behind the same address and model name is not answered from the old
-// model's scores for long.
+// text (docs/implementation-notes.md "Cross-tenant cache timing"). Only
+// successful scores are stored; the oldest entry goes first. A score lives ten
+// minutes: long enough for one question's steps, short enough that a reranker
+// restarted on another model behind the same address and model name is not
+// answered from the old model's scores for long.
 export const CROSS_ENCODER_SCORE_CACHE_MAX_ENTRIES = 20_000;
 export const CROSS_ENCODER_SCORE_CACHE_TTL_MS = 10 * 60 * 1000;
 const crossEncoderScoreCache = new Map();
