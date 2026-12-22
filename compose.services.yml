@@ -62,6 +62,8 @@ services:
         required: false
     environment:
       ARCHIVE_RAG_ROLE: api
+      # Over server/.env, as in docker-compose.yml: the tiers call each other by service name.
+      ARCHIVE_RAG_LISTEN_HOST: 0.0.0.0
       PORT: "5001"
       AGENT_SERVICE_URL: http://agent:5001
       MODEL_GATEWAY_URL: http://model-gateway:5003
@@ -107,6 +109,7 @@ services:
         required: false
     environment:
       ARCHIVE_RAG_ROLE: agent
+      ARCHIVE_RAG_LISTEN_HOST: 0.0.0.0
       PORT: "5001"
       RETRIEVAL_SERVICE_URL: http://retrieval:5002
       MODEL_GATEWAY_URL: http://model-gateway:5003
@@ -148,6 +151,7 @@ services:
         required: false
     environment:
       ARCHIVE_RAG_ROLE: retrieval
+      ARCHIVE_RAG_LISTEN_HOST: 0.0.0.0
       PORT: "5002"
       MODEL_GATEWAY_URL: http://model-gateway:5003
       INTERNAL_SERVICE_AUTH: ${INTERNAL_SERVICE_AUTH:-hmac}
@@ -190,6 +194,7 @@ services:
         required: false
     environment:
       ARCHIVE_RAG_ROLE: model-gateway
+      ARCHIVE_RAG_LISTEN_HOST: 0.0.0.0
       MODEL_GATEWAY_PORT: "5003"
       INTERNAL_SERVICE_AUTH: ${INTERNAL_SERVICE_AUTH:-hmac}
       INTERNAL_SERVICE_KEYS: ${INTERNAL_SERVICE_KEYS:-}

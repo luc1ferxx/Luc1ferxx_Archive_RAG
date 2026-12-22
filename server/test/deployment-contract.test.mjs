@@ -887,17 +887,15 @@ test("the image listens on every interface, and nothing Compose loads over it sa
     assert.equal(dotenv.parse(text)[variable], undefined, `${name} must leave ${variable} to the image`);
   }
 
-  for (const [text, serviceName] of [
-    [compose, "app"],
-    [rerank, "app"],
-    [demo, "app"],
-    ...tierServiceNames.map((serviceName) => [services, serviceName]),
-  ]) {
-    assert.equal(
-      rawServiceEnvironment(text, serviceName)[variable] ?? imageHost,
-      "0.0.0.0",
-      `${serviceName} listens on every interface of its container`
-    );
+  // server/.env reaches these services through env_file, and an address written
+  // there for a native start would win over the image's, so each pins its own.
+  for (const [text, serviceName] of [[compose, "app"], ...tierServiceNames.map((serviceName) => [services, serviceName])]) {
+    assert.equal(rawServiceEnvironment(text, serviceName)[variable], "0.0.0.0", `${serviceName} pins its listen host`);
+  }
+
+  // The overrides of `app` inherit that line; they must not replace it.
+  for (const [text, serviceName] of [[rerank, "app"], [demo, "app"]]) {
+    assert.equal(rawServiceEnvironment(text, serviceName)[variable] ?? "0.0.0.0", "0.0.0.0", `${serviceName} keeps it`);
   }
 });
 

@@ -134,7 +134,7 @@ for (const { expectedHost, label, open, variable } of [
 const ROLE_ENVIRONMENT = { ARCHIVE_RAG_ROLE: "model-gateway", INTERNAL_SERVICE_KEYS: `k1:${"k".repeat(48)}` };
 
 test("a split role started through server.js listens on 127.0.0.1 by default", TIMEOUT, async (t) => {
-  const { exitCode, match, output } = await startServer(ROLE_ENVIRONMENT, /role model-gateway is running on port (\d+)\.\n/u);
+  const { exitCode, match, output } = await startServer(ROLE_ENVIRONMENT, /role model-gateway is running on port (\d+), host 127\.0\.0\.1\.\n/u);
 
   assert.ok(match, `server.js exited (${exitCode}) before listening:\n${output}`);
   assert.equal(await accepts("127.0.0.1", match[1]), true);

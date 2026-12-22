@@ -74,6 +74,9 @@ services:
       - path: server/.env
         required: false
     environment:
+      # Over server/.env: an address written there for a native start (loopback
+      # or one LAN interface) would leave the container unreachable.
+      ARCHIVE_RAG_LISTEN_HOST: 0.0.0.0
       POSTGRES_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/agentai
       LONG_MEMORY_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/agentai
       VECTOR_STORE_PROVIDER: pgvector
