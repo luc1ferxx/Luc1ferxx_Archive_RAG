@@ -39,7 +39,7 @@ docker compose --profile app up -d --build
   `0.0.0.0` 表示所有网卡；只想在一块网卡上开放时，写那块网卡的地址（例如 `192.168.1.20`）。
 - **用什么地址访问**：鉴权关闭时，服务只认本机名（`localhost`、`127.0.0.1`、`[::1]`）、IP 地址和 `ALLOWED_ORIGINS` 里的主机名，用其他域名访问会得到 403 `HOST_NOT_ALLOWED`（挡 DNS rebinding）；要用域名访问，就开启鉴权（上面第 2 步）。前端和 API 不同源时，前端的来源要写进 `ALLOWED_ORIGINS`，否则改数据的请求会得到 403 `CROSS_SITE_REQUEST_REFUSED`。见 [configuration.md](configuration.md) 的“跨站请求、CORS 和按 IP 限流”。
 - **这个变量对所有发布的端口一起生效**：开放 app 时，5432 的 PostgreSQL 和（启用时）6379 的 Redis 也会对外。Redis 仍然没有密码。只想开放应用时，保持默认的 `127.0.0.1`，在宿主机上用反向代理（nginx、Caddy 等）转发到 `127.0.0.1:5001`；这时同样要开启鉴权，并把对外地址（例如 `https://archive.example.com`）写进 `ALLOWED_ORIGINS`：nginx 默认把 `Host` 改成 `127.0.0.1:5001`，不写进去，页面发出的每个写请求都会被当成跨站，得到 403。
-- **进程自己监听的地址是另一个变量**：`ARCHIVE_RAG_BIND_HOST` 只管 Compose 发布的端口绑在宿主机的哪个地址上。后端进程监听 `ARCHIVE_RAG_LISTEN_HOST`，默认 `127.0.0.1`：不在容器里跑后端（`npm run server`）时只有本机连得上，要让别的机器访问，先开鉴权（上面第 2 步），再把它设成 `0.0.0.0` 或某块网卡的地址，启动日志那一行会写出实际绑定的地址。镜像和 Compose 里每个跑后端的服务都把它设成 `0.0.0.0`，服务的 `environment` 盖过 `server/.env`，所以写在 `server/.env` 里的值只影响不在容器里的启动；谁能连到发布的端口仍由 `ARCHIVE_RAG_BIND_HOST` 决定。
+- **进程自己监听的地址是另一个变量**：`ARCHIVE_RAG_BIND_HOST` 只管 Compose 发布的端口绑在宿主机的哪个地址上。后端进程监听 `ARCHIVE_RAG_LISTEN_HOST`，默认 `127.0.0.1`：不在容器里跑后端（`npm run server`）时只有本机连得上，要让别的机器访问，先开鉴权（上面第 2 步），再把它设成 `0.0.0.0` 或某块网卡的地址，启动日志那一行会写出实际绑定的地址。镜像和 Compose 里每个跑后端的服务都把它设成 `0.0.0.0`，服务的 `environment` 盖过 `server/.env`，所以用 Compose 时写在 `server/.env` 里的值不起作用；谁能连到发布的端口仍由 `ARCHIVE_RAG_BIND_HOST` 决定。
 - **`POSTGRES_PASSWORD` 只在数据卷第一次初始化时生效**：`pgdata` 卷已经存在时，改这个变量不会改掉库里的密码，应用会因为密码不对连不上。已有数据时先在库里改密码（`docker compose exec postgres psql -U postgres -c "ALTER USER postgres PASSWORD '<新密码>'"`），再用同一个值带上 `POSTGRES_PASSWORD` 重启。不在容器里跑后端（`npm run server`）时，`server/.env` 里 `POSTGRES_DATABASE_URL` 的密码也要一起改。
 
 ### 模型配置

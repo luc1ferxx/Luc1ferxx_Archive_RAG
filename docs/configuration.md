@@ -330,7 +330,7 @@ pgvector 稀疏检索最多使用查询里前 64 个不同的词。
 
 | 变量 | 默认值 | 作用 |
 | --- | --- | --- |
-| `ARCHIVE_RAG_LISTEN_HOST` | `127.0.0.1`（镜像里是 `0.0.0.0`） | 后端进程监听的地址，单体和四个拆分角色都读它；留空或只写空白等同于没设置。默认只有本机连得上：API 鉴权默认关闭，监听所有网卡时，同一网络里的机器不带凭据就能调用上传、删除、审批等接口。要让别的机器访问，先开鉴权，再设 `0.0.0.0` 或某块网卡的地址。镜像和 Compose 里每个跑后端的服务都把它设成 `0.0.0.0`，服务的 `environment` 优先于 `server/.env`，所以用 Compose 时写在 `server/.env` 里的值不起作用，只影响不在容器里的启动；谁能连到发布的端口由 `ARCHIVE_RAG_BIND_HOST` 决定（见 [deployment.md 的"端口与网络暴露"](deployment.md#端口与网络暴露)）。启动日志那一行里的 `host` 是实际绑定的地址。 |
+| `ARCHIVE_RAG_LISTEN_HOST` | `127.0.0.1`（镜像里是 `0.0.0.0`） | 后端进程监听的地址，单体和四个拆分角色都读它；留空或只写空白等同于没设置。默认只有本机连得上：API 鉴权默认关闭，监听所有网卡时，同一网络里的机器不带凭据就能调用上传、删除、审批等接口。要让别的机器访问，先开鉴权，再设 `0.0.0.0` 或某块网卡的地址。镜像和 Compose 里每个跑后端的服务都把它设成 `0.0.0.0`，服务的 `environment` 优先于 `server/.env`，所以用 Compose 时写在 `server/.env` 里的值不起作用；谁能连到发布的端口由 `ARCHIVE_RAG_BIND_HOST` 决定（见 [deployment.md 的"端口与网络暴露"](deployment.md#端口与网络暴露)）。启动日志那一行里的 `host` 是实际绑定的地址。 |
 | `ALLOWED_ORIGINS` | 空（`server/.env.example` 写的是 `http://localhost:3000`） | 逗号分隔的前端来源，例如 `https://archive.example.com`。CORS 只对这些来源放行，跨站检查也用这份列表。为空时只放行本机来源（`localhost`、`127.0.0.1`、`[::1]`，任意端口）；以前为空时对任意来源放行。放在反向代理后面时，把对外地址写进来（见下面的跨站检查）。 |
 | `RATE_LIMIT_ENABLED` | `false`（`server/.env.example` 写的是 `true`） | 是否按客户端 IP 限流，窗口是 1 分钟。 |
 | `RATE_LIMIT_GLOBAL_MAX` | `300` | 每个 IP 每分钟的请求总数。探针（`/health`、`/ready`、`/livez`）、`/auth/config` 和静态前端挂在限流之前，不算在内，其他路由都算。 |
