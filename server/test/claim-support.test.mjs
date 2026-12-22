@@ -5599,6 +5599,58 @@ test("closing quotes and emphasis stay with the Chinese sentence they close, wit
   );
 });
 
+// Split after the closer, "一节规定最多结转 5 天" was a claim of its own and
+// matched the other section's sentence, itself cut off from its subject.
+test("a quote or a title that holds ？ or ！ does not end the Chinese sentence around it", () => {
+  const sections =
+    "“病假可以结转吗？”一节规定最多结转 5 天。“年假可以结转吗？”一节规定不得结转。";
+  const notice =
+    "合同写明“通知期为 30 天。”，适用于甲方。合同写明“通知期为 60 天。”，适用于乙方。";
+
+  for (const [wrong, right, chunk] of [
+    [
+      "“年假可以结转吗？”一节规定最多结转 5 天 [来源 1]。",
+      "“年假可以结转吗？”一节规定不得结转 [来源 1]。",
+      sections,
+    ],
+    [
+      "《为什么要睡觉？》认为久坐有害 [来源 1]。",
+      "《为什么要睡觉？》认为睡眠不足有害 [来源 1]。",
+      "《为什么要睡觉？》认为睡眠不足有害。《为什么要运动？》认为久坐有害。",
+    ],
+    [
+      "公告写着“禁止吸烟！”的区域是大门 [来源 1]。",
+      "公告写着“禁止吸烟！”的区域是仓库 [来源 1]。",
+      "公告写着“禁止吸烟！”的区域是仓库。公告写着“禁止停车！”的区域是大门。",
+    ],
+    // The same where the quote does end a sentence: an answer stays with its question.
+    [
+      "经理问：“能报销吗？”财务回答可以 [来源 1]。",
+      "经理问：“能报销吗？”财务回答不能 [来源 1]。",
+      "经理问：“能报销吗？”财务回答不能。经理问：“能请假吗？”财务回答可以。",
+    ],
+    // No sentence starts with a comma, whatever closes before it.
+    [
+      "合同写明“通知期为 30 天。”，适用于乙方 [来源 1]。",
+      "合同写明“通知期为 30 天。”，适用于甲方 [来源 1]。",
+      notice,
+    ],
+  ]) {
+    assert.deepEqual(chineseVerdicts(wrong, chunk), [false], wrong);
+    assert.deepEqual(chineseVerdicts(right, chunk), [true], right);
+  }
+
+  // A source label or a space after the closer changes nothing, in the answer or in the chunk.
+  for (const [text, chunk, supported] of [
+    ["“年假可以结转吗？”[来源 1]一节规定最多结转 5 天。", sections, false],
+    ["“年假可以结转吗？” 一节规定不得结转 [来源 1]。", sections, true],
+    ["“年假可以结转吗？”一节规定不得结转 [来源 1]。", sections.replaceAll("”", "” "), true],
+    ["合同写明“通知期为 30 天。”[来源 1]，适用于乙方。", notice, false],
+  ]) {
+    assert.deepEqual(chineseVerdicts(text, chunk), [supported], text);
+  }
+});
+
 test("a Chinese verdict before a supported fact passes the document check", () => {
   const check = checkChinese("是的。通知期为 12 天 [来源 1]。", "通知期为 12 天。试用期为 3 个月。");
 

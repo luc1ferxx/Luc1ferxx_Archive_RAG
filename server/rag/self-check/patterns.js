@@ -119,13 +119,17 @@ export const CODE_PATTERN = /\b[A-Z0-9]{2,}(?:-[A-Z0-9]{1,})+\b/g;
 // three: an unbounded lookbehind is quadratic on a long run of them), Markdown
 // emphasis before whitespace ("**…。** "; before a word it opens the next
 // sentence), and a "[" that follows ("！[来源 1]！").
+// A closer after ？ or ！ does not end the sentence, and no sentence starts with
+// a comma: a quote or a title holds ？！ mid-sentence ("“……吗？”一节规定……",
+// "《……？》认为……"), and the predicate split off there was checked without its
+// subject.
 const SENTENCE_CLOSERS = "\"')\\]}”’»」』）】》";
 const CJK_SENTENCE_END_SOURCE = `[。！？][${SENTENCE_CLOSERS}]{0,3}`;
 const EMPHASIS_MARK = "[*_~`]";
 const CLOSING_EMPHASIS_SOURCE = `${EMPHASIS_MARK}+(?=\\s|$)`;
 // Keep this alternative last: it can match nothing, and then hides a
 // separator that starts at the same place ("。但", "。；").
-export const CJK_SENTENCE_SPLIT_SOURCE = `(?<=${CJK_SENTENCE_END_SOURCE}(?:${CLOSING_EMPHASIS_SOURCE})?)(?![。！？${SENTENCE_CLOSERS}\\[]|${CLOSING_EMPHASIS_SOURCE})\\s*`;
+export const CJK_SENTENCE_SPLIT_SOURCE = `(?<=(?:。[${SENTENCE_CLOSERS}]{0,3}|[！？])(?:${CLOSING_EMPHASIS_SOURCE})?)(?![。！？${SENTENCE_CLOSERS}\\[]|\\s*[，、,]|${CLOSING_EMPHASIS_SOURCE})\\s*`;
 export const CLAIM_SPLIT_PATTERN = new RegExp(
   `(?<=[.!?])\\s+|[;；]+|${CJK_SENTENCE_SPLIT_SOURCE}`,
   "gi"
