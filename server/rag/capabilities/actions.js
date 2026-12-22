@@ -120,8 +120,12 @@ const persistActionTask = async ({
 
 // Names the task by its label (the title): this sentence ends the answer after
 // an approval, and there the id is an idempotency key of up to 180 characters.
-const buildTaskText = ({ action, label, task } = {}) =>
-  `${label || action} recorded: ${task?.label || task?.id || "unknown"}.`;
+// The action Skill's titles already end their sentence (normalizeSentence): no second period.
+const buildTaskText = ({ action, label, task } = {}) => {
+  const name = task?.label || task?.id || "unknown";
+
+  return `${label || action} recorded: ${name}${/[.!?。！？]$/.test(name) ? "" : "."}`;
+};
 
 export const createTaskCreateCapability = ({ actionTaskService } = {}) => ({
   id: CAPABILITY_IDS.taskCreate,
