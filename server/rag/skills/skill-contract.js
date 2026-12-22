@@ -189,18 +189,11 @@ export const describeSkillReplayContract = (skill = {}) => {
  * downstream input field it is bound to. Deliberately strict: a citation array
  * never silently stringifies into a text input, which is exactly the
  * free-text-concatenation failure mode the typed contract replaces.
+ * An object input accepts only a record. This keeps planner schema generation
+ * and graph admission consistent with the concrete value gate below.
  */
-export const isAssignableValueType = (sourceType, targetType) => {
-  if (!sourceType || !targetType) {
-    return false;
-  }
-
-  if (sourceType === targetType) {
-    return true;
-  }
-
-  return targetType === SKILL_VALUE_TYPES.object;
-};
+export const isAssignableValueType = (sourceType, targetType) =>
+  VALID_VALUE_TYPES.has(sourceType) && sourceType === targetType;
 
 const isValueOfType = (value, type) => {
   switch (type) {

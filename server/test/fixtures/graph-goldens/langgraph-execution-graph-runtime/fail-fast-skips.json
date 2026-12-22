@@ -252,6 +252,25 @@
           "timeline",
           "summary"
         ],
+        "nodes": [
+          {
+            "dependsOn": [],
+            "nodeId": "risk",
+            "skillId": "risk_review"
+          },
+          {
+            "dependsOn": [],
+            "nodeId": "timeline",
+            "skillId": "extract_timeline"
+          },
+          {
+            "dependsOn": [
+              "risk"
+            ],
+            "nodeId": "summary",
+            "skillId": "summarize_contract"
+          }
+        ],
         "version": "v1"
       },
       "mode": "guarded",

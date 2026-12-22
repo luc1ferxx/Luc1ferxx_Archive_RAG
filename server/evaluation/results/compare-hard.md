@@ -1,7 +1,7 @@
 # Synthetic RAG Evaluation
 
 - Run ID: `2026-04-21T20-11-33-312Z`
-- Corpus file: `C:\Users\Jxx\Desktop\agentai\server\evaluation\synthetic-corpus-compare-hard.json`
+- Corpus file: `<repo>\server\evaluation\synthetic-corpus-compare-hard.json`
 - Embedding model: `text-embedding-3-small`
 - Chat model: `gpt-5`
 - Chunk strategy: `structured`

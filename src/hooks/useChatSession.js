@@ -10,14 +10,25 @@ export const useChatSession = () => {
   const [conversation, setConversation] = useState([]);
   const conversationRef = useRef(conversation);
   const [activeTurnIndex, setActiveTurnIndex] = useState(null);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setLoading] = useState(false);
   const [sessionId, setSessionId] = useState(() => readStoredSessionId());
+  const chatRequestRef = useRef(null);
+  const currentSessionId = useRef(sessionId);
 
   conversationRef.current = conversation;
+
+  // An approval or retry can finish after the new session starts streaming.
+  const setIsLoading = useCallback((value) => {
+    if (currentSessionId.current === sessionId) setLoading(value);
+  }, [sessionId]);
 
   useEffect(() => {
     persistSessionId(sessionId);
   }, [sessionId]);
+
+  // A question box that unmounts leaves this request running (Home, when the
+  // workbench opens): it ends with the app, as on a workspace switch.
+  useEffect(() => () => chatRequestRef.current?.abort(), []);
 
   useEffect(() => {
     if (conversation.length === 0) {
@@ -31,23 +42,29 @@ export const useChatSession = () => {
   }, [activeTurnIndex, conversation]);
 
   const resetConversation = useCallback(() => {
+    conversationRef.current = [];
     setConversation([]);
     setActiveTurnIndex(null);
   }, []);
 
   const rotateSession = useCallback(async () => {
-    const previousSessionId = sessionId;
+    // Invalidate the stream synchronously, even before React commits the new
+    // session. Clearing the old server memory can finish in any order.
+    chatRequestRef.current?.abort();
+    chatRequestRef.current = null;
+    setLoading(false);
+    const previousSessionId = currentSessionId.current;
     const nextSessionId = createSessionId();
+    currentSessionId.current = nextSessionId;
+    setSessionId(nextSessionId);
+    persistSessionId(nextSessionId);
 
     try {
       await requestSessionClear(previousSessionId);
     } catch (error) {
       console.error("Failed to clear persisted session memory:", error);
     }
-
-    setSessionId(nextSessionId);
-    persistSessionId(nextSessionId);
-  }, [sessionId]);
+  }, []);
 
   const addConversationTurn = useCallback(
     (question, answer) => {
@@ -94,6 +111,7 @@ export const useChatSession = () => {
   return {
     activeTurnIndex,
     addConversationTurn,
+    chatRequestRef,
     conversation,
     currentTurn,
     isLoading,

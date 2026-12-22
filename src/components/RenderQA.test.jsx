@@ -611,6 +611,53 @@ describe("RenderQA", () => {
     });
   });
 
+  test.each(["running", "waiting_for_user", "canceled"])(
+    "does not offer a failed step retry while the run is %s",
+    (agentRunStatus) => {
+      render(
+        <RenderQA
+          onStepRetry={vi.fn()}
+          conversation={[{
+            question: "Review",
+            answer: {
+              agentAnswer: "Waiting",
+              agentRunId: "run",
+              agentRunStatus,
+              agentRunSteps: [{ id: "a", type: "document_rag", status: "failed" }],
+            },
+          }]}
+        />
+      );
+      expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    }
+  );
+
+  test("keeps old failures visible but offers retry only for the latest failed attempt", () => {
+    const onStepRetry = vi.fn();
+    const steps = [
+      { id: "a", type: "capability_call", status: "failed", approvalGateId: "gate-a", summary: "First error" },
+      { id: "b", type: "capability_call", status: "failed", approvalGateId: "gate-b" },
+      { id: "c", type: "document_rag", status: "failed" },
+      { id: "a2", type: "capability_call", status: "completed", approvalGateId: "gate-a" },
+      { id: "a3", type: "capability_call", status: "failed", approvalGateId: "gate-a" },
+      { id: "c2", type: "document_rag", status: "running", retryOfStepId: "c" },
+      { id: "b2", type: "capability_call", status: "failed", approvalGateId: "gate-b" },
+    ];
+    render(
+      <RenderQA
+        onStepRetry={onStepRetry}
+        conversation={[{
+          question: "Review",
+          answer: { agentAnswer: "Failed", agentRunId: "run", agentRunSteps: steps, agentRunStatus: "failed" },
+        }]}
+      />
+    );
+    const panel = within(document.querySelector(".archive-run-retry-panel"));
+    expect(panel.getByText("First error")).toBeInTheDocument();
+    fireEvent.click(panel.getByRole("button", { name: "Retry" }));
+    expect(onStepRetry).toHaveBeenCalledWith({ runId: "run", step: steps.at(-1), turnIndex: 0 });
+  });
+
   test("renders persisted agent run steps in the timeline", () => {
     render(
       <RenderQA

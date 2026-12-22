@@ -54,9 +54,9 @@
             {
               "decision": "abstain",
               "nodeIds": [],
-              "reasonCode": "replan_limit_reached",
+              "reasonCode": "replan_not_triggered",
               "replanCount": 1,
-              "trigger": "insufficient_evidence"
+              "trigger": null
             }
           ]
         },
@@ -143,14 +143,14 @@
             {
               "decision": "abstain",
               "nodeIds": [],
-              "reasonCode": "replan_limit_reached",
+              "reasonCode": "replan_not_triggered",
               "replanCount": 1,
-              "trigger": "insufficient_evidence"
+              "trigger": null
             }
           ]
         },
         "id": "replan_is_bounded",
-        "label": "The second replan attempt abstained at the limit and reused nodes were not charged again",
+        "label": "The repair satisfied the original subgoal and reused nodes were not charged again",
         "passed": true
       },
       {
@@ -233,7 +233,7 @@
         "passed": true
       }
     ],
-    "description": "When a node settles without evidence the runtime applies at most one replan patch, re-runs only the added node, reuses the rest, and then abstains at the replan limit.",
+    "description": "After an empty read the runtime reserves a repair, reuses finished nodes and closes the evidence gap with one focused search.",
     "failedCheckCount": 0,
     "id": "skill_graph_bounded_replan",
     "label": "Skill graph bounded replan",
@@ -405,9 +405,9 @@
           {
             "decision": "abstain",
             "nodeIds": [],
-            "reasonCode": "replan_limit_reached",
+            "reasonCode": "replan_not_triggered",
             "replanCount": 1,
-            "trigger": "insufficient_evidence"
+            "trigger": null
           }
         ],
         "replayContracts": [
@@ -481,7 +481,7 @@
         "answer_finalizer"
       ],
       "workingMemory": {
-        "checkedQueryCount": 3,
+        "checkedQueryCount": 5,
         "resolvedGapCount": 0,
         "unresolvedGapCount": 0,
         "unsupportedClaimCount": 0
@@ -664,6 +664,27 @@
                 "risk_review",
                 "risk_review_retry"
               ],
+              "nodes": [
+                {
+                  "dependsOn": [],
+                  "nodeId": "summarize_contract",
+                  "skillId": "summarize_contract"
+                },
+                {
+                  "dependsOn": [
+                    "summarize_contract"
+                  ],
+                  "nodeId": "risk_review",
+                  "skillId": "risk_review"
+                },
+                {
+                  "dependsOn": [
+                    "summarize_contract"
+                  ],
+                  "nodeId": "risk_review_retry",
+                  "skillId": "risk_review"
+                }
+              ],
               "version": "v1"
             },
             "mode": "guarded",
@@ -732,6 +753,10 @@
             },
             "replans": [
               {
+                "beforeNodeIds": [
+                  "summarize_contract",
+                  "risk_review"
+                ],
                 "decision": "applied",
                 "errorCodes": [],
                 "nodeIds": [
@@ -742,6 +767,7 @@
                 "reason": "The first risk review found nothing.",
                 "reasonCode": null,
                 "replanCount": 1,
+                "strategy": "focused_evidence",
                 "trigger": "insufficient_evidence"
               },
               {
@@ -749,9 +775,9 @@
                 "errorCodes": [],
                 "nodeIds": [],
                 "reason": null,
-                "reasonCode": "replan_limit_reached",
+                "reasonCode": "replan_not_triggered",
                 "replanCount": 1,
-                "trigger": "insufficient_evidence"
+                "trigger": null
               }
             ],
             "status": "completed"
@@ -1048,7 +1074,7 @@
                   "citations": 1,
                   "retrievalPlan": {
                     "intent": "analysis",
-                    "phase": "primary",
+                    "phase": "follow_up",
                     "retrievalOptions": {
                       "profile": "broad",
                       "queryCount": 3,
@@ -1063,16 +1089,16 @@
                         "query": "Review this contract for risks and key terms."
                       },
                       {
-                        "id": "analysis-findings",
-                        "label": "Key findings",
+                        "id": "follow-up-evidence",
+                        "label": "Follow-up evidence repair",
                         "primary": false,
-                        "query": "Find key findings, obligations, risks, gaps, exceptions, and uncertainties for: Review this contract for risks and key terms."
+                        "query": "Find citation-backed evidence that fixes this issue: Find the missing source passages for Review this contract for risks and key terms."
                       },
                       {
-                        "id": "analysis-support",
-                        "label": "Supporting evidence",
+                        "id": "follow-up-source-check",
+                        "label": "Follow-up source support",
                         "primary": false,
-                        "query": "Find source excerpts that support or qualify the analysis for: Review this contract for risks and key terms."
+                        "query": "Find source excerpts that directly support the final answer for: Review this contract for risks and key terms."
                       }
                     ],
                     "source": "agent-query-planner"
@@ -1133,6 +1159,7 @@
             "intentPlan": {
               "actionCapabilityId": null,
               "mode": "skill_chain",
+              "repairReserve": 1,
               "requiresDocuments": true,
               "skillChain": [
                 "summarize_contract",
@@ -1221,6 +1248,10 @@
           "replanCount": 2,
           "replans": [
             {
+              "beforeNodeIds": [
+                "summarize_contract",
+                "risk_review"
+              ],
               "decision": "applied",
               "errorCodes": [],
               "nodeIds": [
@@ -1231,6 +1262,7 @@
               "reason": "The first risk review found nothing.",
               "reasonCode": null,
               "replanCount": 1,
+              "strategy": "focused_evidence",
               "trigger": "insufficient_evidence"
             },
             {
@@ -1238,9 +1270,9 @@
               "errorCodes": [],
               "nodeIds": [],
               "reason": null,
-              "reasonCode": "replan_limit_reached",
+              "reasonCode": "replan_not_triggered",
               "replanCount": 1,
-              "trigger": "insufficient_evidence"
+              "trigger": null
             }
           ],
           "sequence": 6,
@@ -1248,6 +1280,40 @@
         },
         "agentMode": "skill_chain",
         "answer": "Risk Review\n- Risk: Late notice creates renewal risk. [Source 1]\n\nRisk Review\n- Risk: Late notice creates renewal risk. [Source 2]",
+        "budget": {
+          "limits": {
+            "maxArxivPaperFetches": 1,
+            "maxCustomSkillCalls": 3,
+            "maxDocumentRagCalls": 2,
+            "maxResearchQuestions": 3,
+            "maxTraceSteps": 16,
+            "maxWebSearchCalls": 1
+          },
+          "run": {
+            "exhausted": null,
+            "limits": {
+              "maxCostUsd": 0.5,
+              "maxDurationMs": 300000,
+              "maxTokens": 100000
+            },
+            "used": {
+              "costUsd": 0,
+              "durationMs": "<elapsed>",
+              "modelCalls": 0,
+              "tokens": 0,
+              "unpricedModelCalls": 0
+            }
+          },
+          "traceTruncated": false,
+          "used": {
+            "arxivPaperFetches": 0,
+            "customSkillCalls": 3,
+            "documentRagCalls": 0,
+            "researchQuestions": 0,
+            "traceSteps": 9,
+            "webSearchCalls": 0
+          }
+        },
         "citationCount": 2,
         "ragAbstained": false,
         "status": 200
@@ -1779,7 +1845,7 @@
             "rationale": "Retry the risk review with the summary as context.",
             "retrievalPlan": {
               "intent": "analysis",
-              "phase": "primary",
+              "phase": "follow_up",
               "retrievalOptions": {
                 "profile": "broad",
                 "queryCount": 3,
@@ -1794,16 +1860,16 @@
                   "query": "Review this contract for risks and key terms."
                 },
                 {
-                  "id": "analysis-findings",
-                  "label": "Key findings",
+                  "id": "follow-up-evidence",
+                  "label": "Follow-up evidence repair",
                   "primary": false,
-                  "query": "Find key findings, obligations, risks, gaps, exceptions, and uncertainties for: Review this contract for risks and key terms."
+                  "query": "Find citation-backed evidence that fixes this issue: Find the missing source passages for Review this contract for risks and key terms."
                 },
                 {
-                  "id": "analysis-support",
-                  "label": "Supporting evidence",
+                  "id": "follow-up-source-check",
+                  "label": "Follow-up source support",
                   "primary": false,
-                  "query": "Find source excerpts that support or qualify the analysis for: Review this contract for risks and key terms."
+                  "query": "Find source excerpts that directly support the final answer for: Review this contract for risks and key terms."
                 }
               ],
               "source": "agent-query-planner"
@@ -1838,7 +1904,7 @@
             "replaySafe": true,
             "retrievalPlan": {
               "intent": "analysis",
-              "phase": "primary",
+              "phase": "follow_up",
               "retrievalOptions": {
                 "profile": "broad",
                 "queryCount": 3,
@@ -1853,16 +1919,16 @@
                   "query": "Review this contract for risks and key terms."
                 },
                 {
-                  "id": "analysis-findings",
-                  "label": "Key findings",
+                  "id": "follow-up-evidence",
+                  "label": "Follow-up evidence repair",
                   "primary": false,
-                  "query": "Find key findings, obligations, risks, gaps, exceptions, and uncertainties for: Review this contract for risks and key terms."
+                  "query": "Find citation-backed evidence that fixes this issue: Find the missing source passages for Review this contract for risks and key terms."
                 },
                 {
-                  "id": "analysis-support",
-                  "label": "Supporting evidence",
+                  "id": "follow-up-source-check",
+                  "label": "Follow-up source support",
                   "primary": false,
-                  "query": "Find source excerpts that support or qualify the analysis for: Review this contract for risks and key terms."
+                  "query": "Find source excerpts that directly support the final answer for: Review this contract for risks and key terms."
                 }
               ],
               "source": "agent-query-planner"

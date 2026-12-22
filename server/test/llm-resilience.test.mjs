@@ -68,6 +68,48 @@ test("a request that never answers times out as a retriable error", async (t) =>
   );
 });
 
+test("a hung call keeps its retries inside the retry budget and is not sent again once it is spent", async (t) => {
+  const server = http.createServer(() => {});
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  withEnv(t, {
+    OPENAI_API_KEY: "test",
+    OPENAI_BASE_URL: `http://127.0.0.1:${server.address().port}/v1`,
+    OPENAI_CHAT_FALLBACK_MODEL: "",
+    OPENAI_CHAT_MODEL: "resilience-hung",
+    // Off: the fifth timeout in a row would open the circuit, and this is about the retries.
+    RAG_LLM_CIRCUIT_FAILURE_THRESHOLD: "0",
+    RAG_LLM_REQUEST_TIMEOUT_MS: "50",
+  });
+  const now = Date.now;
+  let skewMs = 0;
+  t.mock.method(Date, "now", () => now() + skewMs);
+  // How often one hung call is sent, when its first try takes `firstTryMs` longer on the clock.
+  const countTries = async (firstTryMs) => {
+    let tries = 0;
+
+    await assert.rejects(
+      completeTextWithMetadata("ping", {
+        onAttemptStart: () => {
+          tries += 1;
+          if (tries === 1) skewMs += firstTryMs;
+        },
+      }),
+      (error) => error.code === "ETIMEDOUT"
+    );
+
+    return tries;
+  };
+
+  // Four 50 ms timeouts and their backoffs fit the 60 s budget: every try is sent.
+  assert.equal(await countTries(0), 4);
+  // The first try alone outlasts the budget, as it does at the default 120 s timeout: no second try.
+  assert.equal(await countTries(60_000), 1);
+});
+
 const withFaultServer = async (t, { fallback = "resilience-fallback" } = {}) => {
   const server = await startFaultInjectingServer();
   t.after(() => server.close());

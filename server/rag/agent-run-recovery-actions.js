@@ -2,6 +2,8 @@ import {
   AGENT_RUN_STATUSES,
   isRetryableAgentRunStatus,
 } from "./agent-runs.js";
+import { throwIfRequestCancelled } from "./request-deadline.js";
+import { withAgentRunLease } from "./agent-run-lease.js";
 import { AGENT_RUN_STEP_STATUSES } from "./agent-run-steps.js";
 import {
   INTERRUPTED_STEP_STATUS_VALUES,
@@ -11,6 +13,7 @@ import {
 import {
   buildStepReplaySafetyAssessment,
   isStepRetryAllowed,
+  canRetryCapabilityAttempt,
 } from "./agent-run-step-replay-safety.js";
 import { recordRagTrace } from "./observability.js";
 import { normalizeText } from "../lib/normalize-text.js";
@@ -66,7 +69,9 @@ const findRetryableFailedStep = (run = {}) => {
       .reverse()
       .find((step) => step?.id && FAILED_STEP_STATUSES.has(step.status)) ?? null;
 
-  return failedStep && isStepRetryAllowed(failedStep.type) ? failedStep : null;
+  return failedStep && isStepRetryAllowed(failedStep.type) && canRetryCapabilityAttempt(run, failedStep)
+    ? failedStep
+    : null;
 };
 
 const sortRunsByUpdatedAtDesc = (runs = []) =>
@@ -265,10 +270,13 @@ export const createAgentRunRecoveryActionService = ({
           }
 
           return {
-            run: await agentRunService.cancelRun({
-              accessScope,
-              reason: payload.reason ?? "manual_recovery_cancel",
-              runId,
+            run: await withAgentRunLease(agentRunService, { accessScope, runId }, () => {
+              throwIfRequestCancelled();
+              return agentRunService.cancelRun({
+                accessScope,
+                reason: payload.reason ?? "manual_recovery_cancel",
+                runId,
+              });
             }),
           };
         }

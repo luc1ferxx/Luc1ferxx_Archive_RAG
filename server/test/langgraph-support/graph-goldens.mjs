@@ -18,6 +18,19 @@
 // (langgraph-unified-graph, langgraph-unified-graph-without-run-target, five
 // langgraph-routes fixtures and the unified planner's digests).
 //
+// Display contract change: chat-stream and execution-plan-graph fixtures
+// for failed document checks, follow-ups, interrupted runs and abstentions
+// were updated from LangGraph. They retain failure reasons and counts but
+// omit rejected text, anchors and the private gap-search queries. The
+// runtime-parity recovery fixture now supplies and cites a verifiable fact
+// because manual document retries run the same check as normal answers.
+// Replay contract: persist run budgets, expose the graph's dependency edges
+// and project its event for chat. Replanning records the old node ids and
+// uses follow-up retrieval. A scoped replacement citation now settles the
+// same previously empty read, so it stops with replan_not_triggered. The
+// bounded trajectory exercises the default repair reserve. No additional
+// scheduler calls or step replays are expected.
+//
 //   assertMatchesGraphGolden(suiteName, caseName, maskedValue)
 //     compares the canonical form of an already-masked value with
 //     test/fixtures/graph-goldens/<suiteName>/<caseName>.json;

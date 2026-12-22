@@ -849,6 +849,8 @@ test("the edge's health warns when one AGENT_SERVICE_URL name resolves to severa
     assert.deepEqual(scaled.warnings, ["several_agents_behind_one_name"]);
     assert.match(scaled.message, /AGENT_SERVICE_URL's host localhost resolves to 2 addresses/u);
     assert.match(scaled.message, /run a single agent/u);
+    assert.match(scaled.message, /AgentRun leases protect individual runs/u);
+    assert.match(scaled.message, /Background task scheduling and per-tenant concurrency checks still rely on process-local state/u);
     assert.deepEqual(looked, [["localhost", { all: true }]]);
 
     // One dual-stack host, and a name the resolver cannot answer for: no warning.

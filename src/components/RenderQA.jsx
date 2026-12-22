@@ -4,6 +4,7 @@ import { createTranslator } from "../archiveI18n";
 import { formatDocumentLocation, getLocationUnit } from "../documentLocation";
 import AgentTraceDetail, { formatAgentMode } from "./AgentTraceDetail";
 import AgentTraceOverview from "./AgentTraceOverview";
+import { ChatReplay } from "./AgentExecutionReplay";
 import EvidenceSummaryPanel from "./EvidenceSummaryPanel";
 import SpotlightCard from "./react-bits/SpotlightCard";
 import {
@@ -85,9 +86,26 @@ const getStepStatus = (step = {}) => step.status ?? "completed";
 
 const isFailedStep = (step = {}) => getStepStatus(step) === "failed";
 
+// The server appends retries and retains earlier failures in the timeline.
+// Several capability attempts can share one approval even without retry links.
+const getRetryableSteps = (steps) => {
+  const groupById = new Map();
+  const latest = new Map();
+  for (const step of steps) {
+    if (!step.id || !isStepRetrySupported(step.type)) continue;
+    const group = step.approvalGateId
+      ? `gate:${step.approvalGateId}`
+      : groupById.get(step.retryOfStepId) ?? `step:${step.retryOfStepId || step.id}`;
+    groupById.set(step.id, group);
+    const previous = latest.get(group);
+    if (!previous || isFailedStep(previous)) latest.set(group, step);
+  }
+  return new Set([...latest.values()].filter(isFailedStep));
+};
+
 const isPendingGate = (gate = {}) => (gate.status ?? "pending") === "pending";
 
-const ApprovalGatePanel = ({ gates, onApprovalAction, t, turnIndex }) => {
+const ApprovalGatePanel = ({ gates, isActionPending, onApprovalAction, t, turnIndex }) => {
   if (!Array.isArray(gates) || gates.length === 0) {
     return null;
   }
@@ -135,6 +153,7 @@ const ApprovalGatePanel = ({ gates, onApprovalAction, t, turnIndex }) => {
                 <button
                   type="button"
                   className="archive-approval-button is-primary"
+                  disabled={isActionPending}
                   onClick={(event) => {
                     event.stopPropagation();
                     onApprovalAction({
@@ -149,6 +168,7 @@ const ApprovalGatePanel = ({ gates, onApprovalAction, t, turnIndex }) => {
                 <button
                   type="button"
                   className="archive-approval-button"
+                  disabled={isActionPending}
                   onClick={(event) => {
                     event.stopPropagation();
                     onApprovalAction({
@@ -236,6 +256,8 @@ const AgentRunControlPanel = ({
   const canDecide = !answer.agentRunStatus || answer.agentRunStatus === "waiting_for_user";
   const pendingGates = canDecide ? gates.filter(isPendingGate) : [];
   const failedSteps = steps.filter(isFailedStep).filter((step) => step.id);
+  const canRetry = !answer.agentRunStatus || ["completed", "failed"].includes(runStatus);
+  const retryableSteps = canRetry ? getRetryableSteps(steps) : new Set();
 
   if (!runId && steps.length === 0 && gates.length === 0) {
     return null;
@@ -289,6 +311,7 @@ const AgentRunControlPanel = ({
 
       <ApprovalGatePanel
         gates={pendingGates}
+        isActionPending={isActionPending}
         onApprovalAction={onApprovalAction}
         t={t}
         turnIndex={turnIndex}
@@ -303,7 +326,7 @@ const AgentRunControlPanel = ({
                 <strong>{formatStepLabel(step, t)}</strong>
                 <span>{step.error?.message ?? step.summary ?? t("run.stepFailed")}</span>
               </div>
-              {onStepRetry && runId && isStepRetrySupported(step.type) ? (
+              {onStepRetry && runId && retryableSteps.has(step) ? (
                 <button
                   type="button"
                   className="archive-run-control-button is-primary"
@@ -543,6 +566,15 @@ const RenderQA = (props) => {
                   <div className="archive-answer-text archive-agent-answer">
                     {each.answer.agentAnswer}
                   </div>
+
+                  <ChatReplay
+                    answer={each.answer}
+                    t={t}
+                    onSelectSource={onSelectSource && ((source) => {
+                      onSelectTurn?.(index);
+                      onSelectSource(source);
+                    })}
+                  />
 
                   <AgentRunControlPanel
                     answer={each.answer}

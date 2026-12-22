@@ -345,7 +345,8 @@ export const startServiceRole = async ({
   exit,
   graceMs,
   handleSignals = true,
-  host,
+  // Loopback unless the caller names an address: `undefined` would bind every interface.
+  host = "127.0.0.1",
   loaders,
   logger = console,
   port,
@@ -419,7 +420,11 @@ export const startServiceRole = async ({
     signals.once("SIGINT", () => void shutdown("SIGINT"));
   }
 
-  logger.log(`[service] role ${role} is running on port ${listeningPort}.`);
+  logger.log(
+    `[service] role ${role} is running on port ${listeningPort}, host ${
+      typeof address === "object" && address ? address.address : host
+    }.`
+  );
 
   // The agent tier answers agent requests: load LangGraph now, in the
   // background, not inside the first one. The api edge, retrieval and

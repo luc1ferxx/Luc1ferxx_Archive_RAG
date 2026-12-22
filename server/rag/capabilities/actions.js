@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
 
 import {
@@ -48,6 +49,9 @@ const buildActionTaskId = ({ action, taskId }) =>
 export const createActionTaskService = ({
   taskService = createTaskService(),
 } = {}) => ({
+  async getActionTask({ accessScope, taskId }) {
+    return taskService.getTask?.({ accessScope, taskId });
+  },
   async createActionTask({
     accessScope = {},
     action = "",
@@ -114,8 +118,14 @@ const persistActionTask = async ({
   });
 };
 
-const buildTaskText = ({ action, label, task } = {}) =>
-  `${label || action} recorded as task ${task?.id ?? "unknown"}.`;
+// Names the task by its label (the title): this sentence ends the answer after
+// an approval, and there the id is an idempotency key of up to 180 characters.
+// The action Skill's titles already end their sentence (normalizeSentence): no second period.
+const buildTaskText = ({ action, label, task } = {}) => {
+  const name = task?.label || task?.id || "unknown";
+
+  return `${label || action} recorded: ${name}${/[.!?。！？]$/.test(name) ? "" : "."}`;
+};
 
 export const createTaskCreateCapability = ({ actionTaskService } = {}) => ({
   id: CAPABILITY_IDS.taskCreate,
@@ -169,7 +179,9 @@ export const createTaskCreateCapability = ({ actionTaskService } = {}) => ({
     ],
     storesResult: true,
   },
-  execute: async ({ accessScope, input, services }) => {
+  execute: async ({ accessScope, input: approvedInput, services }) => {
+    // Execution metadata binds the approval, never the persisted task.
+    const { contractAuthorization, ...input } = approvedInput;
     const task = await persistActionTask({
       accessScope,
       action: CAPABILITY_IDS.taskCreate,
@@ -492,23 +504,44 @@ export const createExternalImportCapability = ({
     ],
     storesResult: true,
   },
-  execute: async ({ accessScope, input }) => {
+  execute: async ({ accessScope, input, services }) => {
+    const idempotencyKey = normalizeText(services?.artifactExecution?.idempotencyKey);
+    const taskId = normalizeText(input.taskId) || idempotencyKey;
     const importRequest = {
       metadata: normalizeRecord(input.metadata),
       provider: normalizeText(input.provider),
       sourceUrl: normalizeText(input.sourceUrl),
       title: normalizeText(input.title),
     };
+    // The task write may have committed before the previous attempt lost
+    // its acknowledgement. Never repeat that import or reuse an unrelated ID.
+    const existing = taskId && await actionTaskService?.getActionTask?.({ accessScope, taskId });
+    if (existing) {
+      if (existing.action !== CAPABILITY_IDS.externalImport ||
+          !isDeepStrictEqual(existing.result?.importRequest, importRequest)) {
+        const error = new Error("Task ID already belongs to a different request.");
+        error.status = 409;
+        throw error;
+      }
+      return {
+        importRequest,
+        importResult: existing.result.importResult,
+        task: existing,
+        text: buildTaskText({ action: CAPABILITY_IDS.externalImport, label: "External import", task: existing }),
+      };
+    }
     const importResult = externalImportService?.importExternal
       ? await externalImportService.importExternal({
           accessScope,
           request: importRequest,
+          ...(idempotencyKey ? { idempotencyKey } : {}),
         })
       : null;
     const task = await persistActionTask({
       accessScope,
       action: CAPABILITY_IDS.externalImport,
       actionTaskService,
+      taskId,
       input,
       label: input.title,
       result: {

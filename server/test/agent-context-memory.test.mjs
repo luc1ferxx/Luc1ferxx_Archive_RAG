@@ -1,0 +1,267 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createInMemorySessionMemoryStore } from "../standalone-profile.js";
+import { configureOpenAIProvider, resetOpenAIProvider } from "../rag/openai.js";
+import {
+  configureSessionMemoryStore,
+  recordSessionTurn,
+  resolveQueryWithSessionMemory,
+} from "../rag/memory.js";
+import { fitAnswerPreferences, packRewriteContext } from "../rag/context-budget.js";
+import { writeQaAnswer } from "../rag/answer-writer.js";
+import {
+  buildAgentExperienceMemoryObservability,
+  configureAgentExperienceMemoryStore,
+  createInMemoryAgentExperienceStore,
+  getAgentExperienceMemoryContext,
+  recordAgentExperienceFromFeedback,
+  recordAgentExperienceFromRun,
+} from "../rag/agent-experience-memory.js";
+import { applyExperienceHintsToCandidates } from "../rag/agent-intent-memory-hints.js";
+import { AGENT_INTENT_IDS } from "../rag/agent-intent-rules.js";
+import { CUSTOM_SKILL_IDS } from "../rag/skills/registry.js";
+import { withAgentExperienceMemoryEnabled } from "./agent-experience-memory-test-helpers.mjs";
+import { buildFeedbackRecord } from "../feedback.js";
+
+test("rewrite reads only contiguous, same-version document pairs and keeps the latest duplicate", async (t) => {
+  const prompts = [];
+  configureSessionMemoryStore(createInMemorySessionMemoryStore());
+  configureOpenAIProvider({
+    completeText: async (prompt) => {
+      prompts.push(prompt);
+      return JSON.stringify({
+        rewritten_query: "How many days of notice?",
+        preserved_ambiguity: false,
+      });
+    },
+  });
+  t.after(() => {
+    resetOpenAIProvider();
+    configureSessionMemoryStore(null);
+  });
+  const a = { fileName: "same.pdf", docId: "internal-a", contentSha256: "old" };
+  const b = { fileName: "same.pdf", docId: "internal-b", contentSha256: "old" };
+  const sessionId = "one";
+  const remember = (documents, answer) =>
+    recordSessionTurn({
+      documents,
+      sessionId,
+      query: "Notice for Zebra?",
+      answer,
+      routeMode: "qa",
+    });
+  const ask = (documents) =>
+    resolveQueryWithSessionMemory({ documents, sessionId, query: "And that?" });
+  await remember([a], "first subject");
+  await remember([b], "other subject");
+  for (const docs of [[a], [{ ...b, contentSha256: "new" }], [{ ...b, version: 2 }], [a, b]]) {
+    assert.deepEqual(await ask(docs), { memoryApplied: false, resolvedQuery: "And that?" });
+  }
+  assert.equal(prompts.length, 0);
+  await remember([a], "second subject");
+  await remember([a], "latest subject");
+  assert.equal((await ask([a])).memoryApplied, true);
+  assert.match(prompts[0], /latest subject/);
+  assert.equal(prompts[0].split("Notice for Zebra?").length, 2);
+  assert.doesNotMatch(prompts[0], /first subject|other subject|second subject|internal-a/);
+  await remember([a, b], "in order");
+  assert.equal((await ask([b, a])).memoryApplied, false);
+  assert.equal(prompts.length, 1);
+});
+
+test("rewrite allocates complete turns before notes and refuses an orphan or oversized latest turn", () => {
+  const pair = (name) => [
+    { role: "user", text: name },
+    { role: "assistant", text: "A".repeat(600) },
+  ];
+  const messages = [...pair("old"), ...pair("latest")];
+  const packed = packRewriteContext({
+    question: "Q".repeat(2300),
+    documents: "file",
+    messages,
+    longTermMemory: "x".repeat(500),
+  });
+  assert.match(packed.recentConversation, /latest/);
+  assert.doesNotMatch(packed.recentConversation, /old/);
+  assert.equal(packed.longTermMemory, "No long-term memory");
+  for (const history of [messages, messages.slice(-1)]) {
+    const empty = packRewriteContext({
+      question: "Q".repeat(2900),
+      documents: "file",
+      messages: history,
+    });
+    assert.equal(empty.recentConversation, "");
+  }
+});
+
+test("answer prompts keep every evidence label and the question when preferences lose their budget", async (t) => {
+  let captured;
+  configureOpenAIProvider({
+    completeText: async (prompt) => {
+      captured = prompt;
+      return "The period is 45 days. [Source 1]";
+    },
+  });
+  t.after(resetOpenAIProvider);
+  const context = "[Source 1]\n" + "x".repeat(24000) + "\nThe period is 45 days.";
+  const preferenceBlock = "Notes\n- Answer concisely.\n- Answer concisely.\n- " + "z".repeat(1200);
+  await writeQaAnswer({
+    bundle: { context, citations: [] },
+    query: "How long is the period?",
+    preferenceBlock,
+  });
+  assert.ok(captured.includes(context));
+  assert.match(captured, /How long is the period\?/);
+  assert.doesNotMatch(captured, /Answer concisely/);
+  const short = { questionBlock: "Q", context: "c", preferenceBlock };
+  assert.equal(fitAnswerPreferences(short), "Notes\n- Answer concisely.");
+  assert.equal(
+    fitAnswerPreferences({ ...short, diagnostics: "x".repeat(24000) }),
+    "Long-term memory: none."
+  );
+});
+
+test("mixed-language prompts spend estimated tokens as well as characters", async (t) => {
+  const preferenceBlock = "Notes\n- Keep it concise.";
+  const fit = (context) =>
+    fitAnswerPreferences({ preferenceBlock, questionBlock: "通知期?", context });
+  assert.equal(fit("a".repeat(8100)), preferenceBlock);
+  assert.equal(fit("条".repeat(8000) + "a".repeat(100)), "Long-term memory: none.");
+  const rewrite = (question) =>
+    packRewriteContext({
+      question,
+      documents: "合约.pdf",
+      messages: [
+        { role: "user", text: "Which clause?" },
+        { role: "assistant", text: "第三条" },
+      ],
+      longTermMemory: "Notes\n- " + "中".repeat(401),
+    });
+  assert.equal(rewrite("中".repeat(1199)).recentConversation, "");
+  assert.match(rewrite("a".repeat(1199)).recentConversation, /第三条/);
+  assert.equal(rewrite("a".repeat(1199)).longTermMemory, "No long-term memory");
+  let prompt;
+  configureOpenAIProvider({
+    completeText: async (text) => {
+      prompt = text;
+      return "45 天。[Source 1]";
+    },
+  });
+  t.after(resetOpenAIProvider);
+  const context = "[Source 1] " + "条".repeat(8100) + "提前 45 天通知。";
+  await writeQaAnswer({
+    bundle: { context, citations: [] },
+    query: "通知期多久？",
+    preferenceBlock,
+  });
+  assert.ok(prompt.includes(context));
+  assert.doesNotMatch(prompt, /Keep it concise/);
+});
+
+const scope = { userId: "alice", workspaceId: "Blue" };
+const question = "Audit the cobalt contract.";
+const skillChain = [CUSTOM_SKILL_IDS.summarizeContract, CUSTOM_SKILL_IDS.riskReview].map(
+  (skillId) => ({ skillId })
+);
+const body = {
+  agentMode: "skill_chain",
+  agentAnswer: "Check the contract.",
+  ragSources: [{ docId: "doc-1" }],
+  agentObservability: { skillChain, skills: skillChain },
+};
+const storeRun = (extra = {}) =>
+  recordAgentExperienceFromRun({
+    accessScope: scope,
+    question,
+    response: { status: 200, body: { ...body, ...extra } },
+  });
+const recall = (overrides = {}) =>
+  getAgentExperienceMemoryContext({ accessScope: scope, question, ...overrides });
+
+test("negative feedback supersedes a matching success without nominating or boosting the disputed path", () =>
+  withAgentExperienceMemoryEnabled(async () => {
+    const store = createInMemoryAgentExperienceStore();
+    configureAgentExperienceMemoryStore(store);
+    await storeRun();
+    const candidates = [{ id: AGENT_INTENT_IDS.document }];
+    const apply = (experienceMemory) =>
+      applyExperienceHintsToCandidates({
+        candidates,
+        experienceMemory,
+        question,
+        docIds: ["doc-1"],
+      });
+    assert.equal(apply(await recall())[0].id, AGENT_INTENT_IDS.contractReviewChain);
+    const feedback = buildFeedbackRecord({
+      accessScope: scope,
+      payload: { answer: body, question, feedbackType: "citation_error", note: "SECRET-NOTE" },
+    });
+    await recordAgentExperienceFromFeedback({ feedback });
+    const corrected = await recall();
+    assert.deepEqual(
+      corrected.planningHints.map((h) => h.type),
+      ["negative_feedback"]
+    );
+    assert.ok(corrected.planningHints[0].suggestedActions.includes("claim_support_check"));
+    assert.deepEqual(apply(corrected), candidates);
+    assert.doesNotMatch(
+      JSON.stringify(buildAgentExperienceMemoryObservability(corrected)),
+      /cobalt|SECRET-NOTE/
+    );
+    assert.doesNotMatch(corrected.plannerBlock, /cobalt|SECRET-NOTE/);
+  }));
+
+test("feedback without a chain disputes the exact request, preserving other signatures", () =>
+  withAgentExperienceMemoryEnabled(async () => {
+    configureAgentExperienceMemoryStore(createInMemoryAgentExperienceStore());
+    await storeRun();
+    await recordAgentExperienceFromFeedback({
+      feedback: { ...scope, question, feedbackType: "incomplete" },
+    });
+    assert.deepEqual(
+      (await recall()).planningHints.map((h) => h.type),
+      ["negative_feedback"]
+    );
+    await recordAgentExperienceFromRun({
+      accessScope: scope,
+      question: "Audit the cobalt notice.",
+      response: { status: 200, body },
+    });
+    assert.ok((await recall()).planningHints.some((h) => h.type === "successful_plan"));
+  }));
+
+test("stale, unrelated, wrong-scope and unverifiable experience cannot enter planning", () =>
+  withAgentExperienceMemoryEnabled(async () => {
+    const store = createInMemoryAgentExperienceStore();
+    configureAgentExperienceMemoryStore(store);
+    for (const extra of [
+      { ragAbstained: true },
+      { answerTruncated: true },
+      { agentWorkingMemory: { unsupportedClaims: ["x"] } },
+      { agentWorkingMemory: { unresolvedGaps: [{ type: "missing" }] } },
+    ])
+      assert.equal((await storeRun(extra)).skippedReason, "unverified_outcome");
+    assert.equal(store.snapshot().length, 0);
+    await storeRun();
+    const current = store.snapshot()[0];
+    // An adapter that ignores the caller's scope must not leak a row.
+    configureAgentExperienceMemoryStore({ list: async () => [current] });
+    for (const accessScope of [
+      { userId: "alice" },
+      { ...scope, workspaceId: "blue" },
+      { ...scope, userId: "bob" },
+    ]) {
+      assert.equal((await recall({ accessScope, userId: "alice" })).hitCount, 0);
+    }
+    assert.equal((await recall({ question: "Show all evidence and planning hints." })).hitCount, 0);
+    assert.equal((await recall({ question: "Contract timetable?" })).hitCount, 0);
+    for (const observedAt of [Date.now() - 31 * 86400000, Date.now() + 86400000, "not a date"]) {
+      configureAgentExperienceMemoryStore({ list: async () => [{ ...current, observedAt }] });
+      assert.equal((await recall()).hitCount, 0);
+    }
+    const duplicate = { ...current, memoryId: "another", text: "UNTRUSTED-PROSE" };
+    configureAgentExperienceMemoryStore({ list: async () => [duplicate, current] });
+    const result = await recall();
+    assert.equal(result.hitCount, 1);
+    assert.doesNotMatch(result.plannerBlock, /UNTRUSTED-PROSE/);
+  }));

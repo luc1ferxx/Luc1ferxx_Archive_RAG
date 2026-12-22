@@ -2,7 +2,7 @@ import { getActiveWebAnswerPromptDescriptor, listWebAnswerPromptDescriptors } fr
 import { getDagPlannerPromptDescriptor } from "./agent-dag-planner-adapter.js";
 import { getIntentPlannerPromptDescriptor } from "./agent-intent-llm-adapter.js";
 import { getExecutionPlannerPromptDescriptor } from "./agent-llm-planner-adapter.js";
-import { getReplannerPromptDescriptor } from "./agent-replan-adapter.js";
+import { getEmptyReadChoiceDescriptor, getEvidenceReplannerPromptDescriptor, getReplannerPromptDescriptor } from "./agent-replan-adapter.js";
 import {
   getActiveAnswerPromptDescriptors,
   listAnswerPromptDescriptors,
@@ -22,6 +22,8 @@ const getSingleTemplatePrompts = () => [
   getExecutionPlannerPromptDescriptor(),
   getDagPlannerPromptDescriptor(),
   getReplannerPromptDescriptor(),
+  getEvidenceReplannerPromptDescriptor(),
+  getEmptyReadChoiceDescriptor(),
   getClaimJudgePromptDescriptor(),
   getQueryTranslationPromptDescriptor(),
 ];

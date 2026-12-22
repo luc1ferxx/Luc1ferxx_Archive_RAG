@@ -2,12 +2,10 @@ import { normalizeTrimmedText as normalizeText } from "../../../lib/normalize-te
 import {
   CUSTOM_RAG_SKILL_CONTRACT,
   buildPriorFindingsSection,
+  executeCustomRag,
 } from "./custom-skill-contract.js";
 
 export const COMPARE_DOCUMENTS_SKILL_ID = "compare_documents";
-
-export const COMPARE_DOCUMENTS_SIGNAL_PATTERN =
-  /\b(compare|comparison|differences?|different|versus|vs|same|similar|contrast|common ground|missing terms?|across|between)\b|对比|比较|差异|不同|相同|一致|共同点|缺失条款|遗漏条款|之间/i;
 
 const CUSTOM_SKILL_VERSION = "1.0.0";
 
@@ -74,14 +72,14 @@ export const createCompareDocumentsSkill = () => ({
       documents: selectedDocuments,
       priorFindings,
     });
-    const value = await ragService.chat(docIds, compareQuestion, {
-      sessionId: null,
-      userId: null,
-      // A composed Skill prompt, not the user's message: never memory.
-      memoryWrites: false,
-      includeRetrievedContexts: true,
+    const value = await executeCustomRag({
+      ragService,
+      docIds,
+      question,
+      prompt: compareQuestion,
       accessScope,
       retrievalPlan,
+      forceComparison: true,
     });
 
     return {

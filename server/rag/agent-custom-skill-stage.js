@@ -1,4 +1,5 @@
 import { getRemainingBudget } from "./agent-budget.js";
+import { buildAgentRetrievalPlan } from "./agent-query-planner.js";
 import {
   buildExecutionGraphCheckpointOwner,
   createExecutionGraphCheckpoint,
@@ -14,7 +15,13 @@ import {
 } from "./agent-execution-graph.js";
 import { EXECUTION_GRAPH_RUN_STATUSES } from "./agent-execution-graph-runner.js";
 import { isAgentRunInterrupt } from "./agent-interrupts.js";
-import { REPLAN_DECISIONS, createReplanResult } from "./agent-replanner.js";
+import {
+  REPLAN_DECISIONS,
+  REPLAN_TRIGGERS,
+  checkEvidenceCoverage,
+  createEvidenceBoundary,
+  createReplanResult,
+} from "./agent-replanner.js";
 import { getAgentRunStepLifecycleTarget } from "./agent-run-step-lifecycle.js";
 import { assertAgentRuntimeSupported } from "./config.js";
 import { assertLangSmithTracingDisabled } from "./langgraph/langsmith-guard.js";
@@ -52,10 +59,9 @@ import { setSpanAttributes, withSpan } from "./tracing.js";
 //   Skill is reported as not run, with the validator's reason, and the
 //   request goes on without them.
 //
-// There is deliberately no second attempt under another plan after partial
-// execution either. Once a node has spent budget and written a step, running
-// its Skill again would repeat that work and bill the user twice for one
-// request.
+// A read-only chain may pause before the next launch for one guarded
+// revision. Finished nodes keep their step receipts and cost. An invalid
+// revision continues the original pending work, never a fresh fallback.
 
 const noop = () => {};
 
@@ -70,6 +76,7 @@ const describeGraph = (graph) =>
   graph
     ? {
         nodeIds: graph.nodes.map((node) => node.nodeId),
+        nodes: graph.nodes.map(({ nodeId, skillId, dependsOn = [] }) => ({ nodeId, skillId, dependsOn })),
         version: graph.version,
       }
     : null;
@@ -88,6 +95,7 @@ const serializeNodeRun = ({ result, ...run }) => ({
 
 const serializeReplan = (replan) => ({
   decision: replan.decision,
+  ...(replan.choice ? { choice: replan.choice } : {}),
   errorCodes: (replan.errors ?? []).map((error) => error.code),
   nodeIds: describeGraph(replan.graph)?.nodeIds ?? [],
   reason: replan.reason ?? null,
@@ -188,7 +196,9 @@ export const runCustomSkillStage = async ({
   }
 
   const effectiveLimits = { ...EXECUTION_GRAPH_LIMITS, ...limits };
-  const scopedDocIds = authorizedDocIds ?? docIds;
+  const scopedDocIds = Array.isArray(authorizedDocIds)
+    ? docIds.filter(id => authorizedDocIds.includes(id))
+    : docIds;
   const planGraph = (budgetRemaining) =>
     withSpan("agent.plan skill_graph", { "agent.planner.kind": "skill_graph" }, async (span) => {
       const planned = await createAgentExecutionGraphResult({
@@ -363,9 +373,13 @@ export const runCustomSkillStage = async ({
     }
   }
 
+  const initialBudget = getRemainingBudget(budgetState);
+  if (plan?.repairReserve) {
+    initialBudget.customSkillCalls = Math.max(0, initialBudget.customSkillCalls - plan.repairReserve);
+  }
   const planned = checkpoint
     ? { graph: checkpoint.graph, planner: checkpoint.planner ?? null }
-    : await planGraph(getRemainingBudget(budgetState));
+    : await planGraph(initialBudget);
 
   if (!planned.graph) {
     // Rejected as a whole: nothing has run and nothing has been charged, and
@@ -454,7 +468,8 @@ export const runCustomSkillStage = async ({
     ? getAgentRunStepLifecycleTarget(stepLifecycle)
     : null;
 
-  const runGraph = (graph, settledRuns = []) =>
+  const replans = [...(checkpoint?.replans ?? [])];
+  const runGraph = (graph, settledRuns = [], deferUntilReplan = null) =>
     executeGraph({
       ...(langGraphRun
         ? {
@@ -471,6 +486,7 @@ export const runCustomSkillStage = async ({
       budgetState,
       buildSkillTraceDetail,
       completedNodeRuns: settledRuns,
+      deferUntilReplan,
       docIds,
       executeObservedSkill,
       graph,
@@ -493,24 +509,39 @@ export const runCustomSkillStage = async ({
       recordSkillResult,
       recordSkippedSkill,
       registry,
-      retrievalPlan,
+      // The same revised graph must use the same strategy on restart.
+      // Finished nodes are reused by the scheduler and see no extra call.
+      retrievalPlan: replans.some(r => r.strategy === "focused_evidence")
+        ? buildAgentRetrievalPlan({
+            docIds, plan, question, phase: "follow_up",
+            focus: { reasons: [`Find the missing source passages for ${question}`] },
+          })
+        : retrievalPlan,
       sessionId,
       stepLifecycle,
       userId,
     });
 
-  const replans = [...(checkpoint?.replans ?? [])];
   let fingerprints = [...(checkpoint?.fingerprints ?? [])];
   let graph = planned.graph;
   let run;
 
   try {
-    run = await runGraph(graph, completedNodeRuns);
+    const boundary = replanAdapter && !replans.length
+      ? createEvidenceBoundary({ graph, registry, docIds })
+      : null;
+    run = await runGraph(graph, completedNodeRuns, boundary?.defer);
 
     while (replanAdapter) {
+      const budgetRemaining = getRemainingBudget(budgetState);
+      const observation = boundary?.observe(run.nodeRuns, budgetRemaining);
       const replan = await createReplanResult({
         authorizedDocIds: scopedDocIds,
-        budgetRemaining: getRemainingBudget(budgetState),
+        budgetRemaining,
+        observation,
+        successCriteria: checkEvidenceCoverage({
+          graph, nodeRuns: run.nodeRuns, observation: observation ?? replans[0]?.observation,
+        }),
         fingerprints,
         graph,
         limits: effectiveLimits,
@@ -522,13 +553,29 @@ export const runCustomSkillStage = async ({
         selectedSkills: graphSkills,
       });
 
-      replans.push(serializeReplan(replan));
+      replans.push({
+        ...serializeReplan(replan),
+        ...(observation ? { observation } : {}),
+        ...(replan.decision === REPLAN_DECISIONS.applied
+          ? { beforeNodeIds: graph.nodes.map(node => node.nodeId),
+              ...(observation || replan.trigger === REPLAN_TRIGGERS.insufficientEvidence
+                ? { strategy: "focused_evidence" } : {}) }
+          : {}),
+      });
       // Carrying the fingerprints forward is what makes the loop bounded even
       // if maxReplans were ever raised: a patch that recreates a plan already
       // tried is refused rather than run again.
       fingerprints = replan.fingerprints;
 
       if (replan.decision !== REPLAN_DECISIONS.applied) {
+        if (observation) {
+          // A refusal must not cancel pending work. Persist the decision first
+          // so a restart after this boundary cannot spend another replan.
+          await persistCheckpoint(() => ({ fingerprints, replans, replanCount: replans.length }));
+          run = await runGraph(graph, run.nodeRuns.filter(node =>
+            node.status === "completed" || node.status === "reused"
+          ));
+        }
         break;
       }
 

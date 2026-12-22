@@ -230,10 +230,6 @@
   box-shadow: var(--archive-shadow-composer);
 }
 
-.archive-composer-border .rb-star-border__beam {
-  display: none;
-}
-
 .archive-composer-bar {
   gap: 8px;
   padding: 10px;
@@ -659,7 +655,8 @@
       "sidebar main"
       "preview preview";
     grid-template-columns: 304px minmax(0, 1fr);
-    grid-template-rows: 58px minmax(0, 1fr) minmax(360px, 42vh);
+    /* The conversation gets about 500px first; a taller window gives the rest to the preview, up to 42vh. */
+    grid-template-rows: 58px minmax(0, 1fr) minmax(220px, clamp(30vh, calc(100vh - 560px), 42vh));
   }
 
   .archive-preview-column {
@@ -685,15 +682,6 @@
       "preview";
     grid-template-columns: 1fr;
     grid-template-rows: auto auto auto auto;
-  }
-
-  .archive-entry-panel-head {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .archive-entry-stats {
-    justify-content: flex-start;
   }
 
   .archive-home .archive-skill-card-grid {
@@ -1009,19 +997,6 @@
 
   .archive-product-nav button {
     height: 36px;
-  }
-
-  .archive-entry-panel {
-    padding-right: 16px;
-    padding-left: 16px;
-  }
-
-  .archive-entry-stats {
-    width: 100%;
-  }
-
-  .archive-entry-stats button {
-    flex: 1 1 84px;
   }
 
   .archive-home .archive-skill-card-grid {

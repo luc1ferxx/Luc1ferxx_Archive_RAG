@@ -10,6 +10,7 @@ import {
   PPTX_MIME_TYPE,
   XLSX_MIME_TYPE,
 } from "../documentLocation";
+import { fileSha256 as hashFile } from "../fileSha256";
 
 const defaultT = createTranslator(getInitialLocale());
 
@@ -79,15 +80,13 @@ export const getUploadErrorMessage = (error, t) => {
   return error?.message || t("uploader.failed");
 };
 
-const buildFileId = (file) =>
-  [file.name, file.size, file.lastModified].join("__");
-
 const getTotalChunks = (file) =>
   Math.max(1, Math.ceil(file.size / CHUNK_SIZE_BYTES));
 
-const initializeUpload = async (file, fileId) => {
+const initializeUpload = async (file, fileId, fileSha256) => {
   const payload = {
     fileId,
+    fileSha256,
     fileName: file.name,
     fileSize: file.size,
     lastModified: file.lastModified,
@@ -250,8 +249,15 @@ export const waitForIngestJob = async (
 };
 
 export const uploadToBackend = async (file, onProgress, pollOptions = {}) => {
-  const fileId = buildFileId(file);
-  const session = await initializeUpload(file, fileId);
+  // shortcut: hashes on the main thread, about 0.25 s in 2 MB slices for the
+  // largest file (100 MB) as measured in Node, move it to a worker when the
+  // size limit grows or a browser stutters.
+  const fileSha256 = await hashFile(file, CHUNK_SIZE_BYTES);
+  const fileId = [file.name, file.size, file.lastModified, fileSha256].join("__");
+  const session = await initializeUpload(file, fileId, fileSha256);
+  if (session.fileSha256 !== fileSha256) {
+    throw new Error((pollOptions.t ?? defaultT)("uploader.digestMismatch"));
+  }
   const totalChunks = session.totalChunks ?? getTotalChunks(file);
   const uploadedChunks = new Set(session.uploadedChunks ?? []);
   let completedChunks = uploadedChunks.size;

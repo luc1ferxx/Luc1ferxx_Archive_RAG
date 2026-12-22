@@ -1,8 +1,21 @@
 import { serializeError } from "../lib/error-text.js";
+import { publicWorkingMemory } from "./agent-document-evidence.js";
 import { SKILL_CHAIN_MODE } from "./agent-planner.js";
 import { projectGroundedRankedContent } from "./grounded-answer-projection.js";
 
 const SOURCE_LABEL_PATTERN = /\[(?:source|来源)\s*\d+\]/gi;
+
+// Keep the original claim keys in the live memory until all lookups finish:
+// a later verified claim can resolve an earlier unsupported one.
+const publicMemoryFields = (workingMemory, agentObservability) => {
+  const memory = publicWorkingMemory(workingMemory);
+  return {
+    agentObservability: memory === workingMemory
+      ? agentObservability
+      : { ...agentObservability, workingMemory: memory },
+    agentWorkingMemory: memory,
+  };
+};
 
 const normalizeFindingText = (value) =>
   String(value ?? "")
@@ -109,8 +122,7 @@ export const buildClarificationResponse = ({
       agentMode,
       agentTrace: trace,
       agentSkills,
-      agentObservability,
-      agentWorkingMemory: workingMemory,
+      ...publicMemoryFields(workingMemory, agentObservability),
       researchBrief: null,
       ragAnswer: hasRagResult ? ragValue.text : clarification.question,
       ragSources: hasRagResult
@@ -205,6 +217,13 @@ export const buildAgentResponse = ({
         ? Boolean(primaryCustomResult.abstained)
         : null;
   const ragAbstained = finalizer?.abstained ? true : rawRagAbstained;
+  // The web line may say the document evidence was sufficient only over a
+  // document answer that is there and complete: not a failed step, a refusal,
+  // or a contract answer that verified fewer values than it needed.
+  const documentEvidenceSufficient =
+    ragResult?.ok &&
+    !ragAbstained &&
+    !(ragResult.value.evidenceSummary?.verifiedCount < ragResult.value.evidenceSummary?.requiredCount);
   // A Web result is a failed one or none: Web search answers only from its
   // approved capability_call step, never inside the outer plan
   // (agent-web-runner.js), so it never stands in for a failed document answer.
@@ -226,8 +245,7 @@ export const buildAgentResponse = ({
       agentMode,
       agentTrace: trace,
       agentSkills,
-      agentObservability,
-      agentWorkingMemory: workingMemory,
+      ...publicMemoryFields(workingMemory, agentObservability),
       researchBrief: publicResearchBrief,
       ragAnswer: finalizerAppliesToRagAnswer ? agentAnswer : ragAnswer,
       ragSources,
@@ -247,7 +265,9 @@ export const buildAgentResponse = ({
           ? "Web search not used: agent budget exhausted."
         : directAnswerModes.has(plan.mode)
           ? "Web search not used for this direct agent skill."
-          : "Web search not used: document evidence was sufficient.",
+        : documentEvidenceSufficient
+          ? "Web search not used: document evidence was sufficient."
+          : "Web search not used.",
       errors: {
         rag: ragError,
         mcp: webError,

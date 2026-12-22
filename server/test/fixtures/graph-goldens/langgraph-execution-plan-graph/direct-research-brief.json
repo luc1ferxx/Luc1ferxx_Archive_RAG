@@ -1689,6 +1689,40 @@
         "result": {
           "agentMode": "research_brief",
           "answer": "Executive Summary\nThe research brief ran 3 document-grounded lookups for: Write a research brief on the key risks in this policy.\n\nKey Findings\n1. Remote work requires manager approval. [Source 1] [Source 1]\n2. Remote work requires manager approval. [Source 2] [Source 2]\n3. Remote work requires manager approval. [Source 3] [Source 3]\n\nEvidence By Document\n- policy.pdf: 3 citations on page 2.\n\nConflicts Or Gaps\n- No explicit tool failures or abstentions were reported. Review citations for source-level nuance.\n\nRecommended Next Questions\n- What are the most important facts, terms, and obligations related to Write a research brief on the key risks in this policy? Focus on these documents: policy.pdf.\n- Which document evidence supports or qualifies the main findings about Write a research brief on the key risks in this policy? Focus on these documents: policy.pdf.\n- What conflicts, gaps, risks, or uncertainties should be called out about Write a research brief on the key risks in this policy? Focus on these documents: policy.pdf.",
+          "budget": {
+            "limits": {
+              "maxArxivPaperFetches": 1,
+              "maxCustomSkillCalls": 2,
+              "maxDocumentRagCalls": 2,
+              "maxResearchQuestions": 3,
+              "maxTraceSteps": 16,
+              "maxWebSearchCalls": 1
+            },
+            "run": {
+              "exhausted": null,
+              "limits": {
+                "maxCostUsd": 0.5,
+                "maxDurationMs": 300000,
+                "maxTokens": 100000
+              },
+              "used": {
+                "costUsd": 0,
+                "durationMs": "<elapsed>",
+                "modelCalls": 0,
+                "tokens": 0,
+                "unpricedModelCalls": 0
+              }
+            },
+            "traceTruncated": false,
+            "used": {
+              "arxivPaperFetches": 0,
+              "customSkillCalls": 0,
+              "documentRagCalls": 0,
+              "researchQuestions": 3,
+              "traceSteps": 8,
+              "webSearchCalls": 0
+            }
+          },
           "citationCount": 3,
           "ragAbstained": false,
           "status": 200

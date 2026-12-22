@@ -1,3 +1,4 @@
+import { CAPABILITY_IDS } from "./capabilities/shared.js";
 import { normalizeText } from "../lib/normalize-text.js";
 import { SKILL_EFFECTS } from "./skills/skill-contract.js";
 
@@ -259,6 +260,31 @@ const findApprovedGateForStep = ({ run = {}, step = {} } = {}) =>
         gate.id === step.approvalGateId ||
         gate.stepId === step.approvalGateId)
   ) ?? null;
+
+// A gate queues one root call. Retries keep the same gate and approval
+// hash, even after a nested retry. Unknown adapters may write as well.
+const readOnlyCalls = new Set([
+  CAPABILITY_IDS.webSearch,
+  CAPABILITY_IDS.documentDiscovery,
+  CAPABILITY_IDS.workspaceSearchDocuments,
+  CAPABILITY_IDS.citationVerify,
+  CAPABILITY_IDS.documentCompareBatch,
+]);
+
+export const canRetryCapabilityAttempt = (run, step) => {
+  if (step?.type !== "capability_call") return true;
+
+  const gate = findApprovedGateForStep({ run, step });
+  if (!gate || !step.approvalGateId || !gate.approvalObjectHash ||
+      gate.approvalObjectHash !== step.detail?.approvalObjectHash) return false;
+  if (readOnlyCalls.has(gate.capabilityId)) return true;
+
+  const attempts = toArray(run.steps).filter((candidate) =>
+    candidate.type === "capability_call" && candidate.approvalGateId === step.approvalGateId
+  );
+  return attempts.at(-1)?.id === step.id &&
+    attempts.every((attempt) => attempt.status === "failed");
+};
 
 const getReplaySafetyContext = ({ approvedGate, run = {}, step = {} } = {}) => ({
   approvedGate: approvedGate ?? findApprovedGateForStep({ run, step }),

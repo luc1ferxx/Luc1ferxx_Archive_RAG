@@ -1466,7 +1466,8 @@ test("postgres recovery actions retry a failed step after restart through the st
     agentRunService: restartedService,
     agentRunStepExecutor: createPostgresDocumentStepExecutor({
       agentRunService: restartedService,
-      text: "Retried after restart.",
+      citations: [{ docId: "doc-1", excerpt: "Retried after restart." }],
+      text: "Retried after restart. [Source 1]",
     }),
   });
 
@@ -1482,8 +1483,8 @@ test("postgres recovery actions retry a failed step after restart through the st
   assert.equal(result.run.status, AGENT_RUN_STATUSES.completed);
   assert.equal(retryStep.status, AGENT_RUN_STEP_STATUSES.completed);
   assert.equal(retryStep.input.question, "What changed?");
-  assert.equal(retryStep.output.text, "Retried after restart.");
-  assert.equal(result.run.result.answer, "Retried after restart.");
+  assert.equal(retryStep.output.text, "Retried after restart. [Source 1]");
+  assert.equal(result.run.result.answer, "Retried after restart. [Source 1]");
   assert.ok(
     result.run.events.some((event) => event.type === "step_retry_queued")
   );

@@ -1,5 +1,5 @@
 import { enforceCapabilityPolicy } from "./policy-enforcer.js";
-import { runOutsideRequestDeadline } from "../request-deadline.js";
+import { runOutsideRequestDeadline, throwIfRequestCancelled } from "../request-deadline.js";
 import { normalizeText } from "../../lib/normalize-text.js";
 
 const normalizeRecord = (value, fallback = {}) =>
@@ -114,9 +114,12 @@ export const executeCapability = async (
   // runs without the request's deadline or cancellation signal
   // (request-deadline.js), and a cancelled run stops at its next safe point
   // after it. Read-only Capabilities (Web search, discovery) keep the signal.
-  return capability.approvalPolicy?.writesWorkspace === true
-    ? runOutsideRequestDeadline(run)
-    : run();
+  if (capability.approvalPolicy?.writesWorkspace === true) {
+    // Check at the last boundary while the signal is still visible.
+    throwIfRequestCancelled();
+    return runOutsideRequestDeadline(run);
+  }
+  return run();
 };
 
 export const createCapabilityRegistry = (capabilities = []) => {

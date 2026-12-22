@@ -147,6 +147,29 @@ test("a search in flight when its connection closes is sent again on a new one",
   assert.equal(connections.length, 2);
 });
 
+test("a search that fails after its whole timeout has passed is not sent again", async (t) => {
+  const firstSearchStarted = createDeferred();
+  let searches = 0;
+
+  useEnvironment(t, { OPENAI_API_KEY: "test-key" });
+  t.mock.timers.enable({ apis: ["Date"] });
+  const connections = useSearchServer(t, async () => {
+    searches += 1;
+    firstSearchStarted.resolve();
+    await new Promise(() => {});
+  });
+  useModel(t, async () => "web answer");
+
+  const search = chatMCP("question");
+
+  await firstSearchStarted.promise;
+  t.mock.timers.tick(60_000);
+  await connections[0].server.close();
+
+  await assert.rejects(search);
+  assert.equal(searches, 1);
+});
+
 test("a failed search fails once with its reason and the model never answers it", async (t) => {
   let modelCalls = 0;
   let searches = 0;

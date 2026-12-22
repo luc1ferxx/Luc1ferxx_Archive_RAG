@@ -4678,3 +4678,72 @@ test("compare trace records why the model comparison answer was replaced, codes 
     }
   );
 });
+
+for (const [question, instruction, route] of [
+  ["Compare the paid leave duration.", "citation-backed document comparison", "compare"],
+  ["对比两份政策的年假天数", "citation-backed document comparison", "compare"],
+  ["Summarize the contract key terms.", "citation-backed contract summary", "qa"],
+  ["Risk review of early termination.", "citation-backed risk review", "qa"],
+  ["Extract the timeline dates.", "chronological timeline", "qa"],
+  ["Compare the paid leave duration for PR-204.", null, "compare"],
+  ["Compare the paid leave duration and review risks.", "citation-backed risk review", "compare"],
+]) {
+  test(`custom Skill retrieves the user question through the real gate: ${question}`, async () => {
+    const prompts = [];
+    const queries = [];
+    configureOpenAIProvider({
+      ...provider,
+      embedQuery: async (text) => {
+        queries.push(text);
+        return [1, 0, 0, 0];
+      },
+      embedTexts: async (texts) => texts.map(() => [1, 0, 0, 0]),
+      completeText: async (prompt) => {
+        prompts.push(prompt);
+        return "The paid leave duration is 10 days [Source 1].";
+      },
+    });
+    const docIds = ["policyA", "policyB"];
+    for (const docId of docIds) {
+      await ingestFixture({
+        docId,
+        fileName: `${docId}-2024.pdf`,
+        pages: [
+          question.startsWith("对比")
+            ? `政策规定员工每年的带薪年假天数是${docId === "policyA" ? 10 : 30}天。人事部每年审查本政策。`
+            : `The paid leave duration is ${docId === "policyA" ? 10 : 30} days. ` +
+          "The contract summary provides parties and key terms. Risk review shows " +
+          "a penalty for early termination. Timeline dates include January 1, 2025 " +
+          "and December 31, 2025. Human resources review risks annually.",
+        ],
+      });
+    }
+
+    await withEnv({ RAG_CLAIM_JUDGE: "off", RAG_OBSERVABILITY_ENABLED: "true" }, async () => {
+      const result = await runAgentRag({
+        question,
+        docIds,
+        accessScope: {},
+        ragService: { chat, getDocument, listDocuments },
+        webChatService: async () => assert.fail("unexpected web search"),
+      });
+      assert.equal(result.status, 200);
+      const answers = prompts.filter((prompt) => prompt.includes("Original request:"));
+      if (instruction) {
+        assert.ok(answers.some((prompt) => prompt.includes(instruction)), "missing writing instructions");
+        assert.ok(answers.every((prompt) => prompt.includes(question) && prompt.includes("policyA-2024.pdf")));
+        for (const prompt of answers) assert.doesNotMatch(prompt, /Resolved Retrieval Question:/);
+        if (question.endsWith("review risks.")) {
+          assert.equal(answers.length, 2);
+          assert.match(answers[1], /Upstream findings/);
+        }
+      } else {
+        assert.equal(answers.length, 0, "missing user-specified identifier must still abstain");
+        assert.equal(result.body.ragAbstained, true);
+      }
+      assert.doesNotMatch(queries.join("\n"), /citation-backed|evidence-backed|policyA-2024|Upstream findings/);
+      const traces = await readRagObservabilityEvents();
+      assert.ok(traces.some((event) => event.query === question && event.routeMode === route));
+    });
+  });
+}

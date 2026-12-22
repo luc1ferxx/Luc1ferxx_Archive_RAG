@@ -5,8 +5,13 @@ import { buildFeedbackRecord } from "../feedback.js";
 import { buildFeedbackCorpusFromRecords } from "../evaluation/feedback-corpus.js";
 import { finalizeAgentAnswer } from "../rag/agent-finalizer.js";
 import { evaluateDocumentEvidence } from "../rag/agent-self-check.js";
-import { getCitationDocumentAliases } from "../rag/self-check/attribution.js";
+import {
+  buildCitationSupportSentences,
+  getCitationDocumentAliases,
+} from "../rag/self-check/attribution.js";
+import { splitAnswerStructure } from "../rag/self-check/claims.js";
 import { evaluateClaimSupport } from "../rag/self-check/evaluate.js";
+import { splitModalityClauses } from "../rag/self-check/modality.js";
 import { collapseParenthesizedNumberRestatements } from "../rag/self-check/text.js";
 
 test("document evidence check fails when an answer claim is unsupported by citations", () => {
@@ -3245,7 +3250,8 @@ test("agent rag runs follow-up retrieval when claim support check finds unsuppor
   );
   assert.equal(gapAnalysis.status, "completed");
   assert.equal(gapAnalysis.detail.gaps[0].type, "unsupported_claim");
-  assert.match(gapAnalysis.detail.gaps[0].claim, /satellite stipend/i);
+  assert.equal(gapAnalysis.detail.gaps[0].redacted, true);
+  assert.doesNotMatch(JSON.stringify(response.body), /satellite stipend/i);
 
   const followUpRetrieval = response.body.agentTrace.find(
     (step) => step.type === "follow_up_retrieval"
@@ -3349,10 +3355,8 @@ test("agent rag asks for clarification when follow-up is unavailable", async () 
   assert.equal(response.body.ragAnswer, response.body.agentAnswer);
   assert.equal(response.body.agentWorkingMemory.checkedQueries.length, 2);
   assert.equal(response.body.agentWorkingMemory.unresolvedGaps[0].type, "unsupported_claim");
-  assert.match(
-    response.body.agentWorkingMemory.unsupportedClaims[0].text,
-    /satellite stipend/i
-  );
+  assert.equal(response.body.agentWorkingMemory.unsupportedClaims[0].redacted, true);
+  assert.doesNotMatch(JSON.stringify(response.body), /satellite stipend/i);
 
   const clarificationStep = response.body.agentTrace.find(
     (step) => step.type === "clarification_gate"
@@ -5484,4 +5488,226 @@ test("claim check symmetry: a sentence quoted in part is checked against the who
   );
 
   assert.equal(reworded.unsupportedClaimCount, 1);
+});
+
+// Chinese prose puts no space after 。！？. A split that waited for whitespace
+// read a multi-sentence Chinese answer as one claim and a multi-sentence chunk
+// as one bag of characters: a right sentence failed on its neighbour's number,
+// and a claim mixing two sentences passed.
+const checkChinese = (text, ...excerpts) =>
+  evaluateDocumentEvidence({
+    docIds: ["doc-1"],
+    ragResult: {
+      ok: true,
+      value: {
+        text,
+        citations: excerpts.map((excerpt, index) => ({
+          rank: index + 1,
+          docId: "doc-1",
+          fileName: "handbook.pdf",
+          excerpt,
+        })),
+      },
+    },
+  });
+
+const chineseVerdicts = (text, ...excerpts) =>
+  checkChinese(text, ...excerpts).claimSupport.claims.map((claim) => claim.supported);
+
+const claimTexts = (text, inheritSourceLabels = true) =>
+  splitAnswerStructure(text, [], { inheritSourceLabels }).claims.map((claim) => [
+    claim.text,
+    claim.sourceRanks,
+  ]);
+
+const LEAVE_CHUNK = "年假为 15 天。病假为 10 天。";
+
+test("Chinese evidence sentences end at 。！？ without a following space", () => {
+  for (const chunk of [
+    LEAVE_CHUNK,
+    "年假为 15 天！病假为 10 天！",
+    "年假是多少？年假为 15 天。病假为 10 天。",
+    // A closing quote belongs to the sentence it closes.
+    "“年假为 15 天。”病假为 10 天。",
+  ]) {
+    assert.deepEqual(chineseVerdicts("年假为 15 天 [来源 1]。", chunk), [true], chunk);
+  }
+
+  // A wrong number and the neighbour's number are still refused.
+  assert.deepEqual(chineseVerdicts("年假为 20 天 [来源 1]。", LEAVE_CHUNK), [false]);
+  assert.deepEqual(chineseVerdicts("年假为 10 天 [来源 1]。", LEAVE_CHUNK), [false]);
+});
+
+test("a Chinese claim that mixes two evidence sentences is refused", () => {
+  const parties = "甲方负责运输。乙方负责保险。";
+
+  assert.deepEqual(chineseVerdicts("甲方负责保险 [来源 1]。", parties), [false]);
+  assert.deepEqual(chineseVerdicts("乙方负责保险 [来源 1]。", parties), [true]);
+  assert.deepEqual(
+    chineseVerdicts("员工不可以远程办公 [来源 1]。", "员工可以远程办公。实习生不可以加班。"),
+    [false]
+  );
+});
+
+test("Chinese answer sentences are separate claims without a following space", () => {
+  assert.deepEqual(
+    chineseVerdicts("年假为 15 天 [来源 1]。病假为 10 天 [来源 1]。", LEAVE_CHUNK),
+    [true, true]
+  );
+  // One wrong sentence no longer takes the right one with it.
+  assert.deepEqual(
+    chineseVerdicts("年假为 15 天 [来源 1]。病假为 20 天 [来源 1]。", LEAVE_CHUNK),
+    [true, false]
+  );
+  assert.deepEqual(
+    chineseVerdicts("年假为 10 天 [来源 1]。病假为 15 天 [来源 1]。", LEAVE_CHUNK),
+    [false, false]
+  );
+
+  // A decimal point and a version stay whole; a run of terminators is one end.
+  assert.deepEqual(claimTexts("费率为 3.5%。版本为 v1.2 [来源 1]。"), [
+    ["费率为 3.5%", [1]],
+    ["版本为 v1.2", [1]],
+  ]);
+  assert.deepEqual(claimTexts("真的吗？！病假为 10 天 [来源 1]。"), [
+    ["真的吗", [1]],
+    ["病假为 10 天", [1]],
+  ]);
+});
+
+test("closing quotes and emphasis stay with the Chinese sentence they close, with its source label", () => {
+  assert.deepEqual(claimTexts("合同写明：“通知期为 30 天。”[来源 1]试用期为 3 个月 [来源 2]。"), [
+    ["合同写明：“通知期为 30 天。”", [1]],
+    ["试用期为 3 个月", [2]],
+  ]);
+  // Markdown emphasis closes a sentence before a space and opens the next before a word.
+  assert.deepEqual(claimTexts("**通知期为 30 天。** 试用期为 3 个月 [来源 1]。"), [
+    ["**通知期为 30 天。**", [1]],
+    ["试用期为 3 个月", [1]],
+  ]);
+  assert.deepEqual(claimTexts("通知期为 30 天。**注意**：试用期为 3 个月 [来源 1]。"), [
+    ["通知期为 30 天", [1]],
+    ["**注意**：试用期为 3 个月", [1]],
+  ]);
+  assert.deepEqual(
+    chineseVerdicts(
+      "“通知期为 30 天。”[来源 1]试用期为 3 个月 [来源 2]。",
+      "通知期为 30 天。",
+      "试用期为 3 个月。"
+    ),
+    [true, true]
+  );
+});
+
+// Split after the closer, "一节规定最多结转 5 天" was a claim of its own and
+// matched the other section's sentence, itself cut off from its subject.
+test("a quote or a title that holds ？ or ！ does not end the Chinese sentence around it", () => {
+  const sections =
+    "“病假可以结转吗？”一节规定最多结转 5 天。“年假可以结转吗？”一节规定不得结转。";
+  const notice =
+    "合同写明“通知期为 30 天。”，适用于甲方。合同写明“通知期为 60 天。”，适用于乙方。";
+
+  for (const [wrong, right, chunk] of [
+    [
+      "“年假可以结转吗？”一节规定最多结转 5 天 [来源 1]。",
+      "“年假可以结转吗？”一节规定不得结转 [来源 1]。",
+      sections,
+    ],
+    [
+      "《为什么要睡觉？》认为久坐有害 [来源 1]。",
+      "《为什么要睡觉？》认为睡眠不足有害 [来源 1]。",
+      "《为什么要睡觉？》认为睡眠不足有害。《为什么要运动？》认为久坐有害。",
+    ],
+    [
+      "公告写着“禁止吸烟！”的区域是大门 [来源 1]。",
+      "公告写着“禁止吸烟！”的区域是仓库 [来源 1]。",
+      "公告写着“禁止吸烟！”的区域是仓库。公告写着“禁止停车！”的区域是大门。",
+    ],
+    // The same where the quote does end a sentence: an answer stays with its question.
+    [
+      "经理问：“能报销吗？”财务回答可以 [来源 1]。",
+      "经理问：“能报销吗？”财务回答不能 [来源 1]。",
+      "经理问：“能报销吗？”财务回答不能。经理问：“能请假吗？”财务回答可以。",
+    ],
+    // No sentence starts with a comma, whatever closes before it.
+    [
+      "合同写明“通知期为 30 天。”，适用于乙方 [来源 1]。",
+      "合同写明“通知期为 30 天。”，适用于甲方 [来源 1]。",
+      notice,
+    ],
+  ]) {
+    assert.deepEqual(chineseVerdicts(wrong, chunk), [false], wrong);
+    assert.deepEqual(chineseVerdicts(right, chunk), [true], right);
+  }
+
+  // A source label or a space after the closer changes nothing, in the answer or in the chunk.
+  for (const [text, chunk, supported] of [
+    ["“年假可以结转吗？”[来源 1]一节规定最多结转 5 天。", sections, false],
+    ["“年假可以结转吗？” 一节规定不得结转 [来源 1]。", sections, true],
+    ["“年假可以结转吗？”一节规定不得结转 [来源 1]。", sections.replaceAll("”", "” "), true],
+    ["合同写明“通知期为 30 天。”[来源 1]，适用于乙方。", notice, false],
+  ]) {
+    assert.deepEqual(chineseVerdicts(text, chunk), [supported], text);
+  }
+});
+
+test("a Chinese verdict before a supported fact passes the document check", () => {
+  const check = checkChinese("是的。通知期为 12 天 [来源 1]。", "通知期为 12 天。试用期为 3 个月。");
+
+  assert.equal(check.passed, true);
+  assert.deepEqual(
+    check.claimSupport.claims.map((claim) => [claim.text, claim.supported]),
+    [
+      ["是的", false],
+      ["通知期为 12 天", true],
+    ]
+  );
+  assert.equal(
+    checkChinese("是的。通知期为 30 天 [来源 1]。", "通知期为 12 天。试用期为 3 个月。").passed,
+    false
+  );
+});
+
+test("Latin sentence ends and the separators after a Chinese one split as before", () => {
+  assert.deepEqual(
+    claimTexts("The rate is 3.5% under rule No. 12 of v1.2.3 in the U.S. market [Source 1]."),
+    [["The rate is 3.5% under rule No. 12 of v1.2.3 in the U.S. market", [1]]]
+  );
+  assert.deepEqual(claimTexts("The rate is 3.5%. The U.S. office follows rule No. 12 [Source 1]."), [
+    ["The rate is 3.5%", [1]],
+    ["The U.S. office follows rule No. 12", [1]],
+  ]);
+
+  // The Chinese sentence end can match nothing, so it is tried last: a
+  // connective or semicolon right after 。 is still consumed.
+  assert.deepEqual(splitModalityClauses("甲方负责运输。然而乙方负责保险。"), [
+    "甲方负责运输。",
+    "乙方负责保险。",
+  ]);
+  assert.deepEqual(
+    claimTexts("甲方负责运输。；乙方负责保险。").map(([text]) => text),
+    ["甲方负责运输", "乙方负责保险"]
+  );
+
+  // A label written after closing emphasis or after a run of terminators
+  // is still that sentence's own label.
+  for (const [text, claimText] of [
+    ["**通知期为 30 天。** [来源 1]", "**通知期为 30 天。**"],
+    ["通知期为 30 天！！[来源 1]", "通知期为 30 天"],
+  ]) {
+    assert.deepEqual(claimTexts(text, false), [[claimText, [1]]], text);
+  }
+});
+
+test("a long run of closing quotes after 。 is split in linear time", () => {
+  const text = `通知期为 30 天。${"”".repeat(120_000)}`;
+  const startedAt = performance.now();
+
+  splitAnswerStructure(text);
+  splitModalityClauses(text);
+  buildCitationSupportSentences([{ excerpt: text }]);
+
+  const durationMs = performance.now() - startedAt;
+
+  assert.ok(durationMs < 1_000, `split took ${durationMs.toFixed(1)}ms`);
 });

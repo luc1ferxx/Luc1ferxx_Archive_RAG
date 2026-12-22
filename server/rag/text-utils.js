@@ -1,3 +1,5 @@
+// No Chinese entries: tokenize() yields one token per Han character, so a
+// two-character word here never matched. The stored index uses these tokens too.
 const STOP_WORDS = new Set([
   "a",
   "an",
@@ -87,25 +89,6 @@ const STOP_WORDS = new Set([
   "not",
   "no",
   "yes",
-  "\u6bd4\u8f83",
-  "\u533a\u522b",
-  "\u5dee\u5f02",
-  "\u54ea\u4e9b",
-  "\u4ec0\u4e48",
-  "\u8fd9\u4e2a",
-  "\u90a3\u4e2a",
-  "\u4e00\u4e0b",
-  "\u91cc\u9762",
-  "\u53ef\u4ee5",
-  "\u662f\u5426",
-  "\u4ee5\u53ca",
-  "\u8fd8\u662f",
-  "\u8fdb\u884c",
-  "\u4e00\u4e2a",
-  "\u4e00\u79cd",
-  "\u6211\u4eec",
-  "\u4f60\u4eec",
-  "\u4ed6\u4eec",
 ]);
 
 const CODE_LIKE_PATTERN = /\b[a-z0-9]{2,}(?:-[a-z0-9]{1,})+\b/gi;

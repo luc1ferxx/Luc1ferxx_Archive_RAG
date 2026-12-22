@@ -1,0 +1,257 @@
+import { screenUntrustedText } from "./prompt-injection-screen.js";
+
+// Building blocks of the `extract` patterns. Group 1 is always the figure. Any
+// later group is a unit the row cannot carry (30 business days are not 30
+// days): such a clause is seen, never read, so no other clause can stand in for it.
+const enDays = String.raw`(?:(?:calendar\s+)?days?|((?:business|working)\s+days?|weeks?|months?))`;
+const zhDays = String.raw`(?:个?(?:自然)?[天日]|(个?工作日|周|个?月))`;
+// "30", "(30)", "thirty (30)" or "30 (thirty)". A figure in words alone is not converted.
+const inWords = String.raw`(?:\s*\([a-z-]+\))?`;
+const figure = String.raw`(?:[a-z-]+\s+(?=\())?\(?(\d{1,4})\)?${inWords}`;
+const zhNumeral = "[一二三四五六七八九十百两]";
+// Not after 月 or 第: 当月 15 日, 每月的第 15 日 and 每月十五（15）日 are dates, not periods.
+const noDate = String.raw`(?<!(?:月的?|第)\s?${zhNumeral}*\(?)`;
+const zhFigure = String.raw`${noDate}(?:${zhNumeral}*\(?(\d{1,4})\)?|${zhNumeral}+)`;
+// A sentence that names a breach, cure, remedy or default before the figure gives a cure period: it is not read.
+const forCause = String.raw`\b(?:breach|cure|remed|default)`;
+// 120: "…, in whole or in part, for any reason or for no reason, at its sole discretion, upon" is 107.
+const termination = String.raw`(?<!${forCause}[^。.;；]{0,120})(?:\bterminat(?:e|ion)|解约|解除|终止)(?:(?!${forCause})[^。.;；\d]){0,120}`;
+const pattern = source => new RegExp(source, "gi");
+
+// A bounded vocabulary for comparable *units*. An amount in dollars is not a
+// fee lookback in months. Unknown predicates must never degrade to task.create.
+const clauses = {
+  notice_days: {
+    label: "解约通知期", unit: "days",
+    ask: /通知期|提前.{0,12}通知|解约通知|终止通知|termination notice|notice period|notice.{0,16}terminat/i,
+    query: "termination notice written days terminate",
+    focus: "written notice days to terminate the agreement",
+    extract: [
+      // The figure is optional here: "upon twenty days' written notice" is seen.
+      pattern(String.raw`${termination}(?:\(?(\d{1,4})\)?${inWords}\s*)?${enDays}(?:['’]s?)?\s+(?:(?:prior|advance|written)\s+)*notice`),
+      pattern(String.raw`${termination}${zhFigure}\s*${zhDays}(?:前)?(?:以?书面(?:形式)?)?通知`),
+      pattern(String.raw`(?:termination notice(?: period)?|解约通知期|终止通知期|通知期限?)\s*(?:is|shall be|为|[:：]|of)?\s*${figure}\s*(?:${enDays}\b|${zhDays})`),
+      pattern(String.raw`提前\s*${zhFigure}\s*${zhDays}(?:以?书面(?:形式)?)?通知[^。；]{0,18}(?:解约|解除|终止)`),
+    ],
+    review: "核对最早通知截止日，避免错过解约窗口",
+  },
+  liability_months: {
+    label: "责任上限（费用月数）", unit: "months",
+    ask: /责任上限|赔偿上限|最多赔|liability (?:cap|limit)|limitation of liability/i,
+    query: "limitation of liability fees paid months preceding claim",
+    focus: "total liability shall not exceed fees paid months",
+    extract: [
+      // The sentence names the fees: "Warranty liability is limited to 12 months from delivery" is a warranty period.
+      /liability(?=[^.;]{0,160}\b(?:fees?|amounts?|charges|paid|payable)\b)[^.;\d]{0,75}(?:fees|amounts?|capped|limited|cap)[^.;\d]{0,45}\(?(\d{1,3})\)?\s*(?:months?|(years?))\b/gi,
+      /(?:责任上限|赔偿上限|最多赔)[^。；\d]{0,30}\(?(\d{1,3})\)?\s*(?:个?月|(年))[^。；\d]{0,20}?费/g,
+      // The same in Chinese, with the fees before 为限: 保修责任以交付后12个月为限 names none.
+      /责任(?=[^。；，,]{0,50}费[^。；，,]{0,30}为上?限)[^。；\d]{0,30}\(?(\d{1,3})\)?\s*(?:个?月|(年))[^。；\d]{0,20}?为上?限/g,
+    ],
+    review: "核对赔偿责任覆盖的费用周期和例外条款",
+  },
+  payment_days: {
+    label: "付款期限", unit: "days",
+    ask: /付款条[件款]|付款期|账期|payment (?:term|period|deadline)/i,
+    query: "payment terms due invoice days",
+    focus: "invoice payment due within days",
+    extract: [
+      pattern(String.raw`(?:payment (?:is )?due|payable|pay (?:the |each |all |an? )?invoices?)\s*(?:within|in)?\s*${figure}\s*${enDays}\b`),
+      // "net 45" is a count of days by trade usage.
+      pattern(String.raw`(?:payment terms?[: ]+|\b(?:due|payable)\s+)net\s*${figure}(?:\s*${enDays})?\b`),
+      pattern(String.raw`(?:付款期限?|账期)\s*(?:为|[:：])?\s*\(?(\d{1,4})\)?\s*${zhDays}`),
+      pattern(String.raw`(?:发票|收票)[^。；\d]{0,20}${noDate}\(?(\d{1,4})\)?\s*${zhDays}内(?:完成)?(?:付款|支付)`),
+    ],
+    review: "核对账期起算点及逾期付款责任",
+  },
+};
+
+const conditionalMarker = /如果|若|只要|一旦|只有|除非|当.{0,50}时|\b(?:if|unless|when|provided that)\b/i;
+const taskVerb = /(?:建(?:立|一?个|一?条)|创建|添加|生成|新增|加个).{0,24}(?:待办|任务|事项)|(?:create|make|add|generate).{0,25}(?:task|to-?do)/i;
+const otherClause = /适用法律|管辖|保密|违约金|续约|生效|金额|币种|违约责任|付款方式|退款|定金|仲裁|governing law|renewal|privacy|confidential|currency|arbitration|effective date|amount|dollars?|caps? in (?:usd|eur)/i;
+const conditionHint = /(?:时|才|就|则)(?:帮我|请|给我)?(?:创|生|建|加|记|添)|相差|差值|差距|不一致|相同|不足|少于|超过|大于|小于|低于|高于|至少|至多|满足|[><=]|\b(?:only|matching|differ by|less|more|above|below|otherwise|except)\b/i;
+const negated = /不要|别(?:帮|再|给|建|创)|无需|不用|不必|不(?:要|应|创建|生成|建立)|除非|或|且|否则|\b(?:not|unless|or|and if)\b/i;
+// Require the *entire* action suffix to be understood. Never take only the
+// first predicate in "if X, and also Y, create ...".
+const confirmation = "(?:创建前)?先?(?:让我确认|征得我的同意|问我)";
+const action = new RegExp(`^(?:就|则|再|然后|并)?(?:请)?(?:帮我|给我|为我)?(?:创建|生成|添加|新增|建|加)(?:一?[个条项])?(?:法务)?(?:合同)?(?:复核|审查|审核)?(?:待办|任务|事项)(?:事项)?(?:[,，。；;]${confirmation})?[。.!！]?$`);
+const englishAction = /^(?:then )?(?:please )?(?:create|add|make) (?:a )?(?:legal )?(?:review )?(?:task|to-?do)[.!]?$/i;
+const supportedAction = text => action.test(text.replace(/\s/g, "")) || englishAction.test(text.trim());
+// A trailing confirmation stays with the action it belongs to.
+const partBoundary = new RegExp(`[,，。；;](?!\\s*${confirmation}$)|\\band\\b`, "i");
+// What a plain "compare, then create" request may say before the action. Text
+// left after removing these may be a condition in other words, so it is asked
+// about. The `ask` patterns cannot do this: they leave pieces of names behind.
+// shortcut: a whitelist, so a plain request with a word outside it gets the question; add the word when a normal phrasing is refused.
+const clauseNames = /(?:解约|终止)?通知期限?|termination notice(?: periods?)?|notice periods?|责任上限|赔偿上限|limitation of liability|liability (?:caps?|limits?)|付款条[件款]|付款期限?|账期|payment (?:terms?|periods?|deadlines?)/gi;
+const requestWords = /帮我|请|先|再|然后|最后|并|分别|看看|看一下|一下|比较|对比|对照|核对|审阅|审查|检查|这?两份|这?两家|供应商|合同|协议|的|中|和|与|及|找出|列出|说明|给出|指出|其中|风险|\b(?:compare|the|these|two|both|contracts?|agreements?|vendors?|of|in|for|across|between|review|assess|list|flag|risks?|then|please)\b|['’]s?|[\s、]/gi;
+
+const conditionFor = question => {
+  const parts = question.split(conditionalMarker);
+  // The same list holds before the condition: an earlier condition in other words is asked about, not dropped.
+  if (parts.length !== 2 || conditionHint.test(parts[0]) ||
+      parts[0].replace(clauseNames, "").replace(requestWords, "").replace(/\p{P}|\band\b/giu, "")) return null;
+  const match = parts[1].trim().match(/^([^,，;；。]+?)(?:[,，;；]|(?=就|则))\s*(.+)$/);
+  if (!match || !supportedAction(match[2])) return null;
+  const clause = match[1].trim();
+  const days = clause.match(/^(?:这?(?:两份|两家|双方|两份供应商)?(?:合同|协议)?的?)?(?:解约|终止)?通知期(?:的)?(?:相差|差值|差距|差异)\s*(?:超过|大于|>)\s*(\d{1,4})\s*天$/)
+    ?? clause.match(/^(?:the )?(?:termination )?notice periods? differ(?:s)? by (?:more than|over) (\d{1,4}) days?$/i);
+  const unequal = /^(?:这?两份(?:合同|协议)的?)?(?:解约|终止)?通知期(?:不一样|不同|不一致)$/.test(clause);
+  if (!days && !unequal) return null;
+  return { field: "notice_days", operator: days ? "gt" : "ne", threshold: days ? Number(days[1]) : null, actual: null, met: null };
+};
+
+export const detectContractTask = ({ question, signals, docIds }) => {
+  const fields = Object.keys(clauses).filter(key => clauses[key].ask.test(question));
+  const write = signals.actionCapabilityId === "task.create" || taskVerb.test(question);
+  const conditional = conditionalMarker.test(question) || conditionHint.test(question);
+  const compare = signals.wantsCompareDocuments || /比较|对比|对照|相差|两份|两家|compare/i.test(question);
+  const risk = signals.wantsRiskReview || /\brisks?\b|有(?:什么|哪些)坑/i.test(question);
+  const unsupported = otherClause.test(question);
+  // "if", "more", "两个" are everyday words: a to-do that names no clause and
+  // no contract is an ordinary to-do, whatever else it says. Whole words only:
+  // "contractor" and "disagreement" name no contract.
+  if (write && !fields.length && !/合同|协议|\b(?:contract|agreement)s?\b/i.test(question)) return null;
+  if (!write) {
+    // Keep open-ended comparisons on the usual Skill path. This reader is
+    // only for two-document, unit-bearing clause requests.
+    if (docIds.length !== 2 || !compare || !fields.length || unsupported ||
+        signals.wantsWeb || signals.wantsTimeline || signals.wantsAction || signals.wantsArxivImport ||
+        /(?:不用|不要|无需)|\b(?:without|not)\b/i.test(question)) return null;
+  } else if (!conditional && !compare) {
+    return null;
+  }
+  const condition = write && conditional ? conditionFor(question) : null;
+  const parts = question.trim().replace(/[。.!！]$/, "").split(partBoundary);
+  const directAction = parts.pop();
+  const unknown = parts.join(" ").replace(clauseNames, "").replace(requestWords, "");
+  const ambiguous = write && (!fields.length || negated.test(question) || unsupported ||
+    (conditional ? !condition : !(supportedAction(directAction) && !unknown)));
+  return { fields, risk, write, condition, ambiguous };
+};
+
+export const contractTaskClarification = (spec, docIds) => {
+  const invalidDocs = docIds.length !== 2 || new Set(docIds).size !== 2;
+  if (!invalidDocs && !spec.ambiguous) return null;
+  const question = invalidDocs ? "请选择两份不同的合同，再发起这次比较。"
+    : "请明确需要比较的条款和待办条件。当前支持解约通知期、责任上限的费用月数和付款期限，条件支持通知期不一致或相差超过指定天数。";
+  return { reason: invalidDocs ? "contract_pair_required" : "unsupported_task_condition", summary: question, question };
+};
+
+const goal = (id, kind, label, dependsOn, inputBindings, criteria, requiredEvidence) => ({
+  id, kind, label, dependsOn, inputBindings, successCriteria: [criteria], requiredEvidence, status: "pending", summary: "",
+});
+
+export const createContractTaskPlan = ({ fields, risk, write, condition }, documents) => {
+  const goals = [goal("compare", "compare_documents", "逐项比较", [], { docIds: documents.map(d => d.docId) }, "每份合同的每项数值均有可定位且一致的原文", fields)];
+  if (risk) goals.push(goal("risk", "risk_review", "核对风险", ["compare"], { facts: "compare.evidence" }, "按已验证差异列出复核事项，明确资料缺口", fields));
+  if (write) goals.push(goal("task", "task.create", "创建复核待办", goals.map(g => g.id),
+    { facts: "compare.evidence", ...(risk ? { review: "risk.summary" } : {}), ...(condition ? { predicate: "condition.met" } : {}) },
+    "证据齐全，满足条件且用户批准后创建一次", fields));
+  const evidence = documents.flatMap(({ docId, fileName }) => fields.map(field => ({
+    docId, fileName: fileName || docId, field, label: clauses[field].label, unit: clauses[field].unit,
+    status: "missing", value: null, sourceRank: null, pageNumber: null,
+  })));
+  return { version: 1, status: "pending", goals, evidence, condition: condition && { ...condition }, replans: [] };
+};
+
+export const contractQuery = (fields, followUp, docCount) =>
+  (docCount > 1 ? "Compare " : "") + fields.map(key => followUp ? clauses[key].focus : clauses[key].query).join(" and ");
+
+// Only recognize a local number and its unit in a clause in the requested
+// document. Neither model prose nor an excerpt supplied as a citation is input.
+export const bindContractEvidence = (plan, contexts, sources) => {
+  // A later page can contradict an earlier value, even if it was retrieved
+  // for another field. Rebuild from the union, including citation ranks.
+  sources.length = 0;
+  const cite = (row, { context, excerpt }) => {
+    const rank = sources.length + 1;
+    sources.push({ rank, docId: row.docId, fileName: row.fileName, pageNumber: context.pageNumber,
+      chunkIndex: context.chunkIndex ?? null, excerpt });
+    return rank;
+  };
+  for (const row of plan.evidence) {
+    Object.assign(row, { status: "missing", value: null, sourceRank: null, pageNumber: null });
+    delete row.conflictRanks;
+    const matches = new Map();
+    for (const context of contexts) {
+      if (context.docId !== row.docId || !Number.isSafeInteger(context.pageNumber) || context.pageNumber < 1) continue;
+      const text = screenUntrustedText(context.text).text.normalize("NFKC").replace(/\s+/g, " ");
+      for (const expression of clauses[row.field].extract) {
+        for (const [excerpt, digits, ...otherUnits] of text.matchAll(expression)) {
+          // NaN stands for a clause that is seen but not read as a value.
+          matches.set(digits && !otherUnits.some(Boolean) ? Number(digits) : NaN, { context, excerpt });
+        }
+      }
+    }
+    if (matches.size > 1) {
+      // The reader cannot tell which clause governs: it shows every quote and decides nothing.
+      row.status = "conflict";
+      row.conflictRanks = [...matches.values()].map(match => cite(row, match));
+    } else if (matches.size === 1 && !matches.has(NaN)) {
+      // shortcut: a side clause that is the only clause a pattern sees still gives the value, read clause scope (headings, order forms) before real contracts depend on it.
+      const [value, match] = matches.entries().next().value;
+      Object.assign(row, { value, status: "verified", pageNumber: match.context.pageNumber, sourceRank: cite(row, match) });
+    }
+  }
+};
+
+const describeItem = (row) => row.status === "verified"
+  ? `${row.value} ${row.unit === "days" ? "天" : "个月"} [Source ${row.sourceRank}]`
+  : row.status === "conflict" ? "原文存在冲突" + row.conflictRanks.map(rank => ` [Source ${rank}]`).join("") : "缺少可核对的原文";
+
+// What the approver reads first: the condition that was applied, or that none was.
+export const describeCondition = condition => !condition ? "条件：无，按无条件创建。"
+  : "条件：" + clauses[condition.field].label + (condition.operator === "gt" ? `相差超过 ${condition.threshold} 天。` : "不一致。");
+
+export const evaluateContractTask = (plan, { canApprove = false } = {}) => {
+  const { evidence, condition, goals } = plan;
+  const compare = goals[0];
+  const risk = goals.find(g => g.id === "risk");
+  const task = goals.find(g => g.id === "task");
+  const complete = evidence.every(row => row.status === "verified");
+  const reviews = [];
+  const facts = compare.requiredEvidence.map(field => {
+    const rows = evidence.filter(row => row.field === field);
+    const verified = rows.every(row => row.status === "verified");
+    const delta = verified ? Math.abs(rows[0].value - rows[1].value) : null;
+    if (condition?.field === field && verified) {
+      condition.actual = delta;
+      condition.met = condition.operator === "gt" ? delta > condition.threshold : delta !== 0;
+    }
+    if (risk && delta > 0) reviews.push(clauses[field].review);
+    if (risk && !verified) reviews.push("补齐或澄清" + clauses[field].label + "原文后再判断");
+    return rows[0].label + " — " + rows.map(row => row.fileName + " " + describeItem(row)).join("，")
+      + (verified ? `，相差 ${delta} ${rows[0].unit === "days" ? "天" : "个月"}。` : "。");
+  });
+  compare.status = complete ? "completed" : "partial";
+  compare.summary = facts.join("\n");
+  if (risk) {
+    risk.status = compare.status;
+    risk.summary = reviews.length ? "建议复核 " + reviews.join("，") + "。" : "所核对的数值一致，仍需核对各自的适用条件。";
+  }
+  plan.status = compare.status;
+  if (task) {
+    if (!complete || (condition && condition.met === null)) {
+      task.status = "blocked";
+      task.summary = "证据不完整，未提交待办审批。";
+    } else if (condition?.met === false) {
+      task.status = "skipped";
+      task.summary = "未达到指定条件，跳过待办。";
+    } else if (!canApprove) {
+      task.status = "blocked";
+      plan.status = "partial";
+      task.summary = "无法绑定合同版本，未提交待办审批。";
+    } else {
+      task.status = plan.status = "waiting_for_user";
+      task.summary = "待办尚未创建，等待确认。";
+    }
+  }
+  return goals.map(g => g.summary).join("\n");
+};
+
+export const resolveContractApproval = (plan, status) => {
+  if (!plan?.goals?.some(g => g.kind === "task.create")) return null;
+  const summary = { completed: "已创建复核待办。", skipped: "已拒绝，未创建待办。", blocked: "待办执行失败。", pending: "已批准，等待执行。" }[status];
+  return { ...plan, status: status === "skipped" ? "completed" : status,
+    goals: plan.goals.map(g => g.kind === "task.create" ? { ...g, status, summary } : g) };
+};

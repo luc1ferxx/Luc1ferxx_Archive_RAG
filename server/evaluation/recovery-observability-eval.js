@@ -80,7 +80,7 @@ const createProductionFixtureRunService = () =>
 const createProductionFixtureDocumentExecutor = ({
   agentRunService,
   replayEvents,
-  text = "Recovered document answer.",
+  text = "The policy requires manager approval.",
 } = {}) =>
   createAgentRunStepExecutor({
     agentRunService,
@@ -91,9 +91,10 @@ const createProductionFixtureDocumentExecutor = ({
             {
               docId: "doc-1",
               title: "Policy",
+              excerpt: text,
             },
           ],
-          text,
+          text: `${text} [Source 1]`,
         }),
       },
     }),
@@ -375,11 +376,13 @@ const buildProductionManualActionEvents = async () => {
     ],
   });
 
-  await actionService.applyRecoveryAction({
+  const retried = await actionService.applyRecoveryAction({
     accessScope: productionFixtureAccessScope,
     action: "retry_failed_step",
     runId: "manual-retry",
   });
+  assert.equal(retried.response.ragAbstained, false);
+  assert.equal(retried.response.ragSources.length, 1);
   await actionService.applyRecoveryAction({
     accessScope: productionFixtureAccessScope,
     action: "cancel",

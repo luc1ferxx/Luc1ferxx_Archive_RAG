@@ -1,0 +1,108 @@
+import { useEffect, useState } from "react";
+import { fetchAgentRun, fetchAgentRuns } from "../archiveApi";
+import { formatStatusLabel } from "./workbenchFormatters";
+import AgentExecutionReplay from "./AgentExecutionReplay";
+
+// The list omits the event log. Only the selected run carries graph events,
+// and only its public snapshot should stay in memory while it is visible.
+const SelectedRun = ({ runId, t }) => {
+  const [run, setRun] = useState(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    fetchAgentRun(runId, signal).then(
+      (snapshot) => {
+        if (signal.aborted) return;
+        if (snapshot?.runId === runId) setRun(snapshot);
+        else setFailed(true);
+      },
+      () => {
+        if (!signal.aborted) setFailed(true);
+      }
+    );
+    return () => controller.abort();
+  }, [runId]);
+
+  if (failed) return <span role="alert">{t("replay.loadFailed")}</span>;
+  if (!run) return <span role="status">{t("replay.loading")}</span>;
+  return <AgentExecutionReplay run={run} t={t} />;
+};
+
+const HistoryReader = ({ t }) => {
+  const [runs, setRuns] = useState(null);
+  const [selectedId, setSelectedId] = useState("");
+  const [failed, setFailed] = useState(false);
+  const [revision, setRevision] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    fetchAgentRuns(signal).then(
+      (data) => {
+        if (signal.aborted) return;
+        if (!Array.isArray(data?.runs)) setFailed(true);
+        else
+          setRuns(
+            data.runs
+              .filter((run) => run?.runId)
+              .map(({ runId, status, goal }) => ({ runId, status, goal }))
+          );
+      },
+      () => {
+        if (!signal.aborted) setFailed(true);
+      }
+    );
+    return () => controller.abort();
+  }, [revision]);
+
+  const selected = runs?.find((run) => run.runId === selectedId) ?? runs?.[0];
+
+  return (
+    <div className="archive-history-reader">
+      <div className="archive-replay-toolbar">
+        {failed ? (
+          <span role="alert">{t("replay.loadFailed")}</span>
+        ) : selected ? (
+          <select
+            aria-label={t("replay.choose")}
+            onChange={(event) => setSelectedId(event.target.value)}
+            value={selected.runId}
+          >
+            {runs.map((run) => (
+              <option key={run.runId} value={run.runId}>
+                {formatStatusLabel(run.status, t)} · {run.runId.slice(-8)} · {run.goal}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span role="status">{t(runs ? "replay.empty" : "replay.loading")}</span>
+        )}
+        {failed || runs ? (
+          <button
+            type="button"
+            onClick={() => {
+              setFailed(false);
+              setRuns(null);
+              setRevision((value) => value + 1);
+            }}
+          >
+            {t(failed ? "common.retry" : "replay.refresh")}
+          </button>
+        ) : null}
+      </div>
+      {selected && <SelectedRun key={selected.runId} runId={selected.runId} t={t} />}
+    </div>
+  );
+};
+
+export default function AgentRunHistory({ t }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="archive-replay" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>{t("replay.history")}</summary>
+      {open && <HistoryReader t={t} />}
+    </details>
+  );
+}

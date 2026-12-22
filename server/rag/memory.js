@@ -5,6 +5,7 @@ import {
   createPromptTemplate,
 } from "../lib/prompt-template.js";
 import { completeText } from "./openai.js";
+import { packRewriteContext } from "./context-budget.js";
 import { definePrompt, PROMPT_IDS } from "./prompt-registry.js";
 import { getPromptVersion, getSessionMemoryPostgresTable } from "./config.js";
 import { resolveConversationMemoryTenant } from "./conversation-memory-tenant.js";
@@ -280,6 +281,7 @@ const sanitizeMessage = (message = {}) => {
     text,
     resolvedQuery,
     docLabels,
+    documentScope: message.documentScope ?? null,
     routeMode,
   };
 };
@@ -482,23 +484,29 @@ const getSession = async (sessionId, accessScope) => {
   return store.get ? store.get(sessionKey) : null;
 };
 
-const formatRecentConversation = (messages) =>
-  messages
-    .map((message) => {
-      const scope = message.docLabels?.length
-        ? ` [docs: ${message.docLabels.join(", ")}]`
-        : "";
-      const route = message.routeMode ? ` [mode: ${message.routeMode}]` : "";
-      const resolvedQuery =
-        message.role === "user" && message.resolvedQuery
-          ? `\nResolved retrieval question: ${message.resolvedQuery}`
-          : "";
+// Document order matters for "the second one". A different id under the same
+// filename, or a changed indexed version, starts a new conversational context.
+// The fingerprint stays in the session store and never reaches the model.
+const documentScopeOf = (documents) => createHash("sha256")
+  .update(JSON.stringify(documents.map((doc) => [
+    doc.docId, doc.fileName, doc.version, doc.contentSha256, doc.updatedAt,
+  ])))
+  .digest("hex");
 
-      return `${message.role === "assistant" ? "Assistant" : "User"}${scope}${route}: ${
-        message.text
-      }${resolvedQuery}`;
-    })
-    .join("\n\n");
+const sameDocumentHistory = (messages, documents) => {
+  const scope = documentScopeOf(documents);
+  // Pre-fingerprint rows can only be matched in label-only callers. Never
+  // downgrade an identified document to a filename match.
+  const labels = documents.every((doc) => !doc.docId)
+    ? JSON.stringify(documents.map((doc) => doc.fileName))
+    : null;
+  const recent = sanitizeSessionMessages(messages);
+  const boundary = recent.findLastIndex((message) => message.documentScope
+    ? message.documentScope !== scope
+    : JSON.stringify(message.docLabels) !== labels
+  );
+  return recent.slice(boundary + 1);
+};
 
 const shouldRewriteQuestion = ({ query, session }) => {
   if (!session || session.messages.length === 0) {
@@ -615,17 +623,15 @@ export const resolveQueryWithSessionMemory = async ({
 
   try {
     const rewritePrompt = selectRewritePrompt();
-    const prompt = rewritePrompt.render({
-      documents:
-        documents.length > 0
-          ? documents.map((document) => document.fileName).join(", ")
-          : "No active documents",
-      longTermMemory: longTermMemory || "No long-term memory",
-      recentConversation: formatRecentConversation(
-        session.messages.slice(-MAX_RECENT_MESSAGES)
-      ),
+    const names = documents.map((doc) => trimMemoryText(doc.fileName, 120)).join(", ") || "No active documents";
+    const context = packRewriteContext({
+      documents: names,
+      messages: sameDocumentHistory(session.messages, documents),
       question: query,
+      longTermMemory,
     });
+    if (!context.recentConversation) return { resolvedQuery: query, memoryApplied: false };
+    const prompt = rewritePrompt.render({ documents: names, question: query, ...context });
     const rewrittenQuery = sanitizeRewrittenQuery(
       await completeText(prompt, { promptTemplate: rewritePrompt.descriptor }),
       query
@@ -661,6 +667,7 @@ export const recordSessionTurn = async ({
   await initializeSessionMemoryStore();
   const store = getSessionMemoryStore();
   const docLabels = documents.map((document) => document.fileName);
+  const documentScope = documentScopeOf(documents);
   const nextMessages = [
     {
       role: "user",
@@ -670,11 +677,13 @@ export const recordSessionTurn = async ({
           ? trimMemoryText(resolvedQuery, 500)
           : null,
       docLabels,
+      documentScope,
     },
     {
       role: "assistant",
       text: trimMemoryText(answer),
       docLabels,
+      documentScope,
       routeMode,
     },
   ];

@@ -62,8 +62,8 @@ const createHarness = () => {
           documentCalls.push(question);
 
           return {
-            citations: [{ docId: "doc-1", title: "Policy" }],
-            text: "Retried document answer.",
+            citations: [{ docId: "doc-1", excerpt: "Retried document answer." }],
+            text: "Retried document answer. [Source 1]",
           };
         },
       },
@@ -633,7 +633,7 @@ test("recovery panel: a failed document step is still retried by hand", async ()
 
   assert.deepEqual(harness.documentCalls, ["What changed?"]);
   assert.equal(retried.run.status, "completed");
-  assert.equal(retried.response.agentAnswer, "Retried document answer.");
+  assert.equal(retried.response.agentAnswer, "Retried document answer. [Source 1]");
   assert.deepEqual(
     harness.replayTraces.map((trace) => [trace.action, trace.stepType, trace.status]),
     [["retry_step", "document_rag", "completed"]]

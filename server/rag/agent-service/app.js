@@ -166,6 +166,9 @@ export const createAgentApp = async (options = {}) => {
     await healthService.runStartupHealthChecks?.();
   });
 
+  const runLeaseRecovery = agentRunRecoveryService.startLeaseRecovery?.({ mode: getAgentRunRecoveryMode() });
+  app.locals.stop = () => runLeaseRecovery?.stop();
+
   // Liveness and health stay unauthenticated, as in the monolith, so an
   // orchestrator can probe them without a key.
   app.use(createSystemRouter(services));

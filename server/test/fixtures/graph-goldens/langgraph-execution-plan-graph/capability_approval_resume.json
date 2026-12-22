@@ -347,6 +347,40 @@
       "result": {
         "agentMode": "web",
         "answer": "Approved web answer for: Search the web for the current launch date",
+        "budget": {
+          "limits": {
+            "maxArxivPaperFetches": 1,
+            "maxCustomSkillCalls": 2,
+            "maxDocumentRagCalls": 2,
+            "maxResearchQuestions": 3,
+            "maxTraceSteps": 16,
+            "maxWebSearchCalls": 1
+          },
+          "run": {
+            "exhausted": null,
+            "limits": {
+              "maxCostUsd": 0.5,
+              "maxDurationMs": 300000,
+              "maxTokens": 100000
+            },
+            "used": {
+              "costUsd": 0,
+              "durationMs": "<elapsed>",
+              "modelCalls": 0,
+              "tokens": 0,
+              "unpricedModelCalls": 0
+            }
+          },
+          "traceTruncated": false,
+          "used": {
+            "arxivPaperFetches": 0,
+            "customSkillCalls": 0,
+            "documentRagCalls": 0,
+            "researchQuestions": 0,
+            "traceSteps": 2,
+            "webSearchCalls": 1
+          }
+        },
         "citationCount": 0,
         "ragAbstained": false,
         "status": 200

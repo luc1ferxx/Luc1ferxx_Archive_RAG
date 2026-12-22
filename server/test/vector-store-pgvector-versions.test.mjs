@@ -20,6 +20,8 @@ import {
   renderMigrationSql,
 } from "../rag/db-migrations.js";
 import { configureOpenAIProvider, embedQuery, embedTexts, resetOpenAIProvider } from "../rag/openai.js";
+import { createIngestPipeline, decodeEmbeddingsOutput, encodeJsonOutput } from "../rag/ingest-pipeline.js";
+import { isRetryableIngestError } from "../rag/ingest-worker.js";
 import { runWithDatabaseTenant } from "../rag/postgres-tenant.js";
 import {
   beginPgvectorIndexWrite,
@@ -598,6 +600,57 @@ test("a write goes to every target version, each in its own space, inside one tr
   assert.deepEqual(calls.slice(2).map((call) => call.model), [PINNED_MODEL, "unit-embed-c"]);
   assert.equal(database.state.tables.get("rag_document_chunks_v3").rows.size, 1);
   assert.equal(database.state.tables.get("rag_document_chunks").rows.size, 1, "re-ingest replaced the document");
+});
+
+const embedInputs = (count) => ({
+  inputs: {
+    chunks: encodeJsonOutput("chunks", {
+      documents: Array(count).fill({ pageContent: "alpha" }),
+    }, { maxBytes: 0 }),
+  },
+});
+
+test("staged pgvector ingest checks 1536-wide vectors against 64 MiB before queueing a batch", async () => {
+  configureEmbeddingDimensions(1536);
+  useDatabase({ baseDimensions: 1536 });
+  const calls = [];
+  const pipeline = createIngestPipeline({
+    batcher: {
+      embed: async (texts) => {
+        calls.push(texts.length);
+        // Stop at dispatch without allocating 64 MiB of test vectors.
+        throw new Error("Reached batcher");
+      },
+    },
+    maxOutputBytes: 64 * 1024 * 1024,
+  });
+
+  await assert.rejects(pipeline.embed(embedInputs(10923)), (error) =>
+    error.status === 413 && error.expose === true && error.retryable === undefined &&
+    isRetryableIngestError(error, "embed") && /embeddings would take 67110912 bytes/.test(error.message)
+  );
+  assert.deepEqual(calls, []);
+  await assert.rejects(pipeline.embed(embedInputs(10922)), /Reached batcher/);
+  assert.deepEqual(calls, [10922]);
+});
+
+test("a wider build is checked before any embedding, then each space fits separately after raising the limit", async () => {
+  const database = useDatabase();
+  addPinnedVersion(database, { dimensions: 6 });
+  const calls = useProvider();
+  const job = embedInputs(2);
+  let limit = 40;
+  const pipeline = createIngestPipeline({ batchingEnabled: false, maxOutputBytes: () => limit });
+
+  await assert.rejects(pipeline.embed(job), (error) =>
+    error.status === 413 && /embeddings would take 48 bytes/.test(error.message)
+  );
+  assert.deepEqual(calls, [], "the active space fits but no request is sent");
+  assert.equal(database.state.versions.get(2).status, "building");
+  limit = 48;
+  const { output } = await pipeline.embed(job);
+  assert.deepEqual(calls.map((call) => call.model), [MODEL, PINNED_MODEL]);
+  assert.deepEqual(decodeEmbeddingsOutput(output).spaces.map((space) => space.dimensions), [4, 6]);
 });
 
 test("a version no search reads never fails an upload: its space failing fences it, the active one is written", async () => {

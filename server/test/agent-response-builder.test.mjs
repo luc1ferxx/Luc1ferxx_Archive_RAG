@@ -112,6 +112,51 @@ test("agent response builder uses finalizer text for finalized document answer",
   );
 });
 
+test("the web line says the document evidence was sufficient only over a complete document answer", () => {
+  const webLine = (overrides) =>
+    buildAgentResponse({
+      agentMode: "document",
+      baseAgentAnswer: "Answer.",
+      directAnswerModes: new Set(["inventory"]),
+      plan: { mode: "document" },
+      question: "Question?",
+      ragSources: [],
+      trace: [],
+      agentSkills: [],
+      agentObservability: {},
+      workingMemory: {},
+      webResult: null,
+      ...overrides,
+    }).body.mcpAnswer;
+  const documentAnswer = (value) => ({
+    ok: true,
+    value: { text: "Answer.", citations: [], abstained: false, ...value },
+  });
+  const contractAnswer = (verifiedCount, requiredCount) => ({
+    agentMode: "skill_chain",
+    ragResult: documentAnswer({ evidenceSummary: { verifiedCount, requiredCount } }),
+  });
+
+  // The document answer was a refusal.
+  assert.equal(webLine({ ragResult: documentAnswer({ abstained: true }) }), "Web search not used.");
+  // The finalizer removed every claim.
+  assert.equal(
+    webLine({ finalizer: { text: "I don't know.", abstained: true }, ragResult: documentAnswer() }),
+    "Web search not used."
+  );
+  // A contract answer that verified 4 of its 6 values ("证据不完整").
+  assert.equal(webLine(contractAnswer(4, 6)), "Web search not used.");
+  // The document step failed and no web search ran (a 502).
+  assert.equal(
+    webLine({ ragResult: { ok: false, error: Object.assign(new Error("Bad request."), { status: 400 }) } }),
+    "Web search not used."
+  );
+
+  // Complete answers keep the line: all 4 of 4 values, and the ordinary answer.
+  assert.equal(webLine(contractAnswer(4, 4)), "Web search not used: document evidence was sufficient.");
+  assert.equal(webLine({ ragResult: documentAnswer() }), "Web search not used: document evidence was sufficient.");
+});
+
 test("agent response builder reports failed document and web execution as 502", (t) => {
   const logged = [];
   t.mock.method(console, "error", (...args) => logged.push(args));

@@ -104,6 +104,40 @@
             "agentMode": "clarification",
             "answer": "Approve Web Search?",
             "approvalDenied": true,
+            "budget": {
+              "limits": {
+                "maxArxivPaperFetches": 1,
+                "maxCustomSkillCalls": 2,
+                "maxDocumentRagCalls": 2,
+                "maxResearchQuestions": 3,
+                "maxTraceSteps": 16,
+                "maxWebSearchCalls": 1
+              },
+              "run": {
+                "exhausted": null,
+                "limits": {
+                  "maxCostUsd": 0.5,
+                  "maxDurationMs": 300000,
+                  "maxTokens": 100000
+                },
+                "used": {
+                  "costUsd": 0,
+                  "durationMs": "<elapsed>",
+                  "modelCalls": 0,
+                  "tokens": 0,
+                  "unpricedModelCalls": 0
+                }
+              },
+              "traceTruncated": false,
+              "used": {
+                "arxivPaperFetches": 0,
+                "customSkillCalls": 0,
+                "documentRagCalls": 0,
+                "researchQuestions": 0,
+                "traceSteps": 2,
+                "webSearchCalls": 1
+              }
+            },
             "citationCount": 0,
             "deniedGateId": "approval:web.search:1.0.0:433dbdd4b4392a0c9311a2d747b9e271b64c02f566fe2d45650138357c6da52c",
             "ragAbstained": true,
@@ -465,6 +499,40 @@
         "agentMode": "clarification",
         "answer": "Approve Web Search?",
         "approvalDenied": true,
+        "budget": {
+          "limits": {
+            "maxArxivPaperFetches": 1,
+            "maxCustomSkillCalls": 2,
+            "maxDocumentRagCalls": 2,
+            "maxResearchQuestions": 3,
+            "maxTraceSteps": 16,
+            "maxWebSearchCalls": 1
+          },
+          "run": {
+            "exhausted": null,
+            "limits": {
+              "maxCostUsd": 0.5,
+              "maxDurationMs": 300000,
+              "maxTokens": 100000
+            },
+            "used": {
+              "costUsd": 0,
+              "durationMs": "<elapsed>",
+              "modelCalls": 0,
+              "tokens": 0,
+              "unpricedModelCalls": 0
+            }
+          },
+          "traceTruncated": false,
+          "used": {
+            "arxivPaperFetches": 0,
+            "customSkillCalls": 0,
+            "documentRagCalls": 0,
+            "researchQuestions": 0,
+            "traceSteps": 2,
+            "webSearchCalls": 1
+          }
+        },
         "citationCount": 0,
         "deniedGateId": "approval:web.search:1.0.0:433dbdd4b4392a0c9311a2d747b9e271b64c02f566fe2d45650138357c6da52c",
         "ragAbstained": true,

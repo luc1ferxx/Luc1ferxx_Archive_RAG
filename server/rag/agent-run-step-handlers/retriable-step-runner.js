@@ -1,4 +1,6 @@
 import { AGENT_RUN_STATUSES } from "../agent-runs.js";
+import { throwIfRequestCancelled } from "../request-deadline.js";
+import { resolveContractApproval } from "../contract-task-plan.js";
 import { AGENT_RUN_STEP_STATUSES } from "../agent-run-steps.js";
 import {
   fail,
@@ -27,6 +29,9 @@ const completeRunAfterStepFailure = async ({
     observations: runAfterStep?.observations ?? run.observations ?? [],
     result: {
       agentMode,
+      ...(run?.result?.agentTaskPlan ? {
+        agentTaskPlan: resolveContractApproval(run.result.agentTaskPlan, "blocked"),
+      } : {}),
       answer: "",
       error: serializeError(error, "Agent run step failed."),
       status,
@@ -39,8 +44,9 @@ const completeRunAfterStepFailure = async ({
 
 const buildCompletedRunResult = ({ citations = [], responseBody = {} } = {}) => ({
   agentMode: responseBody.agentMode,
+  ...(responseBody.agentTaskPlan ? { agentTaskPlan: responseBody.agentTaskPlan } : {}),
   answer: responseBody.agentAnswer,
-  citationCount: citations.length,
+  citationCount: responseBody.agentTaskPlan ? responseBody.ragSources.length : citations.length,
   ragAbstained: Boolean(responseBody.ragAbstained),
   status: 200,
 });
@@ -85,6 +91,7 @@ export const runRetriableStep = async ({
   let result;
 
   try {
+    throwIfRequestCancelled();
     result = await execute({
       accessScope,
       input,

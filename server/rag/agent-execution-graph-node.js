@@ -573,6 +573,7 @@ export const createExecutionGraphNodeContext = ({
   graph,
   graphResumeClaimId = undefined,
   onNodeSettled = noop,
+  deferUntilReplan = null,
   question,
   ragService,
   recordSkillResult = noop,
@@ -596,6 +597,7 @@ export const createExecutionGraphNodeContext = ({
     graph,
     graphResumeClaimId,
     onNodeSettled,
+    deferUntilReplan,
     question,
     ragService,
     recordSkillResult,
@@ -994,14 +996,22 @@ export const executeExecutionGraphNodeLaunch = async ({
  * executeExecutionGraphNodeLaunch. For a scheduler that has no reason to run
  * code between the two; a throw from the synchronous half becomes a rejection.
  */
-export const runExecutionGraphNode = async ({ context, control, nodeOutputs, state }) =>
-  executeExecutionGraphNodeLaunch({
+export const runExecutionGraphNode = async ({ context, control, nodeOutputs, state }) => {
+  // Leave the node pending, without opening a step, reporting a skip, or
+  // charging the caller. Its dependants will wait for the next invocation.
+  if (context.deferUntilReplan?.(state.node, nodeOutputs)) {
+    state.reason = "awaiting_evidence";
+    return;
+  }
+
+  return executeExecutionGraphNodeLaunch({
     context,
     control,
     launch: prepareExecutionGraphNodeLaunch({ context, nodeOutputs, state }),
     nodeOutputs,
     state,
   });
+};
 
 /**
  * The result of a graph rejected before any node ran: nothing ran, nothing

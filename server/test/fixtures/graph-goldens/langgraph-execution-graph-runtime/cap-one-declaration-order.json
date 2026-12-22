@@ -416,6 +416,23 @@
           "n_risk_review",
           "n_compare_documents"
         ],
+        "nodes": [
+          {
+            "dependsOn": [],
+            "nodeId": "n_timeline_review",
+            "skillId": "timeline_review"
+          },
+          {
+            "dependsOn": [],
+            "nodeId": "n_risk_review",
+            "skillId": "risk_review"
+          },
+          {
+            "dependsOn": [],
+            "nodeId": "n_compare_documents",
+            "skillId": "compare_documents"
+          }
+        ],
         "version": "v1"
       },
       "mode": "guarded",

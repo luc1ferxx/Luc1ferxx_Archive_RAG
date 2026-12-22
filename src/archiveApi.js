@@ -75,10 +75,6 @@ export const fetchTasks = async (type) => {
   return apiGet(`/tasks${query}`);
 };
 
-export const fetchTask = async (taskId) => {
-  return apiGet(`/tasks/${encodeURIComponent(taskId)}`);
-};
-
 export const requestTaskAction = async (taskId, action, payload = {}) => {
   return apiPost(
     `/tasks/${encodeURIComponent(taskId)}/actions/${encodeURIComponent(action)}`,
@@ -87,8 +83,12 @@ export const requestTaskAction = async (taskId, action, payload = {}) => {
   );
 };
 
-export const fetchAgentRun = async (runId) =>
-  apiGet(`/agent-runs/${encodeURIComponent(runId)}`);
+export const fetchAgentRuns = (signal) => apiGet("/agent-runs", { signal });
+
+export const fetchAgentRun = async (runId, signal) => {
+  const path = `/agent-runs/${encodeURIComponent(runId)}`;
+  return signal ? apiGet(path, { signal }) : apiGet(path);
+};
 
 export const requestAgentRunAction = async (runId, action, payload = {}) => {
   return apiPost(

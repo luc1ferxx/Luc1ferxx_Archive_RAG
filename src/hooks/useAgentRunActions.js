@@ -21,8 +21,22 @@ const buildAgentRunActionAnswer = (currentAnswer = {}, result = {}) => {
         ...currentAnswer,
       };
 
+  // A contract task answers with its plan's evidence rows, which hold no
+  // quote: the turn's own sources are the same documents, pages and ranks.
+  if (nextAnswer.agentTaskPlan && currentAnswer?.ragSources?.length) {
+    nextAnswer.ragSources = currentAnswer.ragSources;
+  }
+
+  // A decision may return only the run. Both projections must then replace
+  // the plan that was waiting for approval on the original turn.
+  const plan = run?.result?.agentTaskPlan;
+
   return {
     ...nextAnswer,
+    ...(plan && {
+      agentTaskPlan: plan,
+      agentObservability: { ...nextAnswer.agentObservability, taskPlan: plan },
+    }),
     agentRunRecovery: run?.recovery ?? nextAnswer.agentRunRecovery,
     agentRunStatus: run?.status ?? nextAnswer.agentRunStatus,
     agentRunSteps: run?.steps ?? nextAnswer.agentRunSteps,
@@ -55,6 +69,7 @@ const showRunAsServerHolds = async (
 export const useAgentRunActions = ({
   conversation,
   refreshAgentRunRecovery,
+  refreshTaskLog,
   setIsLoading,
   setSelectedSource,
   updateTurnByRunId,
@@ -100,17 +115,13 @@ export const useAgentRunActions = ({
           return;
         }
 
-        const updatedGates = result?.run?.approvalGates ?? [];
-        const updatedSteps = result?.run?.steps ?? [];
-
         updateTurnByRunId(runId, (currentTurn) => ({
           ...currentTurn,
           answer: {
-            ...currentTurn.answer,
+            ...buildAgentRunActionAnswer(currentTurn.answer, { run: result?.run }),
             agentAnswer: t("app.approvalDeniedAnswer"),
-            agentRunStatus: result?.run?.status ?? currentTurn.answer?.agentRunStatus,
-            agentRunSteps: updatedSteps,
-            approvalGates: updatedGates,
+            agentRunSteps: result?.run?.steps ?? [],
+            approvalGates: result?.run?.approvalGates ?? [],
             clarification: {
               ...(currentTurn.answer?.clarification ?? {}),
               needed: false,
@@ -138,14 +149,16 @@ export const useAgentRunActions = ({
         );
       } finally {
         // Whether the decision went through or not, the run may have joined
-        // or left the recovery list.
-        await refreshAgentRunRecovery();
+        // or left the recovery list, and an approved step may have created a
+        // to-do, which starts no task poll of its own.
+        await Promise.all([refreshAgentRunRecovery(), refreshTaskLog?.()]);
         setIsLoading(false);
       }
     },
     [
       conversation,
       refreshAgentRunRecovery,
+      refreshTaskLog,
       setIsLoading,
       setSelectedSource,
       updateTurnByRunId,
@@ -185,14 +198,15 @@ export const useAgentRunActions = ({
         await showRunAsServerHolds(runId, updateTurnByRunId);
       } finally {
         // A failed retry adds a failed step, which the recovery card's Retry
-        // must name next.
-        await refreshAgentRunRecovery();
+        // must name next; a retried Capability may have created a task.
+        await Promise.all([refreshAgentRunRecovery(), refreshTaskLog?.()]);
         setIsLoading(false);
       }
     },
     [
       conversation,
       refreshAgentRunRecovery,
+      refreshTaskLog,
       setIsLoading,
       setSelectedSource,
       updateTurnByRunId,
@@ -250,14 +264,16 @@ export const useAgentRunActions = ({
         message.error(backendMessage);
         await showRunAsServerHolds(resolvedRunId, updateTurnByRunId);
       } finally {
-        // As after a step retry: the card must name the run's new failed step.
-        await refreshAgentRunRecovery();
+        // As after a step retry: the card must name the run's new failed
+        // step, and the retried Capability may have created a task.
+        await Promise.all([refreshAgentRunRecovery(), refreshTaskLog?.()]);
         setIsLoading(false);
       }
     },
     [
       conversation,
       refreshAgentRunRecovery,
+      refreshTaskLog,
       setIsLoading,
       setSelectedSource,
       updateTurnByRunId,

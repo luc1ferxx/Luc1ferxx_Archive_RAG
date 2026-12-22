@@ -219,7 +219,8 @@
           "output": {
             "abstained": false,
             "citationCount": 1,
-            "text": "The agreement renews every 12 months. [Source 1]\nThe contract was signed in Paris. [Source 1]"
+            "text": "",
+            "verified": false
           },
           "parentStepId": "",
           "pausedAt": "",

@@ -1,3 +1,4 @@
+import { RUN_LEASE_TTL_MS, withAgentRunLease } from "./agent-run-lease.js";
 import { AGENT_RUN_STATUSES } from "./agent-runs.js";
 import {
   AGENT_RUN_STEP_KINDS,
@@ -166,7 +167,26 @@ export const createAgentRunRecoveryService = ({
   now = () => new Date().toISOString(),
   recordRecoveryTrace = recordRagTrace,
 } = {}) => ({
+  startLeaseRecovery({ mode, intervalMs = RUN_LEASE_TTL_MS } = {}) {
+    if (mode === "off" || !agentRunService?.withRunLease) return null;
+    let pending = false;
+    const timer = setInterval(async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        await this.recoverOnStartup({ expiredOnly: true, mode, reason: "execution_lease_expired" });
+      } catch (error) {
+        console.error("Agent lease recovery scan failed.", error);
+      } finally {
+        pending = false;
+      }
+    }, intervalMs);
+    timer.unref();
+    return { stop: () => clearInterval(timer) };
+  },
+
   async recoverOnStartup({
+    expiredOnly = false,
     mode = "manual",
     reason = "server_startup_recovery",
     statuses = [
@@ -203,6 +223,7 @@ export const createAgentRunRecoveryService = ({
     // The scan crosses tenants by nature; it runs as the owner role.
     const recoverableRuns = await runAsDatabaseSystem(() =>
       agentRunService.listRecoverableRuns({
+        expiredOnly,
         includeAccessScope: true,
         statuses,
       })
@@ -304,6 +325,7 @@ export const createAgentRunRecoveryService = ({
           await agentRunService.getRun?.({ accessScope, runId: run.runId })
         );
       } catch (error) {
+        if (error?.code === "AGENT_RUN_LEASE_LOST") throw error;
         await agentRunService.appendRunEvent?.({
           accessScope,
           runId: run.runId,
@@ -341,17 +363,17 @@ export const createAgentRunRecoveryService = ({
     };
 
     for (const listedRun of recoverableRuns.runs ?? []) {
-      // Each run is recovered acting for its own scope, so the row policies
-      // cover the replayed work exactly as they covered the original request.
-      await runWithDatabaseTenant(listedRun.accessScope ?? {}, async () => {
-        const accessScope = listedRun.accessScope ?? {};
+      const accessScope = listedRun.accessScope ?? {};
+      const recoverRun = async (leaseEpoch) => {
         const run =
           (await agentRunService.getRun?.({
             accessScope,
             runId: listedRun.runId,
           })) ?? listedRun;
 
-        if (hasManualRecoveryEvent(run)) {
+        // Already with an operator, unless it is running again: the approval
+        // or retry made after the mark was interrupted in its turn.
+        if (hasManualRecoveryEvent(run) && run.status !== AGENT_RUN_STATUSES.running) {
           skippedCount += 1;
           return;
         }
@@ -365,6 +387,12 @@ export const createAgentRunRecoveryService = ({
           runId: run.runId,
         });
         const removedGraphClaimId = getRemovedUnifiedGraphClaimId(loadedGraph?.checkpoint);
+        const claim = loadedGraph?.checkpoint?.resumeClaim;
+        // Only a lease-bound claim can be retired. Legacy claims have no
+        // evidence that their original owner has stopped.
+        const retiredClaimId = Number.isSafeInteger(claim?.leaseEpoch) &&
+          claim.leaseEpoch > 0 && claim.leaseEpoch < leaseEpoch &&
+          !hasSettledAfterResumeClaim(run) ? claim.claimId : null;
 
         if (recoveryMode === "auto") {
           if (isRemovedUnifiedGraphCheckpoint(loadedGraph?.checkpoint)) {
@@ -395,7 +423,7 @@ export const createAgentRunRecoveryService = ({
           }
 
           if (loadedGraph || hasExecutedGuardedGraph(run)) {
-            if (loadedGraph?.checkpoint?.resumeClaim) {
+            if (loadedGraph?.checkpoint?.resumeClaim && !retiredClaimId) {
               // A claimed graph may still be running in another worker. The
               // claim prevents a second replay, but it does not prove that the
               // owner crashed; changing the run to manual recovery here would
@@ -425,6 +453,7 @@ export const createAgentRunRecoveryService = ({
               const claim = await agentRunService.claimExecutionGraphResume({
                 accessScope,
                 checkpointDigest: loadedGraph.checkpoint.digest,
+                expectedPreviousClaimId: retiredClaimId,
                 runId: run.runId,
               });
 
@@ -445,6 +474,7 @@ export const createAgentRunRecoveryService = ({
 
             await markManualRecovery({
               accessScope,
+              expectedGraphResumeClaimId: retiredClaimId,
               fallbackReason: !reconciliation.ok
                 ? reconciliation.reason
                 : !hasResumableGraphContract(loadedGraph?.checkpoint)
@@ -473,18 +503,31 @@ export const createAgentRunRecoveryService = ({
 
         await markManualRecovery({
           accessScope,
-          expectedGraphResumeClaimId: removedGraphClaimId,
+          expectedGraphResumeClaimId: removedGraphClaimId ?? retiredClaimId,
           fallbackReason: reason,
           requestedMode: recoveryMode,
           run,
         });
-      });
+      };
+
+      // The scan may be stale. Acquire and re-read under this run's tenant,
+      // checking ownership again at every CAS, event and checkpoint write.
+      try {
+        await runWithDatabaseTenant(accessScope, () => withAgentRunLease(
+          agentRunService,
+          { accessScope, expiredOnly, recovery: true, runId: listedRun.runId },
+          recoverRun
+        ));
+      } catch (error) {
+        if (!["AGENT_RUN_LEASE_BUSY", "AGENT_RUN_LEASE_LOST"].includes(error?.code)) throw error;
+        skippedCount += 1;
+      }
     }
 
-    await recordRecoveryTrace?.({
+    if (!expiredOnly || recoverableRuns.runs?.length) await recordRecoveryTrace?.({
       traceType: "agent_run_recovery",
       timestamp: now(),
-      eventType: "startup_recovery_completed",
+      eventType: expiredOnly ? "expired_lease_recovery_completed" : "startup_recovery_completed",
       mode: recoveryMode,
       reason,
       recoverableRunCount: recoverableRuns.runs?.length ?? 0,

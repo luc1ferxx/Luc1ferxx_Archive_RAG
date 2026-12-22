@@ -188,6 +188,38 @@ test("LLM intent planner parses a provider-selected candidate id", async () => {
   }
 });
 
+test("LLM intent planner does not ask the model when the rules leave one candidate", async () => {
+  let modelCalls = 0;
+  // A model that is down: before, this call was made and recorded as a fallback.
+  configureOpenAIProvider({
+    completeText: async () => {
+      modelCalls += 1;
+      throw new Error("model down");
+    },
+  });
+
+  try {
+    const result = await createAgentIntentPlanResult({
+      docIds: ["contract-1"],
+      plannerAdapter: llmIntentPlannerAdapter,
+      question: "How long does the services agreement renew for?",
+    });
+
+    assert.deepEqual(result.planner.candidateIntentIds, ["document"]);
+    assert.equal(modelCalls, 0);
+    assert.equal(result.plan.mode, "document");
+    assert.equal(result.planner.requestedPlannerId, "llm");
+    assert.equal(result.planner.selectedPlannerId, "llm");
+    assert.equal(result.planner.status, "selected");
+    assert.equal(result.planner.fallback, false);
+    assert.equal(result.planner.fallbackReason, null);
+    // No policy: the execution planner still runs, and still shows a model outage.
+    assert.equal(result.planner.policy, undefined);
+  } finally {
+    resetOpenAIProvider();
+  }
+});
+
 test("LLM intent planner prompt treats task memory as planning-only context", () => {
   const prompt = buildIntentPlannerPrompt({
     candidates: buildIntentPlanCandidates({

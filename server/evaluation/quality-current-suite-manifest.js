@@ -1,4 +1,4 @@
-export const CURRENT_QUALITY_SUITE_MANIFEST_VERSION = "1.18.0";
+export const CURRENT_QUALITY_SUITE_MANIFEST_VERSION = "1.20.0";
 
 // The retrieval architecture every synthetic/feedback report must have run on.
 // It is checked against `summary.retrieval`, which the runner derives from the
@@ -881,10 +881,9 @@ const trajectoryResponseProjections = {
         "budget_limit",
         "clarification_gate",
       ],
-      unsupportedClaimTexts: [
-        "Remote work requires manager approval",
-        "Alice prefers 20 remote days",
-      ],
+      rejectedCitedClaim: true,
+      memoryClaimExposed: false,
+      redactedClaimCount: 2,
     },
     selectedSkills: skillIds("document_rag"),
     telemetry: {
@@ -1430,9 +1429,9 @@ const trajectoryResponseProjections = {
         {
           decision: "abstain",
           nodeIds: [],
-          reasonCode: "replan_limit_reached",
+          reasonCode: "replan_not_triggered",
           replanCount: 1,
-          trigger: "insufficient_evidence",
+          trigger: null,
         },
       ],
       replayContracts: [

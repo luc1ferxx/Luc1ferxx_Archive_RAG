@@ -855,6 +855,50 @@ test("every published port binds ARCHIVE_RAG_BIND_HOST, loopback by default", as
   assert.deepEqual(standalone.entries, ["127.0.0.1:8081:8081"]);
 });
 
+// The other half of the exposure: what the server itself listens on.
+// server.js binds 127.0.0.1 unless ARCHIVE_RAG_LISTEN_HOST names another
+// address (listen-host.test.mjs). Inside a container that reaches neither the
+// published port nor the other tiers (`http://agent:5001`), while every
+// health check, on 127.0.0.1, still passes. So the image sets 0.0.0.0, and
+// nothing Compose loads over the image's value may say otherwise: a service's
+// `environment`, or its env_file (server/.env, which starts as a copy of
+// server/.env.example; the demo's profile).
+test("the image listens on every interface, and nothing Compose loads over it says otherwise", async () => {
+  const [dockerfile, exampleEnv, demoProfile, compose, rerank, services, demo] = await Promise.all(
+    [
+      appDockerfilePath,
+      path.join(serverDirectory, ".env.example"),
+      demoProfilePath,
+      composePath,
+      rerankOverridePath,
+      servicesOverridePath,
+      demoOverridePath,
+    ].map(readText)
+  );
+  const variable = "ARCHIVE_RAG_LISTEN_HOST";
+  // After the last FROM: an ENV of the web build stage never reaches the container.
+  const imageHost = dockerfile
+    .slice(dockerfile.lastIndexOf("\nFROM "))
+    .match(/^\s+ARCHIVE_RAG_LISTEN_HOST=(\S+)(?: \\)?$/m)?.[1];
+
+  assert.equal(imageHost, "0.0.0.0", "the image's own listen host");
+
+  for (const [name, text] of [["server/.env.example", exampleEnv], ["deploy/demo/hardened.env", demoProfile]]) {
+    assert.equal(dotenv.parse(text)[variable], undefined, `${name} must leave ${variable} to the image`);
+  }
+
+  // server/.env reaches these services through env_file, and an address written
+  // there for a native start would win over the image's, so each pins its own.
+  for (const [text, serviceName] of [[compose, "app"], ...tierServiceNames.map((serviceName) => [services, serviceName])]) {
+    assert.equal(rawServiceEnvironment(text, serviceName)[variable], "0.0.0.0", `${serviceName} pins its listen host`);
+  }
+
+  // The overrides of `app` inherit that line; they must not replace it.
+  for (const [text, serviceName] of [[rerank, "app"], [demo, "app"]]) {
+    assert.equal(rawServiceEnvironment(text, serviceName)[variable] ?? "0.0.0.0", "0.0.0.0", `${serviceName} keeps it`);
+  }
+});
+
 test("the postgres password comes from POSTGRES_PASSWORD, and every database URL follows it", async () => {
   const [compose, override] = await Promise.all([readText(composePath), readText(servicesOverridePath)]);
   const passwordVariable = "${POSTGRES_PASSWORD:-postgres}";

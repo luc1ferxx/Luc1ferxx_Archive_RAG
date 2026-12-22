@@ -23,22 +23,6 @@
   overflow-wrap: anywhere;
 }
 
-.archive-preview-meta {
-  align-items: center;
-  padding: 12px;
-  border: 1px solid var(--archive-border-subtle);
-  border-radius: var(--archive-radius-md);
-  background: #f8fafc;
-}
-
-.archive-preview-excerpt {
-  margin: 0;
-  padding: 12px;
-  border: 1px solid var(--archive-border-subtle);
-  border-radius: var(--archive-radius-md);
-  background: #f8fafc;
-}
-
 .archive-preview-empty {
   align-content: center;
   min-height: 100%;
@@ -284,11 +268,6 @@
   box-shadow: var(--archive-shadow-composer);
 }
 
-.archive-composer-border .rb-star-border__beam {
-  filter: blur(3px);
-  opacity: 0.42;
-}
-
 .archive-composer-bar {
   display: grid;
   gap: 10px;
@@ -302,18 +281,8 @@
   backdrop-filter: blur(20px) saturate(120%);
 }
 
-.archive-composer-top {
-  align-items: center;
-}
-
-.archive-composer-summary,
 .archive-composer-controls {
   gap: 6px;
-}
-
-.archive-composer-meta {
-  font-size: 0.92rem;
-  overflow-wrap: anywhere;
 }
 
 .archive-search .ant-input-group-addon {
@@ -654,10 +623,6 @@
     padding-bottom: 2px;
   }
 
-  .archive-header-status {
-    justify-self: start;
-  }
-
   .archive-sidebar,
   .archive-preview-column {
     border-right: none;
@@ -693,11 +658,8 @@
   }
 
   .archive-main-header,
-  .archive-card-head,
-  .archive-preview-meta,
   .document-item,
   .archive-source-head,
-  .archive-composer-top,
   .archive-sidebar-title-row {
     flex-direction: column;
     align-items: flex-start;

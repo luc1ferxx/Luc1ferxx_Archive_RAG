@@ -256,6 +256,10 @@
     "replanCount": 2,
     "replans": [
       {
+        "beforeNodeIds": [
+          "compare",
+          "risk"
+        ],
         "decision": "applied",
         "errorCodes": [],
         "nodeIds": [
@@ -266,6 +270,7 @@
         "reason": null,
         "reasonCode": null,
         "replanCount": 1,
+        "strategy": "focused_evidence",
         "trigger": "insufficient_evidence"
       },
       {
@@ -422,6 +427,23 @@
           "risk",
           "timeline"
         ],
+        "nodes": [
+          {
+            "dependsOn": [],
+            "nodeId": "compare",
+            "skillId": "compare_documents"
+          },
+          {
+            "dependsOn": [],
+            "nodeId": "risk",
+            "skillId": "risk_review"
+          },
+          {
+            "dependsOn": [],
+            "nodeId": "timeline",
+            "skillId": "extract_timeline"
+          }
+        ],
         "version": "v1"
       },
       "mode": "guarded",
@@ -486,6 +508,10 @@
       },
       "replans": [
         {
+          "beforeNodeIds": [
+            "compare",
+            "risk"
+          ],
           "decision": "applied",
           "errorCodes": [],
           "nodeIds": [
@@ -496,6 +522,7 @@
           "reason": null,
           "reasonCode": null,
           "replanCount": 1,
+          "strategy": "focused_evidence",
           "trigger": "insufficient_evidence"
         },
         {
@@ -855,12 +882,35 @@
         "question": "Compare these contracts and flag the risks.",
         "replaySafe": true,
         "retrievalPlan": {
+          "intent": "comparison",
+          "phase": "follow_up",
+          "retrievalOptions": {
+            "profile": "comparison",
+            "queryCount": 3,
+            "topK": 8,
+            "topKPerDoc": 4
+          },
           "retrievalQueries": [
             {
               "id": "primary",
-              "query": "contract risks"
+              "label": "Original request",
+              "primary": true,
+              "query": "Compare these contracts and flag the risks."
+            },
+            {
+              "id": "follow-up-evidence",
+              "label": "Follow-up evidence repair",
+              "primary": false,
+              "query": "Find citation-backed evidence that fixes this issue: Find the missing source passages for Compare these contracts and flag the risks."
+            },
+            {
+              "id": "follow-up-source-check",
+              "label": "Follow-up source support",
+              "primary": false,
+              "query": "Find source excerpts that directly support the final answer for: Compare these contracts and flag the risks."
             }
-          ]
+          ],
+          "source": "agent-query-planner"
         },
         "sessionId": "session-1",
         "skillId": "extract_timeline",
@@ -1029,12 +1079,35 @@
         "question": "Compare these contracts and flag the risks.",
         "replaySafe": true,
         "retrievalPlan": {
+          "intent": "comparison",
+          "phase": "follow_up",
+          "retrievalOptions": {
+            "profile": "comparison",
+            "queryCount": 3,
+            "topK": 8,
+            "topKPerDoc": 4
+          },
           "retrievalQueries": [
             {
               "id": "primary",
-              "query": "contract risks"
+              "label": "Original request",
+              "primary": true,
+              "query": "Compare these contracts and flag the risks."
+            },
+            {
+              "id": "follow-up-evidence",
+              "label": "Follow-up evidence repair",
+              "primary": false,
+              "query": "Find citation-backed evidence that fixes this issue: Find the missing source passages for Compare these contracts and flag the risks."
+            },
+            {
+              "id": "follow-up-source-check",
+              "label": "Follow-up source support",
+              "primary": false,
+              "query": "Find source excerpts that directly support the final answer for: Compare these contracts and flag the risks."
             }
-          ]
+          ],
+          "source": "agent-query-planner"
         },
         "sessionId": "session-1",
         "skillId": "extract_timeline",

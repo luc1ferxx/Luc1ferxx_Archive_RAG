@@ -1,3 +1,8 @@
+import { canRetryCapabilityAttempt } from "./agent-run-step-replay-safety.js";
+import { assertContractTaskAuthorization } from "./contract-task-authorization.js";
+import { throwIfRequestCancelled } from "./request-deadline.js";
+import { resolveContractApproval } from "./contract-task-plan.js";
+import { createAgentRunLeaseScope, leaseLost, newRunLease } from "./agent-run-lease.js";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -489,9 +494,18 @@ const normalizePaginationParams = ({ limit, offset } = {}) => {
 };
 
 export const createInMemoryAgentRunStore = ({
+  leaseClock = Date.now,
   now = () => new Date().toISOString(),
 } = {}) => {
   const runs = new Map();
+  const leases = new Map();
+  const owns = (current, lease) =>
+    Boolean(lease?.owner && current?.owner === lease.owner &&
+      current.epoch === lease.epoch && current.expiresAt > leaseClock());
+  const assertLease = (key, lease) => {
+    const current = leases.get(key);
+    if ((lease || current?.owner) && !owns(current, lease)) throw leaseLost();
+  };
   const eventsByRunKey = new Map();
   const approvalSnapshotsByRunKey = new Map();
 
@@ -538,6 +552,35 @@ export const createInMemoryAgentRunStore = ({
       return true;
     },
 
+    acquireLease({ accessScope, runId, ttlMs, expiredOnly = false, recovery = false }) {
+      const key = buildRunKey({ accessScope, runId });
+      const run = runs.get(key);
+      const current = leases.get(key);
+      const time = leaseClock();
+      if (!run || (recovery && TERMINAL_AGENT_RUN_STATUSES.has(run.status)) ||
+          (current?.owner && current.expiresAt > time) || (expiredOnly && !current?.owner)) {
+        return null;
+      }
+      const lease = newRunLease(ttlMs, (current?.epoch ?? 0) + 1);
+      leases.set(key, { ...lease, expiresAt: time + ttlMs });
+      return lease;
+    },
+
+    renewLease({ accessScope, runId, lease }) {
+      const current = leases.get(buildRunKey({ accessScope, runId }));
+      if (!owns(current, lease)) return false;
+      current.expiresAt = leaseClock() + lease.ttlMs;
+      return true;
+    },
+
+    releaseLease({ accessScope, runId, lease, keepIfRunning = false }) {
+      const key = buildRunKey({ accessScope, runId });
+      if (!owns(leases.get(key), lease) ||
+          (keepIfRunning && runs.get(key)?.status === AGENT_RUN_STATUSES.running)) return false;
+      leases.set(key, { epoch: lease.epoch });
+      return true;
+    },
+
     countTenantRecords(selector) {
       return summarizeTenantRecords(this.listTenantRecords(selector), TENANT_TABLES);
     },
@@ -566,12 +609,13 @@ export const createInMemoryAgentRunStore = ({
         eventsByRunKey.delete(runKey);
         approvalSnapshotsByRunKey.delete(runKey);
         runs.delete(runKey);
+        leases.delete(runKey);
       }
 
       return deleted;
     },
 
-    create({ accessScope = {}, run } = {}) {
+    create({ accessScope = {}, lease = null, run } = {}) {
       const normalizedRun = normalizeAgentRun(run);
 
       if (!normalizedRun) {
@@ -600,6 +644,7 @@ export const createInMemoryAgentRunStore = ({
         });
       }
 
+      if (lease) leases.set(runKey, { ...lease, expiresAt: leaseClock() + lease.ttlMs });
       runs.set(runKey, storedRun);
       eventsByRunKey.set(runKey, normalizeAgentRunEvents(normalizedRun.events));
       approvalSnapshotsByRunKey.set(runKey, new Map());
@@ -610,13 +655,14 @@ export const createInMemoryAgentRunStore = ({
       };
     },
 
-    async createWithEvent({ accessScope = {}, event, run } = {}) {
+    async createWithEvent({ accessScope = {}, event, lease = null, run } = {}) {
       if (!normalizeAgentRunEvent(event)) {
         throw new Error("Agent run event requires a type.");
       }
 
       const createdRun = await this.create({
         accessScope,
+        lease,
         run,
       });
       const runKey = buildRunKey({
@@ -628,6 +674,7 @@ export const createInMemoryAgentRunStore = ({
         const storedEvent = await this.appendEvent({
           accessScope,
           event,
+          lease,
           runId: createdRun.runId,
         });
 
@@ -636,6 +683,7 @@ export const createInMemoryAgentRunStore = ({
         }
       } catch (error) {
         runs.delete(runKey);
+        leases.delete(runKey);
         eventsByRunKey.delete(runKey);
         approvalSnapshotsByRunKey.delete(runKey);
         throw error;
@@ -746,6 +794,7 @@ export const createInMemoryAgentRunStore = ({
     },
 
     listRecoverable({
+      expiredOnly = false,
       statuses = [
         AGENT_RUN_STATUSES.running,
         AGENT_RUN_STATUSES.waitingForUser,
@@ -757,6 +806,11 @@ export const createInMemoryAgentRunStore = ({
 
       return [...runs.values()]
         .filter((run) => normalizedStatuses.has(run.status))
+        .filter((run) => {
+          if (!expiredOnly) return true;
+          const lease = leases.get(buildRunKey(run));
+          return lease?.owner && lease.expiresAt <= leaseClock();
+        })
         .sort((left, right) =>
           String(left.updatedAt).localeCompare(String(right.updatedAt))
         );
@@ -788,6 +842,7 @@ export const createInMemoryAgentRunStore = ({
       for (const runKey of expiredKeys) {
         deletedEvents += getRunEvents(runKey).length;
         runs.delete(runKey);
+        leases.delete(runKey);
         eventsByRunKey.delete(runKey);
         approvalSnapshotsByRunKey.delete(runKey);
       }
@@ -798,6 +853,7 @@ export const createInMemoryAgentRunStore = ({
     update({
       accessScope = {},
       expectedRevision,
+      lease = null,
       runId,
       patch = {},
     } = {}) {
@@ -810,6 +866,7 @@ export const createInMemoryAgentRunStore = ({
         return null;
       }
 
+      assertLease(buildRunKey({ accessScope, runId }), lease);
       const currentRevision = normalizeAgentRunRevision(existingRun.revision);
       const normalizedExpectedRevision = normalizeAgentRunRevision(
         expectedRevision
@@ -865,6 +922,7 @@ export const createInMemoryAgentRunStore = ({
       approvalSnapshots = [],
       event,
       expectedRevision,
+      lease = null,
       patch = {},
       runId,
     } = {}) {
@@ -887,6 +945,7 @@ export const createInMemoryAgentRunStore = ({
         const updateResult = this.update({
           accessScope,
           expectedRevision,
+          lease,
           patch,
           runId,
         });
@@ -905,6 +964,7 @@ export const createInMemoryAgentRunStore = ({
         });
         const eventResult = this.appendEvent({
           accessScope,
+          lease,
           event,
           runId,
         });
@@ -943,7 +1003,7 @@ export const createInMemoryAgentRunStore = ({
       }
     },
 
-    appendEvent({ accessScope = {}, event, runId } = {}) {
+    appendEvent({ accessScope = {}, event, lease = null, runId } = {}) {
       const existingRun = this.get({
         accessScope,
         runId,
@@ -957,6 +1017,7 @@ export const createInMemoryAgentRunStore = ({
         accessScope,
         runId,
       });
+      assertLease(runKey, lease);
       const events = getRunEvents(runKey);
       const timestamp = now();
       const storedEvent = normalizeAgentRunEvent({
@@ -1319,7 +1380,10 @@ const assertExecutionGraphRunOwner = ({ expectedResumeClaimId = null, run } = {}
   }
 
   if (
-    isRunMarkedForManualRecovery(run) ||
+    // The operator's mark fences a graph that can still execute. A settled one
+    // has nothing left to fence: a gate approved after the mark ends its run.
+    (isRunMarkedForManualRecovery(run) &&
+      !SETTLED_EXECUTION_GRAPH_CHECKPOINT_PHASES.has(checkpoint.phase)) ||
     !isExecutionGraphCheckpointIntact(checkpoint) ||
     normalizeText(checkpoint.resumeClaim?.claimId) !==
       normalizeText(expectedResumeClaimId)
@@ -1470,7 +1534,12 @@ const readRunFromCursor = ({ accessScope, runCursor, runId } = {}) =>
 
 export const createAgentRunService = ({
   agentRunStore = createInMemoryAgentRunStore(),
+  executionLeases = false,
+  leaseTtlMs,
 } = {}) => {
+  const leases = executionLeases
+    ? createAgentRunLeaseScope({ store: agentRunStore, ttlMs: leaseTtlMs })
+    : null;
   // Decide a mutation against one stored run snapshot. Returns null when the
   // mutation declines (no-op); throws when the decision rejects it.
   const decideRunMutation = async ({
@@ -1564,6 +1633,7 @@ export const createAgentRunService = ({
 
     const updateOptions = {
       accessScope,
+      lease: leases?.forWrite({ accessScope, runId }),
       // The store merges the patch onto this exact snapshot instead of
       // reading the row again; the revision CAS still guards the write.
       baseRun: existingRun,
@@ -1589,6 +1659,7 @@ export const createAgentRunService = ({
     if (updatedRun && mutation.event && !agentRunStore.updateWithEvent) {
       await agentRunStore.appendEvent?.({
         accessScope,
+        lease: leases?.forWrite({ accessScope, runId }),
         event: mutation.event,
         runId,
       });
@@ -1754,6 +1825,8 @@ export const createAgentRunService = ({
   };
 
   return {
+  withRunLease: leases?.withRunLease,
+
   async initialize() {
     return agentRunStore.initialize?.() ?? true;
   },
@@ -1781,17 +1854,21 @@ export const createAgentRunService = ({
         status: initialStatus,
       },
     };
+    const lease = leases?.forCreation();
     const run = agentRunStore.createWithEvent
       ? await agentRunStore.createWithEvent({
           accessScope,
           event: creationEvent,
+          lease,
           run: runSnapshot,
         })
       : await agentRunStore.create({
           accessScope,
+          lease,
           run: runSnapshot,
         });
 
+    leases?.created({ accessScope, runId: run.runId }, lease);
     let storedRun = run;
 
     if (!agentRunStore.createWithEvent) {
@@ -1821,6 +1898,7 @@ export const createAgentRunService = ({
   } = {}) {
     return agentRunStore.appendEvent?.({
       accessScope,
+      lease: leases?.forWrite({ accessScope, runId }),
       runId,
       event: {
         type,
@@ -1878,8 +1956,11 @@ export const createAgentRunService = ({
 
         if (
           TERMINAL_AGENT_RUN_STATUSES.has(run.status) ||
-          isRunMarkedForManualRecovery(run) ||
-          toArray(run.events).some((event) => event.type === "manual_recovery_required") ||
+          // A mark parks its run as waiting. One that is running again was
+          // approved or retried since, so this interruption is a new one.
+          (run.status !== AGENT_RUN_STATUSES.running &&
+            (isRunMarkedForManualRecovery(run) ||
+              toArray(run.events).some((event) => event.type === "manual_recovery_required"))) ||
           (expectedClaimId
             ? normalizeText(checkpoint?.resumeClaim?.claimId) !== expectedClaimId
             : Boolean(checkpoint?.resumeClaim))
@@ -1946,9 +2027,11 @@ export const createAgentRunService = ({
   async claimExecutionGraphResume({
     accessScope = {},
     checkpointDigest,
+    expectedPreviousClaimId = null,
     runId,
   } = {}) {
     const claimId = randomUUID();
+    const lease = leases?.forWrite({ accessScope, runId });
     const mutation = await mutateStoredRun({
       accessScope,
       includeGraphCheckpoint: true,
@@ -1964,7 +2047,13 @@ export const createAgentRunService = ({
           previous.phase !== "running" ||
           previous.digest !== checkpointDigest ||
           !isExecutionGraphCheckpointIntact(previous) ||
-          previous.resumeClaim ||
+          (previous.resumeClaim && !(
+            expectedPreviousClaimId &&
+            previous.resumeClaim.claimId === expectedPreviousClaimId &&
+            Number.isSafeInteger(previous.resumeClaim.leaseEpoch) &&
+            previous.resumeClaim.leaseEpoch > 0 &&
+            previous.resumeClaim.leaseEpoch < lease?.epoch
+          )) ||
           toArray(run.steps).some(
             (step) =>
               step.type === GRAPH_NODE_STEP_TYPE &&
@@ -1982,6 +2071,7 @@ export const createAgentRunService = ({
         const checkpoint = updateExecutionGraphCheckpoint(previous, {
           resumeClaim: {
             claimId,
+            ...(lease ? { leaseEpoch: lease.epoch } : {}),
             claimedAt: new Date().toISOString(),
           },
         });
@@ -2548,6 +2638,7 @@ export const createAgentRunService = ({
     action,
     gateId = "",
     payload = {},
+    ragService,
     runId,
   } = {}) {
     const normalizedAction = normalizeAction(action);
@@ -2611,14 +2702,20 @@ export const createAgentRunService = ({
         });
 
         if (normalizedAction === AGENT_RUN_ACTIONS.approve) {
-          await resolveApprovalExecutionSnapshot({
+          const input = await resolveApprovalExecutionSnapshot({
             accessScope,
             agentRunStore,
             gate: pendingGate,
             runId,
           });
+          await assertContractTaskAuthorization({
+            accessScope, capabilityId: pendingGate.capabilityId, input, ragService, run: existingRun,
+          });
         }
 
+        // A slow snapshot or document read may have spent the request's
+        // remaining budget. Leave the gate pending until a live decision.
+        throwIfRequestCancelled();
         const updateResult = updateApprovalGatesForAction({
           action: normalizedAction,
           gateId: normalizedGateId,
@@ -2651,6 +2748,12 @@ export const createAgentRunService = ({
               }
             : {};
 
+        const taskPlan = resolveContractApproval(existingRun.result?.agentTaskPlan,
+          normalizedAction === AGENT_RUN_ACTIONS.approve ? "pending" : "skipped");
+        if (taskPlan) {
+          resultPatch.agentTaskPlan = taskPlan;
+          resultPatch.answer = taskPlan.goals.map(g => g.summary).join("\n");
+        }
         return {
           event: {
             type:
@@ -3021,6 +3124,15 @@ export const createAgentRunService = ({
           throw error;
         }
 
+        // Recheck inside the revision-guarded mutation, including after a
+        // concurrent retry has finished between handler preparation and CAS.
+        const step = existingRun.steps.find((candidate) => candidate.id === stepId);
+        if (!canRetryCapabilityAttempt(existingRun, step)) {
+          const error = new Error("This capability attempt is no longer eligible for retry.");
+          error.status = 409;
+          throw error;
+        }
+
         const retryResult = queueAgentRunStepRetry({
           stepId,
           steps: existingRun.steps,
@@ -3099,6 +3211,7 @@ export const createAgentRunService = ({
   },
 
   async listRecoverableRuns({
+    expiredOnly = false,
     includeAccessScope = false,
     statuses = [
       AGENT_RUN_STATUSES.running,
@@ -3119,6 +3232,7 @@ export const createAgentRunService = ({
     return {
       runs: toArray(
         await agentRunStore.listRecoverable?.({
+          expiredOnly,
           statuses,
         })
       ).map(stripRun),

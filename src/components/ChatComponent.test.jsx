@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { message } from "antd";
 import { vi } from "vitest";
@@ -12,13 +12,20 @@ vi.mock("react-speech-recognition", () => ({
     stopListening: vi.fn(),
   },
   useSpeechRecognition: () => ({
-    transcript: "",
+    browserSupportsSpeechRecognition: speech.supported,
+    transcript: speech.transcript,
     listening: false,
-    resetTranscript: vi.fn(),
+    resetTranscript: () => {
+      speech.transcript = "";
+    },
   }),
 }));
 
-const { speechConstructCount } = vi.hoisted(() => ({
+const { speak, speech, speechConstructCount } = vi.hoisted(() => ({
+  // As speak-tts without listeners: the promise of a spoken text never settles.
+  speak: vi.fn(() => new Promise(() => {})),
+  // What the microphone heard and whether the browser can listen; a test sets them.
+  speech: { supported: false, transcript: "" },
   speechConstructCount: { value: 0 },
 }));
 
@@ -26,7 +33,7 @@ vi.mock("speak-tts", () => {
   function MockSpeech() {
     speechConstructCount.value += 1;
     this.init = vi.fn().mockResolvedValue(undefined);
-    this.speak = vi.fn().mockResolvedValue(undefined);
+    this.speak = speak;
     this.cancel = vi.fn();
   }
   return { default: MockSpeech };
@@ -46,6 +53,9 @@ describe("ChatComponent", () => {
   beforeEach(() => {
     handleResp = vi.fn();
     setIsLoading = vi.fn();
+    speak.mockClear();
+    speech.supported = false;
+    speech.transcript = "";
     mockStreamChatAnswer = vi.fn().mockResolvedValue({
       agentAnswer: "Answer",
       ragAnswer: "Document answer",
@@ -53,18 +63,18 @@ describe("ChatComponent", () => {
     });
   });
 
-  const renderChat = (overrides = {}) =>
-    render(
-      <ChatComponent
-        docIds={["doc-1"]}
-        docLabel="1 document"
-        sessionId="session-1"
-        handleResp={handleResp}
-        isLoading={false}
-        setIsLoading={setIsLoading}
-        {...overrides}
-      />
-    );
+  const chat = (overrides = {}) => (
+    <ChatComponent
+      docIds={["doc-1"]}
+      docLabel="1 document"
+      sessionId="session-1"
+      handleResp={handleResp}
+      isLoading={false}
+      setIsLoading={setIsLoading}
+      {...overrides}
+    />
+  );
+  const renderChat = (overrides) => render(chat(overrides));
 
   test("shows progress and verified drafts while running, then hands over the final answer", async () => {
     let emit;
@@ -128,6 +138,112 @@ describe("ChatComponent", () => {
         expect.objectContaining({ agentAnswer: "Answer" })
       )
     );
+  });
+
+  test.each([{ sessionId: "session-2" }, { resetKey: 1 }])(
+    "cancels the old stream and discards its drafts and answer on %j",
+    async (change) => {
+      const request = Promise.withResolvers();
+      mockStreamChatAnswer.mockReturnValueOnce(request.promise);
+      const { rerender } = renderChat();
+      await userEvent.type(screen.getByRole("searchbox"), "First{enter}");
+      const { signal, onEvent } = mockStreamChatAnswer.mock.calls[0][0];
+      const emit = () => onEvent({ event: "answer_draft", data: { draft: { text: "Stale draft" } } });
+      act(emit);
+      expect(screen.getByText("Stale draft")).toBeInTheDocument();
+
+      rerender(
+        <ChatComponent
+          sessionId="session-1"
+          handleResp={handleResp}
+          setIsLoading={setIsLoading}
+          {...change}
+        />
+      );
+      expect(signal.aborted).toBe(true);
+      expect(setIsLoading).toHaveBeenLastCalledWith(false);
+      expect(screen.queryByTestId("live-answer")).not.toBeInTheDocument();
+      setIsLoading.mockClear();
+      await act(async () => {
+        emit();
+        request.resolve({ agentAnswer: "Stale" });
+      });
+      expect(screen.queryByTestId("live-answer")).not.toBeInTheDocument();
+      expect(handleResp).not.toHaveBeenCalled();
+      expect(setIsLoading).not.toHaveBeenCalled();
+    }
+  );
+
+  // The app hands the Home box and the workbench box one request.
+  const askOnHomeWithSharedRequest = async () => {
+    const request = Promise.withResolvers();
+    mockStreamChatAnswer.mockReturnValueOnce(request.promise);
+    const props = { chatRequestRef: { current: null }, showQuickActions: true };
+    const view = renderChat(props);
+    await userEvent.type(screen.getByRole("textbox"), "Asked on Home{enter}");
+
+    return { ...view, props, request, signal: mockStreamChatAnswer.mock.calls[0][0].signal };
+  };
+
+  test("leaves a shared request running when the box unmounts, so its answer still lands", async () => {
+    const { props, request, signal, unmount } = await askOnHomeWithSharedRequest();
+
+    // Opening the workbench removes the Home box.
+    unmount();
+    expect(signal.aborted).toBe(false);
+    await act(async () => {
+      request.resolve({ agentAnswer: "Late answer" });
+    });
+    expect(handleResp).toHaveBeenCalledWith("Asked on Home", { agentAnswer: "Late answer" });
+    expect(props.chatRequestRef.current).toBeNull();
+    expect(setIsLoading).toHaveBeenLastCalledWith(false);
+  });
+
+  test("still cancels a shared request when the box is reset (Home New)", async () => {
+    const { props, request, rerender, signal } = await askOnHomeWithSharedRequest();
+
+    rerender(chat({ ...props, resetKey: 1 }));
+    expect(signal.aborted).toBe(true);
+    expect(props.chatRequestRef.current).toBeNull();
+    await act(async () => {
+      request.resolve({ agentAnswer: "Stale" });
+    });
+    expect(handleResp).not.toHaveBeenCalled();
+  });
+
+  // Voice mode is the box's own: the workbench box that takes over has it off.
+  test.each([
+    [false, 1],
+    [true, 0],
+  ])(
+    "in voice mode a box reads its answer aloud, unless it was removed meanwhile (removed %j)",
+    async (removed, spokenTimes) => {
+      speech.supported = true;
+      const request = Promise.withResolvers();
+      mockStreamChatAnswer.mockReturnValueOnce(request.promise);
+      const { unmount } = renderChat({ chatRequestRef: { current: null }, showQuickActions: true });
+      await userEvent.click(screen.getByRole("button", { name: "chat.voiceMode" }));
+      await userEvent.type(screen.getByRole("textbox"), "Asked on Home{enter}");
+
+      if (removed) {
+        unmount();
+      }
+      await act(async () => {
+        request.resolve({ agentAnswer: "Late answer" });
+        // The box waits for the speech engine before it speaks.
+        await new Promise((resolve) => setTimeout(resolve));
+      });
+      expect(handleResp).toHaveBeenCalledWith("Asked on Home", { agentAnswer: "Late answer" });
+      expect(speak).toHaveBeenCalledTimes(spokenTimes);
+    }
+  );
+
+  test("hides the inactive retrieval switch without hiding other tools", async () => {
+    renderChat();
+    await userEvent.click(screen.getByRole("button", { name: "chat.composerTools" }));
+    expect(screen.queryByRole("button", { name: /chat.retrieval/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "chat.voiceMode" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "chat.attachDocuments" })).toBeInTheDocument();
   });
 
   test("ignores stream events from a request that has been superseded", async () => {
@@ -302,6 +418,73 @@ describe("ChatComponent", () => {
       expect(setIsLoading).toHaveBeenCalledWith(false)
     );
   });
+
+  test("on Home, Enter sends nothing while an answer is loading", async () => {
+    renderChat({ isLoading: true, showQuickActions: true });
+    const input = screen.getByRole("textbox");
+
+    await userEvent.type(input, "Second question{enter}");
+
+    expect(mockStreamChatAnswer).not.toHaveBeenCalled();
+    // As with the disabled send button, the text stays for after the answer.
+    expect(input).toHaveValue("Second question");
+  });
+
+  // Safari ends the composition before this keydown and marks it only by
+  // keyCode 229, which antd's own guard on the workbench box does not read.
+  test.each([
+    [{ showQuickActions: true }, { isComposing: true }],
+    [{ showQuickActions: true }, { keyCode: 229 }],
+    [{}, { keyCode: 229 }],
+  ])(
+    "Enter that confirms input-method text sends nothing (box %j, keydown %j)",
+    async (props, confirming) => {
+      renderChat(props);
+      const input = screen.getByRole(props.showQuickActions ? "textbox" : "searchbox");
+
+      fireEvent.change(input, { target: { value: "PDF" } });
+      fireEvent.keyDown(input, { key: "Enter", ...confirming });
+      fireEvent.keyUp(input, { key: "Enter" });
+      expect(mockStreamChatAnswer).not.toHaveBeenCalled();
+      expect(input).toHaveValue("PDF");
+
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(mockStreamChatAnswer).toHaveBeenCalledWith(
+        expect.objectContaining({ question: "PDF" })
+      );
+      await waitFor(() => expect(handleResp).toHaveBeenCalled());
+    }
+  );
+
+  test("a spoken question waits in the box for the running answer, like a typed one", async () => {
+    speech.transcript = "Spoken question";
+    const { rerender } = renderChat({ isLoading: true });
+    const input = screen.getByRole("searchbox");
+    expect(mockStreamChatAnswer).not.toHaveBeenCalled();
+    expect(input).toHaveValue("Spoken question");
+
+    // The end of the answer sends nothing by itself; Enter does.
+    rerender(chat({ isLoading: false }));
+    expect(mockStreamChatAnswer).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(mockStreamChatAnswer).toHaveBeenCalledWith(
+      expect.objectContaining({ question: "Spoken question" })
+    );
+    await waitFor(() => expect(handleResp).toHaveBeenCalled());
+  });
+
+  // Home New, or a removed document: the reset ends the loading too.
+  test.each([{ resetKey: 1 }, { sessionId: "session-2" }])(
+    "a reset drops a question spoken during the answer instead of asking it afterwards (%j)",
+    (change) => {
+      speech.transcript = "Spoken question";
+      const { rerender } = renderChat({ isLoading: true });
+
+      rerender(chat({ isLoading: false, ...change }));
+      expect(mockStreamChatAnswer).not.toHaveBeenCalled();
+      expect(screen.getByRole("searchbox")).toHaveValue("");
+    }
+  );
 
   test("shows a warning when voice mode is toggled in an unsupported browser", async () => {
     const warnSpy = vi.spyOn(message, "warning").mockImplementation(() => {});

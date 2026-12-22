@@ -11,6 +11,7 @@ export const searchPerDocumentCandidatesWithRoutes = async ({
   queryVector,
   queryText,
   docIds,
+  searchLimiter,
   topKPerDoc: requestedTopKPerDoc,
 }) => {
   const topKPerDoc =
@@ -24,6 +25,7 @@ export const searchPerDocumentCandidatesWithRoutes = async ({
     queryVector,
     queryText,
     docIds,
+    searchLimiter,
     topKPerDoc: candidateKPerDoc,
   });
 

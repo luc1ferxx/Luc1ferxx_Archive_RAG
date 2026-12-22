@@ -132,6 +132,23 @@ const describeSpace = (space) => ({
   queryPrefix: space.queryPrefix ?? "",
 });
 
+// Preflight fixed-width spaces and check actual vectors with the same limit.
+// A width unknown before embedding is checked only once the vectors arrive.
+const assertEmbeddingSizes = (layout, maxBytes) => {
+  const limit = resolveLimit(maxBytes);
+  if (!limit) return;
+
+  let largest = 0;
+  for (const { count, width } of layout) {
+    if (Number.isSafeInteger(width) && width > 0) {
+      largest = Math.max(largest, count * width * Float32Array.BYTES_PER_ELEMENT);
+    }
+  }
+  if (largest > limit) {
+    throw createOutputTooLargeError(INGEST_STAGE_OUTPUTS.embeddings, largest, limit, { final: false });
+  }
+};
+
 /**
  * Embeddings as a 4-byte header length, a JSON header (spaces, widths, count)
  * and the vectors as little-endian float32 -- a quarter of their JSON size.
@@ -155,6 +172,7 @@ export const encodeEmbeddingsOutput = (
 
     return { count: vectors.length, space: describeSpace(space), vectors, width };
   });
+  assertEmbeddingSizes(layout, maxBytes);
   const header = Buffer.from(
     JSON.stringify({
       format: STAGE_OUTPUT_FORMAT_VERSION,
@@ -163,12 +181,6 @@ export const encodeEmbeddingsOutput = (
   );
   const valueCount = layout.reduce((total, entry) => total + entry.count * entry.width, 0);
   const size = HEADER_LENGTH_BYTES + header.byteLength + valueCount * 4;
-  const limit = resolveLimit(maxBytes);
-  const largest = layout.reduce((max, entry) => Math.max(max, entry.count * entry.width * 4), 0);
-
-  if (limit > 0 && largest > limit) {
-    throw createOutputTooLargeError(INGEST_STAGE_OUTPUTS.embeddings, largest, limit, { final: false });
-  }
 
   const buffer = Buffer.alloc(size);
   let offset = 0;
@@ -421,12 +433,17 @@ export const createIngestPipeline = ({
 
     async embed({ inputs }) {
       const { documents } = decodeJsonOutput(INGEST_STAGE_OUTPUTS.chunks, inputs[INGEST_STAGE_OUTPUTS.chunks]);
+      const maxBytes = resolveLimit(maxOutputBytes);
       const embedded = await embedChunks({
         documents,
         embedInSpace: resolveEmbedInSpace(),
+        validateSpaces: (spaces) => assertEmbeddingSizes(
+          spaces.map((space) => ({ count: documents.length, width: space.dimensions })),
+          maxBytes
+        ),
       });
 
-      return { output: encodeEmbeddingsOutput(embedded, { maxBytes: maxOutputBytes }) };
+      return { output: encodeEmbeddingsOutput(embedded, { maxBytes }) };
     },
 
     /**

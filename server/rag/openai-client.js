@@ -86,7 +86,8 @@ export const parseRetryAfterMs = (headers, now = Date.now()) => {
   return Number.isFinite(date) ? Math.max(0, date - now) : null;
 };
 
-// Tagged like a socket timeout so the retry policy treats it as transient.
+// Tagged like a socket timeout so the retry policy treats it as transient
+// (withRetry in openai.js sends it again only inside its 60 s budget).
 const toTimeoutError = (cause, timeoutMs) => {
   if (cause?.name !== "TimeoutError") {
     return cause;

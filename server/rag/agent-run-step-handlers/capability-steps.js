@@ -1,6 +1,9 @@
 import { AGENT_RUN_STEP_KINDS, AGENT_RUN_STEP_STATUSES } from "../agent-run-steps.js";
 import { CAPABILITY_IDS } from "../capabilities/index.js";
 import { buildCapabilityArtifactIdempotencyKey } from "../capabilities/artifacts.js";
+import { assertContractTaskAuthorization } from "../contract-task-authorization.js";
+import { throwIfRequestCancelled } from "../request-deadline.js";
+import { resolveContractApproval } from "../contract-task-plan.js";
 import { formatCapabilityAnswer } from "./capability-answers.js";
 import { runRetriableStep } from "./retriable-step-runner.js";
 import {
@@ -102,9 +105,15 @@ export const buildCapabilityResumeResponse = ({
   const agentMode = getCapabilityAgentMode(effectiveCapabilityId);
   const steps = run?.steps ?? [];
   const agentTrace = buildAgentTraceFromRunSteps(steps);
+  const taskPlan = resolveContractApproval(run?.result?.agentTaskPlan, "completed");
+  const sources = taskPlan?.evidence.filter(row => row.status === "verified")
+    .map(({ docId, fileName, pageNumber, sourceRank: rank }) => ({ docId, fileName, pageNumber, rank }))
+    .sort((a, b) => a.rank - b.rank) ?? answer.citations;
+  const text = taskPlan ? [...taskPlan.goals.map(g => g.summary), answer.text].join("\n") : answer.text;
 
   return {
-    agentAnswer: answer.text,
+    ...(taskPlan ? { agentTaskPlan: taskPlan } : {}),
+    agentAnswer: text,
     agentMode,
     agentRunId: run?.runId ?? null,
     agentRunStatus: run?.status ?? null,
@@ -113,6 +122,7 @@ export const buildCapabilityResumeResponse = ({
     agentTrace,
     agentObservability: {
       agentMode,
+      ...(taskPlan ? { taskPlan, budget: run.result.budget } : {}),
       approvalGates: run?.approvalGates ?? [],
       steps,
     },
@@ -130,12 +140,12 @@ export const buildCapabilityResumeResponse = ({
     },
     mcpAnswer: agentMode === "web" ? answer.text : "Web search not used.",
     ragAbstained: answer.abstained,
-    ragAnswer: answer.text,
+    ragAnswer: text,
     ragEvidenceSummary: null,
     ragGapPlan: null,
     ragMemoryApplied: false,
     ragResolvedQuestion: run?.goal ?? "",
-    ragSources: answer.citations,
+    ragSources: sources,
     researchBrief: null,
   };
 };
@@ -153,6 +163,7 @@ const executeCapabilityBackedStep = async ({
   capabilityRegistry,
   gate = {},
   input = {},
+  ragService,
   run,
   step,
 } = {}) => {
@@ -219,8 +230,12 @@ const executeCapabilityBackedStep = async ({
         run: runAfterStep,
         step,
       }),
-    execute: () =>
-      capabilityRegistry.execute(capabilityId, {
+    execute: async () => {
+      // Both an initial approval and a retry pass here. Check after the
+      // step-start CAS, so a refusal is durably settled as a failed step.
+      await assertContractTaskAuthorization({ accessScope, capabilityId, input, ragService, run });
+      throwIfRequestCancelled();
+      return capabilityRegistry.execute(capabilityId, {
         accessScope,
         approval,
         input,
@@ -232,7 +247,8 @@ const executeCapabilityBackedStep = async ({
             sourceRunId: run.runId,
           },
         },
-      }),
+      });
+    },
     getCitations: (result) => buildAnswer(result).citations,
     input,
     run,
@@ -273,6 +289,7 @@ export const createCapabilityCallStepHandler = () => ({
     agentRunService,
     capabilityRegistry,
     gate,
+    ragService,
     run,
     step,
   } = {}) {
@@ -321,6 +338,7 @@ export const createCapabilityCallStepHandler = () => ({
       capabilityRegistry,
       gate: execution.gate,
       input: execution.input,
+      ragService,
       run,
       step,
     });

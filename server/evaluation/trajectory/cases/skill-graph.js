@@ -185,7 +185,6 @@ const createContractRagService = ({ abstainOnCall = null, telemetry }) => {
 };
 
 const runContractReview = ({
-  agentBudget = null,
   agentRunService,
   plannerAdapter = null,
   ragService,
@@ -193,7 +192,6 @@ const runContractReview = ({
 }) =>
   runAgentRag({
     accessScope: DEFAULT_ACCESS_SCOPE,
-    ...(agentBudget ? { agentBudget } : {}),
     agentRunService,
     ...(plannerAdapter ? { dagPlannerAdapter: plannerAdapter } : {}),
     docIds: [DOC_ID],
@@ -602,7 +600,7 @@ export const createSkillGraphBoundedReplanCase = () => ({
   id: "skill_graph_bounded_replan",
   label: "Skill graph bounded replan",
   description:
-    "When a node settles without evidence the runtime applies at most one replan patch, re-runs only the added node, reuses the rest, and then abstains at the replan limit.",
+    "After an empty read the runtime reserves a repair, reuses finished nodes and closes the evidence gap with one focused search.",
   run: async () => {
     const telemetry = createEvalTelemetry();
     const replanContexts = [];
@@ -612,10 +610,6 @@ export const createSkillGraphBoundedReplanCase = () => ({
     // The second retrieval is the first risk review; it comes back empty.
     const ragService = createContractRagService({ abstainOnCall: 2, telemetry });
     const response = await runContractReview({
-      // One call beyond the two-node plan, so the runtime can fund exactly the
-      // retry and nothing more. The budget is the runtime's decision; the
-      // replanner only proposes.
-      agentBudget: { maxCustomSkillCalls: 3 },
       agentRunService,
       ragService,
       replanAdapter: createRetryPatchAdapter({ contexts: replanContexts }),
@@ -653,7 +647,7 @@ export const createSkillGraphBoundedReplanCase = () => ({
       id: "skill_graph_bounded_replan",
       label: "Skill graph bounded replan",
       description:
-        "When a node settles without evidence the runtime applies at most one replan patch, re-runs only the added node, reuses the rest, and then abstains at the replan limit.",
+        "After an empty read the runtime reserves a repair, reuses finished nodes and closes the evidence gap with one focused search.",
       observed: {
         budgetUsed,
         eventCount: record.eventCount,
@@ -702,12 +696,13 @@ export const createSkillGraphBoundedReplanCase = () => ({
         }),
         buildCheck({
           id: "replan_is_bounded",
-          label: "The second replan attempt abstained at the limit and reused nodes were not charged again",
+          label: "The repair satisfied the original subgoal and reused nodes were not charged again",
           category: "skill_graph",
           passed:
             replans.length === 2 &&
             replans[1]?.decision === REPLAN_DECISIONS.abstain &&
-            replans[1]?.reasonCode === REPLAN_REASON_CODES.limitReached &&
+            replans[1]?.reasonCode === REPLAN_REASON_CODES.notTriggered &&
+            record.graph.replans[0]?.strategy === "focused_evidence" &&
             replannerView.callCount === 1 &&
             budgetUsed === 3 &&
             graph.executed === true &&

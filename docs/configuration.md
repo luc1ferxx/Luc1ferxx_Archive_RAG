@@ -40,6 +40,7 @@ RAG_CHUNK_SIZE=900
 RAG_CHUNK_OVERLAP=180
 RAG_RETRIEVAL_TOP_K=10
 RAG_COMPARE_TOP_K_PER_DOC=3
+RAG_MAX_COMPARISON_SOURCES=8
 
 STARTUP_HEALTH_STRICT=false
 ```
@@ -65,6 +66,9 @@ STARTUP_HEALTH_STRICT=false
 | `SERPAPI_KEY` | 无 | Web answer 搜索所需；只跑文档 RAG 可先不配。没配时，批准的 Web 搜索以 409 失败，原因是 `Web search is not configured: SERPAPI_KEY is not set.`，不会让模型作答。 |
 | `OPENAI_EMBEDDING_MODEL` | `text-embedding-3-small` | 文档 chunk 与 query 的 embedding 模型。 |
 | `OPENAI_CHAT_MODEL` | `gpt-5` | 文档答案、对比答案、网页摘要使用的模型。 |
+| `OPENAI_PLANNER_MODEL` | 未设置 | 同一模型服务上的规划模型，未设置时复用回答模型。 |
+| `AGENT_FACT_FAST_PATH` | `true` | 仅有一个文档问答候选、明确的单文档事实题且无任务上下文或经验提示时，跳过意图和执行计划模型调用。 |
+| `AGENT_SEMANTIC_ROUTING` | `false` | LLM 模式下为弱匹配请求检索 Skill 正例和反例。启用后额外消耗嵌入调用，仅缓存静态样例向量。 |
 | `RAG_INJECTION_SCREEN` | `on` | 检索切块、上传文件名和网页结果进入 prompt 前，是否筛掉对 AI 说话的句子（`on` / `off`，无法识别的值按 `on` 处理）。`off` 只作为生产环境出现误判时的紧急开关；答案 prompt 里的不可信证据规则和输出链接守卫不受影响。见 `docs/agent-rag.md` 的“Prompt 注入防护”。 |
 | `RAG_CLAIM_JUDGE` | `llm` | 词法 claim 校验拒绝的 claim 是否交给 LLM 评审复核（`llm` / `off`）。2026-11-19 起默认 `llm`（[evaluation.md](evaluation.md)"语义核对"：QASPER 上和来源继承一起，agent 能答的题从 2/176 升到 39/176）；`off` 只用词法校验。只作用于文档问答的自检和 finalizer；评审只能把"无支持"改成"有支持"，不能反过来，引用错误、证据里没有的数字、对比答案都不送评审，评审失败则保留词法结论。每次检查最多多一次模型调用（只在有被词法拒绝、没有缓存结论的 claim 时），结论按 claim + 证据缓存。评审用的是同一个 chat 模型，还没有用人工标注的真实答案校准，见 [evaluation.md](evaluation.md)。 |
 | `RAG_STRUCTURED_OUTPUT_ENABLED` | `true` | intent / execution / DAG planner 调用是否发送按请求生成的 JSON Schema `response_format`（strict）。schema 由运行时白名单生成：可选 step、候选 intent、Skill 的 typed 输入输出和已授权文档都写成枚举，自由文本和数组都有长度上限。它只收窄模型能输出什么，validator 仍是最终裁决。仅当 OpenAI 兼容端点拒绝 `response_format` 时设为 `false`，此时回到纯 prompt JSON 和容错解析。 |
@@ -140,8 +144,8 @@ Web 界面只在用户点击文档列表里某份文档的“查找相关 arXiv 
 | --- | --- | --- |
 | `chat.default` | `chat` | `OPENAI_CHAT_MODEL` |
 | `embedding.default` | `embedding` | `OPENAI_EMBEDDING_MODEL` |
-| `planner.intent.default` | `intent_planner` | `OPENAI_CHAT_MODEL` |
-| `planner.execution.default` | `execution_planner` | `OPENAI_CHAT_MODEL` |
+| `planner.intent.default` | `intent_planner` | `OPENAI_PLANNER_MODEL` 或 `OPENAI_CHAT_MODEL` |
+| `planner.execution.default` | `execution_planner` | `OPENAI_PLANNER_MODEL` 或 `OPENAI_CHAT_MODEL` |
 
 每个 model contract 记录 stable model id、provider model name、capabilities、latency、pricing 和 workspace policy tags。Route resolution 支持 primary/fallback model，以及 workspace policy 的 allowed/blocked model/provider ids 和 required policy tags。后续接线多 provider 或 fallback 时，应复用这个 registry，而不是在 OpenAI、planner、embedding、rerank 模块各自解析一套模型配置。
 
@@ -436,7 +440,8 @@ pgvector 稀疏检索最多使用查询里前 64 个不同的词。
 | `RAG_CHUNK_SIZE` | `900` | Chunk 最大长度。 |
 | `RAG_CHUNK_OVERLAP` | `180` | Chunk overlap。 |
 | `RAG_RETRIEVAL_TOP_K` | `10` | QA 路径每个检索查询的召回数量；答案模型的上下文也按它补齐（门控放行的块全部在前，其余候选按检索顺序补到这个数；问题被拆成几个子查询时放行的块可能超过它，这时不再补）。2026-10-29 从 6 改为 10：QASPER dev 上证据进入候选 +0.080、进入模型上下文 +0.046（区间不含 0），200 题答案 F1 没有检出下降，作答时模型多读约 1,700 字符（输入 token 中位数 1,254 → 1,753）；不可回答题的门控拦截率 0.531 → 0.515。Agent `/chat` 的事实题（fact 意图）不带 topK，主检索、follow-up、自定义 Skill 调用和答案上下文都读这个值，和 rag 面一致（原来自带 4，见 evaluation.md 的“事实题检索条数对齐与跨语言检索”）；时间线、比较、分析意图按 `agent-query-planner.js` 的 `INTENT_OPTIONS` 自带 topK（9、8、10），不读它。门控拒答后补缺规划器的补充检索和 `research_brief` 的逐问子调用（`research_question`）也读这个值。见 evaluation.md 的“候选数 topK 6 → 8 / 10”。 |
-| `RAG_COMPARE_TOP_K_PER_DOC` | `3` | Compare 路径每份文档保留证据数。 |
+| `RAG_COMPARE_TOP_K_PER_DOC` | `3` | 每次对比查询为每份文档检索的候选数。Agent 计划可覆盖此值。 |
+| `RAG_MAX_COMPARISON_SOURCES` | `8` | 一次对比给回答模型的来源总数。每份文档至少占一个名额，超限会提示缩小范围。跨文档对比至少需要 2 个名额。Agent 另有 12 份文档的上限。 |
 | `RAG_QUERY_DECOMPOSITION_ENABLED` | `true` | 是否拆分复杂 evidence requirements。 |
 | `RAG_QUERY_DECOMPOSITION_MAX_REQUIREMENTS` | `4` | 单次最多拆分需求数。 |
 | `RAG_MIN_RELEVANCE_SCORE` | `0.32` | 置信度门控最低相关分。 |

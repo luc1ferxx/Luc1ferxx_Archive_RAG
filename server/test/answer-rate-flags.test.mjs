@@ -5,7 +5,9 @@ import {
   getClaimJudgeTemperature,
 } from "../rag/config.js";
 import { assessQaConfidence, computeQueryTermCoverage } from "../rag/confidence.js";
-import { evaluateClaimSupport } from "../rag/self-check/evaluate.js";
+import { evaluateClaimSupport, evaluateDocumentEvidence } from "../rag/self-check/evaluate.js";
+import { evaluateFinalAnswerEvidence } from "../rag/agent-answer-verification.js";
+import { publicDocumentAnswer } from "../rag/agent-document-evidence.js";
 import { splitAnswerStructure } from "../rag/self-check/claims.js";
 import { buildFollowUpQuestion } from "../rag/self-check/gaps.js";
 import { judgeClaimSupport, resetClaimJudgeCache } from "../rag/self-check/claim-judge.js";
@@ -247,16 +249,6 @@ test("with RAG_CLAIM_SOURCE_INHERITANCE an inherited label is checked like a wri
       [false, true]
     );
 
-    // A bare "Yes." is dropped as before rather than becoming a supported claim.
-    const yes = evaluateClaimSupport({
-      answerText: "Yes. Remote work requires manager approval before the first remote day [Source 1].",
-      citations: APPROVAL_CITATIONS,
-    });
-
-    assert.deepEqual(yes.claims.map((claim) => claim.text), [
-      "Remote work requires manager approval before the first remote day",
-    ]);
-
     // Labels never cross lines.
     assert.deepEqual(
       claimVerdicts(
@@ -298,6 +290,133 @@ test("with RAG_CLAIM_SOURCE_INHERITANCE an inherited label is checked like a wri
       [false, true]
     );
   });
+});
+
+test("a bare verdict cannot inherit a later citation or survive finalization", () => {
+  const supported = "Remote work requires manager approval before the first remote day";
+  for (const flag of ["true", "false"]) {
+    withFlags({ RAG_CLAIM_SOURCE_INHERITANCE: flag }, () => {
+      for (const prefix of ["It is not.", "They are not the same.", "Yes.", "No.", "是的。"]) {
+        const answerText = `${prefix} ${supported} [Source 1].`;
+        const result = finalizeGroundedAnswer({ answerText, citations: APPROVAL_CITATIONS });
+        const [verdict, evidence] = result.claimSupport.claims;
+        assert.equal(verdict.supported, false, prefix);
+        assert.deepEqual(verdict.sourceRanks, [], prefix);
+        assert.ok(!verdict.sourceRanksInherited, prefix);
+        assert.equal(evidence.supported, true, prefix);
+        assert.deepEqual(result.removedClaims, [prefix.slice(0, -1)], prefix);
+        assert.equal(result.text, `${supported}. [Source 1]`, prefix);
+      }
+    });
+  }
+});
+
+// The document check counted the verdict word as a failed claim, so
+// "Yes. <supported fact>" was refused and looked up again.
+const APPROVAL_FACT = "Remote work requires manager approval before the first remote day [Source 1].";
+
+const checkApprovalAnswer = (text) =>
+  evaluateDocumentEvidence({
+    docIds: ["doc-1"],
+    ragResult: { ok: true, value: { text, citations: APPROVAL_CITATIONS } },
+  });
+
+test("a bare verdict beside a supported fact does not fail the document check", () => {
+  for (const verdict of [
+    "Yes.",
+    "Yes [Source 1].",
+    "It does.",
+    "It is not.",
+    "They are not the same.",
+    "是的。",
+  ]) {
+    const check = checkApprovalAnswer(`${verdict} ${APPROVAL_FACT}`);
+
+    assert.equal(check.passed, true, verdict);
+    assert.equal(check.retryRecommended, false, verdict);
+    assert.deepEqual(check.gaps, [], verdict);
+    // Still counted as unsupported: the finalizer and a manual retry read it.
+    assert.equal(check.claimSupport.unsupportedClaimCount, 1, verdict);
+  }
+});
+
+test("a bare verdict still fails alone or beside an unsupported fact", () => {
+  for (const text of [
+    "Yes.",
+    "Yes [Source 1].",
+    "Yes. The satellite stipend is 500 dollars [Source 1].",
+  ]) {
+    assert.equal(checkApprovalAnswer(text).passed, false, text);
+  }
+
+  // Beside a supported and an unsupported fact, only that fact is a gap.
+  const mixed = checkApprovalAnswer(
+    `Yes. ${APPROVAL_FACT} The satellite stipend is 500 dollars [Source 1].`
+  );
+
+  assert.deepEqual(mixed.reasons, ["1 answer claim lacks citation support."]);
+  assert.deepEqual(
+    mixed.gaps.map((gap) => gap.claim),
+    ["The satellite stipend is 500 dollars"]
+  );
+
+  // A section heading counts as supported in a final answer, but is no fact.
+  assert.equal(
+    evaluateFinalAnswerEvidence({
+      answerText: "Summary. Yes [Source 1].",
+      citations: APPROVAL_CITATIONS,
+      docIds: ["doc-1"],
+    }).passed,
+    false
+  );
+});
+
+test("a manual step retry refuses an answer that keeps an unverified verdict", () => {
+  // No finalizer runs after publicDocumentAnswer, so "Yes." would go out as written.
+  const refused = (text) => {
+    const value = { text, citations: APPROVAL_CITATIONS };
+
+    return publicDocumentAnswer(value, checkApprovalAnswer(text)) !== value;
+  };
+
+  assert.equal(refused(`Yes. ${APPROVAL_FACT}`), true);
+  assert.equal(refused(APPROVAL_FACT), false);
+});
+
+test("a bare verdict beside a fact the claim judge supports does not fail the document check", async () => {
+  // The default path (RAG_CLAIM_JUDGE=llm): a reworded fact passes only through the judge.
+  process.env.RAG_CLAIM_JUDGE = "llm";
+  resetClaimJudgeCache();
+  const citations = [cite({ excerpt: "Remote work needs a manager's sign-off before the first remote day." })];
+  const text = "Yes. Remote work requires manager approval. [Source 1]";
+  const asked = [];
+  const claimSupport = await judgeClaimSupport({
+    citations,
+    claimSupport: evaluateClaimSupport({ answerText: text, citations }),
+    complete: async (prompt) => {
+      asked.push(...prompt.match(/^Claim \d+ .*$/gm));
+      return { text: JSON.stringify({ verdicts: [{ claim: 1, reason: "ok", supported: true }] }) };
+    },
+  });
+  const check = evaluateDocumentEvidence({
+    claimSupport,
+    docIds: ["doc-1"],
+    ragResult: { ok: true, value: { text, citations } },
+  });
+
+  // The judge is asked about the fact only, never about the verdict.
+  assert.deepEqual(asked, ["Claim 1 (cites Source 1): Remote work requires manager approval"]);
+  assert.equal(check.passed, true);
+  assert.deepEqual(check.gaps, []);
+  resetClaimJudgeCache();
+});
+
+test("heading lines, rules and numbered references are not bare verdicts", () => {
+  const { claims } = splitAnswerStructure(
+    "## Summary\n---\n- Review document No. 12 and file No. A-25. [Source 1]"
+  );
+  assert.equal(claims.length, 1);
+  assert.match(claims[0].text, /document No\. 12 and file No\. A-25/);
 });
 
 test("splitAnswerStructure inherits only when asked", () => {

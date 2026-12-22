@@ -3,7 +3,7 @@
     "runId": "2026-04-21T20-11-33-312Z",
     "createdAt": "2026-04-21T20:13:44.597Z",
     "corpus": {
-      "path": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\synthetic-corpus-compare-hard.json",
+      "path": "<repo>\\server\\evaluation\\synthetic-corpus-compare-hard.json",
       "documents": 7,
       "cases": 8,
       "qaCases": 1,
@@ -43,8 +43,8 @@
       "docKey": "handbook_alpha",
       "docId": "0cdbfceb-cd42-492c-8bbf-57e07b1415e9",
       "fileName": "handbook-alpha.pdf",
-      "sourcePath": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\source\\handbook-alpha.pdf",
-      "mergedFilePath": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\merged\\handbook-alpha.pdf",
+      "sourcePath": "<repo>\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\source\\handbook-alpha.pdf",
+      "mergedFilePath": "<repo>\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\merged\\handbook-alpha.pdf",
       "pageCount": 2,
       "chunkCount": 2
     },
@@ -52,8 +52,8 @@
       "docKey": "handbook_beta",
       "docId": "bd8c114a-1172-4d89-bd21-076bc6588aae",
       "fileName": "handbook-beta.pdf",
-      "sourcePath": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\source\\handbook-beta.pdf",
-      "mergedFilePath": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\merged\\handbook-beta.pdf",
+      "sourcePath": "<repo>\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\source\\handbook-beta.pdf",
+      "mergedFilePath": "<repo>\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\merged\\handbook-beta.pdf",
       "pageCount": 2,
       "chunkCount": 2
     },
@@ -61,8 +61,8 @@
       "docKey": "handbook_gamma",
       "docId": "223a13c3-7560-4551-ba0d-4ded8a013af3",
       "fileName": "handbook-gamma.pdf",
-      "sourcePath": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\source\\handbook-gamma.pdf",
-      "mergedFilePath": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\merged\\handbook-gamma.pdf",
+      "sourcePath": "<repo>\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\source\\handbook-gamma.pdf",
+      "mergedFilePath": "<repo>\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\merged\\handbook-gamma.pdf",
       "pageCount": 2,
       "chunkCount": 2
     },
@@ -70,8 +70,8 @@
       "docKey": "handbook_eta",
       "docId": "9c4b340c-a958-4e97-88e8-d3f17d5f2e6d",
       "fileName": "handbook-eta.pdf",
-      "sourcePath": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\source\\handbook-eta.pdf",
-      "mergedFilePath": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\merged\\handbook-eta.pdf",
+      "sourcePath": "<repo>\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\source\\handbook-eta.pdf",
+      "mergedFilePath": "<repo>\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\merged\\handbook-eta.pdf",
       "pageCount": 2,
       "chunkCount": 2
     },
@@ -79,8 +79,8 @@
       "docKey": "handbook_delta",
       "docId": "4df7d349-74d7-4a84-bbcb-aa7e1c9f6dec",
       "fileName": "handbook-delta.pdf",
-      "sourcePath": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\source\\handbook-delta.pdf",
-      "mergedFilePath": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\merged\\handbook-delta.pdf",
+      "sourcePath": "<repo>\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\source\\handbook-delta.pdf",
+      "mergedFilePath": "<repo>\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\merged\\handbook-delta.pdf",
       "pageCount": 2,
       "chunkCount": 2
     },
@@ -88,8 +88,8 @@
       "docKey": "handbook_zeta",
       "docId": "a361cfda-e27a-4c87-8584-f70c8ad2d46e",
       "fileName": "handbook-zeta.pdf",
-      "sourcePath": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\source\\handbook-zeta.pdf",
-      "mergedFilePath": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\merged\\handbook-zeta.pdf",
+      "sourcePath": "<repo>\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\source\\handbook-zeta.pdf",
+      "mergedFilePath": "<repo>\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\merged\\handbook-zeta.pdf",
       "pageCount": 2,
       "chunkCount": 2
     },
@@ -97,8 +97,8 @@
       "docKey": "travel_manual",
       "docId": "ba2f8b8d-c634-45af-b0e2-903f031ae520",
       "fileName": "travel-manual.pdf",
-      "sourcePath": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\source\\travel-manual.pdf",
-      "mergedFilePath": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\merged\\travel-manual.pdf",
+      "sourcePath": "<repo>\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\source\\travel-manual.pdf",
+      "mergedFilePath": "<repo>\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\merged\\travel-manual.pdf",
       "pageCount": 2,
       "chunkCount": 2
     }
@@ -119,8 +119,8 @@
       "skippedBytesOnResume": 540,
       "resumedBytesUploaded": 568,
       "mergedMatchesOriginal": true,
-      "mergedFilePath": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\merged\\handbook-alpha.pdf",
-      "sourcePath": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\source\\handbook-alpha.pdf"
+      "mergedFilePath": "<repo>\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\merged\\handbook-alpha.pdf",
+      "sourcePath": "<repo>\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\source\\handbook-alpha.pdf"
     },
     {
       "fileName": "handbook-beta.pdf",
@@ -137,8 +137,8 @@
       "skippedBytesOnResume": 540,
       "resumedBytesUploaded": 568,
       "mergedMatchesOriginal": true,
-      "mergedFilePath": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\merged\\handbook-beta.pdf",
-      "sourcePath": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\source\\handbook-beta.pdf"
+      "mergedFilePath": "<repo>\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\merged\\handbook-beta.pdf",
+      "sourcePath": "<repo>\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\source\\handbook-beta.pdf"
     },
     {
       "fileName": "handbook-gamma.pdf",
@@ -155,8 +155,8 @@
       "skippedBytesOnResume": 540,
       "resumedBytesUploaded": 568,
       "mergedMatchesOriginal": true,
-      "mergedFilePath": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\merged\\handbook-gamma.pdf",
-      "sourcePath": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\source\\handbook-gamma.pdf"
+      "mergedFilePath": "<repo>\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\merged\\handbook-gamma.pdf",
+      "sourcePath": "<repo>\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\source\\handbook-gamma.pdf"
     },
     {
       "fileName": "handbook-eta.pdf",
@@ -173,8 +173,8 @@
       "skippedBytesOnResume": 540,
       "resumedBytesUploaded": 589,
       "mergedMatchesOriginal": true,
-      "mergedFilePath": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\merged\\handbook-eta.pdf",
-      "sourcePath": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\source\\handbook-eta.pdf"
+      "mergedFilePath": "<repo>\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\merged\\handbook-eta.pdf",
+      "sourcePath": "<repo>\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\source\\handbook-eta.pdf"
     },
     {
       "fileName": "handbook-delta.pdf",
@@ -191,8 +191,8 @@
       "skippedBytesOnResume": 540,
       "resumedBytesUploaded": 595,
       "mergedMatchesOriginal": true,
-      "mergedFilePath": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\merged\\handbook-delta.pdf",
-      "sourcePath": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\source\\handbook-delta.pdf"
+      "mergedFilePath": "<repo>\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\merged\\handbook-delta.pdf",
+      "sourcePath": "<repo>\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\source\\handbook-delta.pdf"
     },
     {
       "fileName": "handbook-zeta.pdf",
@@ -209,8 +209,8 @@
       "skippedBytesOnResume": 540,
       "resumedBytesUploaded": 569,
       "mergedMatchesOriginal": true,
-      "mergedFilePath": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\merged\\handbook-zeta.pdf",
-      "sourcePath": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\source\\handbook-zeta.pdf"
+      "mergedFilePath": "<repo>\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\merged\\handbook-zeta.pdf",
+      "sourcePath": "<repo>\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\source\\handbook-zeta.pdf"
     },
     {
       "fileName": "travel-manual.pdf",
@@ -227,8 +227,8 @@
       "skippedBytesOnResume": 540,
       "resumedBytesUploaded": 512,
       "mergedMatchesOriginal": true,
-      "mergedFilePath": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\merged\\travel-manual.pdf",
-      "sourcePath": "C:\\Users\\Jxx\\Desktop\\agentai\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\source\\travel-manual.pdf"
+      "mergedFilePath": "<repo>\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\merged\\travel-manual.pdf",
+      "sourcePath": "<repo>\\server\\evaluation\\generated\\2026-04-21T20-11-33-312Z\\source\\travel-manual.pdf"
     }
   ],
   "cases": [

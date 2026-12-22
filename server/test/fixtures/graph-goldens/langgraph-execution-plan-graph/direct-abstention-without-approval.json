@@ -260,9 +260,10 @@
                 "anchors": [],
                 "missingAnchors": [],
                 "phase": "primary",
+                "redacted": true,
                 "skillId": "document_rag",
                 "skillVersion": "1.0.0",
-                "text": "The documents do not say",
+                "text": "",
                 "tokenOverlap": 0
               }
             ],
@@ -492,7 +493,8 @@
             "output": {
               "abstained": true,
               "citationCount": 0,
-              "text": "The documents do not say."
+              "text": "",
+              "verified": false
             },
             "parentStepId": "",
             "pausedAt": "",
@@ -526,6 +528,7 @@
                     "misattributedCitationIdentities": [],
                     "missingAnchors": [],
                     "missingSourceRanks": [],
+                    "redacted": true,
                     "section": "",
                     "sectionId": null,
                     "sectionLabel": "",
@@ -533,7 +536,7 @@
                     "supported": false,
                     "supportedCitedDocIds": [],
                     "supportedSourceRanks": [],
-                    "text": "The documents do not say",
+                    "text": "[Unverified claim 1]",
                     "tokenOverlap": 0,
                     "verifiedSourceRanks": []
                   }
@@ -553,9 +556,10 @@
                   "type": "missing_citations"
                 },
                 {
-                  "claim": "The documents do not say",
+                  "claim": "[Unverified claim 1]",
                   "message": "Answer claim lacks citation support.",
                   "missingAnchors": [],
+                  "redacted": true,
                   "severity": "repairable",
                   "tokenOverlap": 0,
                   "type": "unsupported_claim"
@@ -917,7 +921,8 @@
             "output": {
               "abstained": true,
               "citationCount": 0,
-              "text": "The documents do not say."
+              "text": "",
+              "verified": false
             },
             "status": "completed",
             "summary": "Document RAG ran but reported insufficient evidence.",
@@ -938,6 +943,7 @@
                     "misattributedCitationIdentities": [],
                     "missingAnchors": [],
                     "missingSourceRanks": [],
+                    "redacted": true,
                     "section": "",
                     "sectionId": null,
                     "sectionLabel": "",
@@ -945,7 +951,7 @@
                     "supported": false,
                     "supportedCitedDocIds": [],
                     "supportedSourceRanks": [],
-                    "text": "The documents do not say",
+                    "text": "[Unverified claim 1]",
                     "tokenOverlap": 0,
                     "verifiedSourceRanks": []
                   }
@@ -965,9 +971,10 @@
                   "type": "missing_citations"
                 },
                 {
-                  "claim": "The documents do not say",
+                  "claim": "[Unverified claim 1]",
                   "message": "Answer claim lacks citation support.",
                   "missingAnchors": [],
+                  "redacted": true,
                   "severity": "repairable",
                   "tokenOverlap": 0,
                   "type": "unsupported_claim"
@@ -1092,9 +1099,10 @@
               "anchors": [],
               "missingAnchors": [],
               "phase": "primary",
+              "redacted": true,
               "skillId": "document_rag",
               "skillVersion": "1.0.0",
-              "text": "The documents do not say",
+              "text": "",
               "tokenOverlap": 0
             }
           ],
@@ -1300,6 +1308,40 @@
         "result": {
           "agentMode": "clarification",
           "answer": "Approve Web Search?",
+          "budget": {
+            "limits": {
+              "maxArxivPaperFetches": 1,
+              "maxCustomSkillCalls": 2,
+              "maxDocumentRagCalls": 2,
+              "maxResearchQuestions": 3,
+              "maxTraceSteps": 16,
+              "maxWebSearchCalls": 1
+            },
+            "run": {
+              "exhausted": null,
+              "limits": {
+                "maxCostUsd": 0.5,
+                "maxDurationMs": 300000,
+                "maxTokens": 100000
+              },
+              "used": {
+                "costUsd": 0,
+                "durationMs": "<elapsed>",
+                "modelCalls": 0,
+                "tokens": 0,
+                "unpricedModelCalls": 0
+              }
+            },
+            "traceTruncated": false,
+            "used": {
+              "arxivPaperFetches": 0,
+              "customSkillCalls": 0,
+              "documentRagCalls": 1,
+              "researchQuestions": 0,
+              "traceSteps": 5,
+              "webSearchCalls": 1
+            }
+          },
           "citationCount": 0,
           "ragAbstained": true,
           "status": 200
@@ -1526,7 +1568,8 @@
             "output": {
               "abstained": true,
               "citationCount": 0,
-              "text": "The documents do not say."
+              "text": "",
+              "verified": false
             },
             "parentStepId": "",
             "pausedAt": "",
@@ -1560,6 +1603,7 @@
                     "misattributedCitationIdentities": [],
                     "missingAnchors": [],
                     "missingSourceRanks": [],
+                    "redacted": true,
                     "section": "",
                     "sectionId": null,
                     "sectionLabel": "",
@@ -1567,7 +1611,7 @@
                     "supported": false,
                     "supportedCitedDocIds": [],
                     "supportedSourceRanks": [],
-                    "text": "The documents do not say",
+                    "text": "[Unverified claim 1]",
                     "tokenOverlap": 0,
                     "verifiedSourceRanks": []
                   }
@@ -1587,9 +1631,10 @@
                   "type": "missing_citations"
                 },
                 {
-                  "claim": "The documents do not say",
+                  "claim": "[Unverified claim 1]",
                   "message": "Answer claim lacks citation support.",
                   "missingAnchors": [],
+                  "redacted": true,
                   "severity": "repairable",
                   "tokenOverlap": 0,
                   "type": "unsupported_claim"

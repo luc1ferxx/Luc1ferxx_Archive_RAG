@@ -474,19 +474,31 @@ export const createAgentExecutionPlanResult = async ({
     planner: withRolloutMetadata(result.planner),
   });
 
-  if (!plannerAdapter || plannerAdapter === fallbackPlannerAdapter) {
+  if (plannerContext.plan?.contractTask) {
+    const executionPlan = validateAgentExecutionPlan({
+      accessScope, registry, selectedSkills,
+      executionPlan: plannerContext.plan.wantsAction ? ["document_rag", "workspace_action"] : ["document_rag"],
+    });
+    return attachRolloutMode({ executionPlan, planner: {
+      ...buildPlannerSelection({ executionPlan, requestedPlannerId, selectedPlannerId: "deterministic" }),
+      policy: "contract_dependencies",
+    } });
+  }
+  const fact = plannerAdapter?.fastPath && plannerContext.intentPolicy === "single_document_fact" &&
+    plannerContext.plan?.mode === "document";
+  if (fact || !plannerAdapter || plannerAdapter === fallbackPlannerAdapter) {
     const fallbackPlan = await createFallbackPlan();
     const { executionPlan } = fallbackPlan;
 
     return attachRolloutMode({
       executionPlan,
-      planner: buildPlannerSelection({
+      planner: { ...buildPlannerSelection({
         executionPlan,
         modelRoute: fallbackPlan.modelRoute,
         promptTemplate: fallbackPlan.promptTemplate,
-        requestedPlannerId: fallbackPlannerId,
+        requestedPlannerId: fact ? requestedPlannerId : fallbackPlannerId,
         selectedPlannerId: fallbackPlannerId,
-      }),
+      }), ...(fact ? { policy: plannerContext.intentPolicy } : {}) },
     });
   }
 

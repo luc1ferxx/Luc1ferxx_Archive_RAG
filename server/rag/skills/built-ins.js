@@ -134,6 +134,9 @@ export const buildWorkspaceActionSkillInput = ({
   const selectedDocIds = Array.isArray(docIds) ? docIds : [];
 
   if (capabilityId === CAPABILITY_IDS.taskCreate) {
+    if (plan.contractTask && plan.taskDraft) {
+      return { capabilityId, input: { title: plan.taskDraft.title, description: plan.taskDraft.description } };
+    }
     const title = normalizeSentence(
       stripActionCommand(normalizedQuestion, capabilityId),
       "Follow up"
@@ -338,8 +341,10 @@ const createDocumentRagSkill = () => ({
     userId,
     accessScope,
     retrievalPlan,
+    evidenceOnly = false,
   }) => {
     const value = await ragService.chat(docIds, question, {
+      ...(evidenceOnly ? { evidenceOnly: true } : {}),
       sessionId,
       userId,
       includeRetrievedContexts: true,
@@ -450,7 +455,12 @@ const createWorkspaceActionSkill = () => ({
       actionInput.capabilityId,
       {
         accessScope,
-        input: actionInput.input,
+        // The policy hashes this private field together with the action,
+        // while the public preview and workspace-action trace omit it.
+        input: plan?.contractTask ? {
+          ...actionInput.input,
+          contractAuthorization: plan.taskDraft?.contractAuthorization ?? null,
+        } : actionInput.input,
       }
     );
   },

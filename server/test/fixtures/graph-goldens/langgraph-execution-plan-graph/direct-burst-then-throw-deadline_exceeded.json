@@ -203,7 +203,8 @@
             "output": {
               "abstained": false,
               "citationCount": 1,
-              "text": "Remote work requires manager approval. Employees also receive a 500 dollar stipend for home office equipment. [Source 1]"
+              "text": "",
+              "verified": false
             },
             "parentStepId": "",
             "pausedAt": "",

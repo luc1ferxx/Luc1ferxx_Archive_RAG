@@ -859,6 +859,41 @@ describe("App", () => {
     }
   );
 
+  test("after an approval the Run Center shows the to-do the approved step created", async () => {
+    const defaultGet = axios.get.getMockImplementation();
+    // Pending: the 5 s poll, which follows queued and running tasks, never asks for it.
+    const todo = { id: "task-1", label: "Review the contract clauses", status: "pending", type: "agent_action" };
+    let tasks = [];
+
+    axios.get.mockImplementation((url) =>
+      url.endsWith("/tasks") ? Promise.resolve({ data: { tasks } }) : defaultGet(url)
+    );
+    axios.post.mockImplementation((url) => {
+      if (!url.endsWith("/agent-runs/run-1/actions/approve")) {
+        return Promise.resolve({ data: {} });
+      }
+
+      tasks = [todo];
+
+      return Promise.resolve({
+        data: {
+          response: { ...DOCUMENT_ANSWER, agentAnswer: "The to-do was created.", agentRunId: "run-1" },
+          run: { approvalGates: [], runId: "run-1", status: "completed", steps: [] },
+        },
+      });
+    });
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Submit approval chat" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Mock approve" }));
+    expect(await screen.findByText("The to-do was created.")).toBeInTheDocument();
+
+    const runCenter = await openRunCenter();
+
+    expect(runCenter.getByText("1 active")).toBeInTheDocument();
+    expect(cardStatus(runCenter, todo.label)).toBe("Pending");
+  });
+
   test("the Run Center shows a finished answer whose run matches its trace as the trace has it", async () => {
     render(<App />);
 

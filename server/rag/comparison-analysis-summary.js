@@ -1,5 +1,7 @@
 import { analyzeComparison } from "./comparison-engine.js";
+import { buildComparisonCoverage } from "./comparison-coverage.js";
 import { alignComparisonEvidence } from "./evidence-aligner.js";
+import { buildEvidenceRequirements } from "./query-decomposer.js";
 
 const buildComparisonPairSummary = (pair = {}) => ({
   leftDocId: pair.leftDocId ?? null,
@@ -50,6 +52,15 @@ export const buildComparisonAnalysisFromEvidence = ({
     perDocumentResults,
   });
   const analysis = analyzeComparison({ alignment });
+  // Agreement on the available excerpts does not establish agreement on
+  // every requested item. Recompute from the actual contexts on replay too.
+  const requirements = buildEvidenceRequirements({ query, mode: "compare" });
+  if (requirements.length > 1) {
+    analysis.requirementCoverage = buildComparisonCoverage({ requirements, resultsByDocument: perDocumentResults });
+    if (analysis.requirementCoverage.some(({ missingDocIds }) => missingDocIds.length)) {
+      analysis.shouldShortCircuitNoMaterialDifference = false;
+    }
+  }
 
   return {
     alignment,

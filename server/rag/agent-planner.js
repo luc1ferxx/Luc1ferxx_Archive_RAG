@@ -1,8 +1,13 @@
+import { getComparisonSourceBudget } from "./comparison-coverage.js";
+import { routeQuery } from "./query-router.js";
+import { contractTaskClarification } from "./contract-task-plan.js";
+
 export const SKILL_CHAIN_MODE = "skill_chain";
 
 const MAX_CLARIFICATION_DOCUMENTS = 12;
 
-export const buildPreExecutionClarification = ({ plan, docIds = [] } = {}) => {
+export const buildPreExecutionClarification = ({ plan, docIds = [], question = "" } = {}) => {
+  if (plan.contractTask) return contractTaskClarification(plan.contractTask, docIds);
   if (plan.wantsCompareDocuments && docIds.length < 2) {
     return {
       reason: "comparison_requires_multiple_documents",
@@ -26,6 +31,18 @@ export const buildPreExecutionClarification = ({ plan, docIds = [] } = {}) => {
         selectedDocumentCount: 0,
         requiredDocumentCount: 1,
       },
+    };
+  }
+
+  const comparing = plan.wantsCompareDocuments ||
+    (plan.requiresDocuments && routeQuery({ query: question, docIds }).mode === "compare");
+  const budget = comparing ? getComparisonSourceBudget(docIds) : null;
+  if (budget?.exceeded && budget.limit <= MAX_CLARIFICATION_DOCUMENTS) {
+    return {
+      reason: "too_many_documents",
+      summary: "The comparison needs at least one source per document.",
+      question: budget.reason,
+      detail: { selectedDocumentCount: budget.required, maxDocumentCount: budget.limit },
     };
   }
 

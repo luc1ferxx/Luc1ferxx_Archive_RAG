@@ -447,11 +447,9 @@ test("a sentence the claim check does not support is never drafted, and the stre
     assert.ok(SUPPORTED_SENTENCES.includes(text), text);
     assert.notEqual(text, UNSUPPORTED_SENTENCE);
   }
-  // The unsupported claim is reported, never streamed.
-  assert.ok(
-    !stream.text.includes("signed in Paris") || stream.frames.at(-2).event === "result",
-    "the unsupported sentence can only appear in the final result's own fields"
-  );
+  // The failure is still reported, but the rejected text is never public.
+  assert.doesNotMatch(stream.text, /signed in Paris/);
+  assert.doesNotMatch(JSON.stringify(stream.runs), /signed in Paris/);
   assert.deepStrictEqual(stream.frames.map((frame) => frame.event).slice(-2), ["result", "done"]);
 });
 

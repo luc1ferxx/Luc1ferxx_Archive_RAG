@@ -385,7 +385,7 @@ const TraceClaimSupport = ({ claimSupport, t }) => {
 
 // Fields the step's row already shows (its kind, attempt and status) and the
 // ids and hashes only the server reads.
-const HIDDEN_DETAIL_KEY = /^(kind|attempt|traceStatus)$|(Id|Hash)$/;
+const HIDDEN_DETAIL_KEY = /^(kind|attempt|traceStatus)$|(Ids?|Hash)$/;
 
 const isCode = (value) => typeof value === "string" && /^[a-z]+(?:_[a-z]+)+$/.test(value);
 
@@ -397,7 +397,10 @@ const GenericTraceDetail = ({ detail, exclude = [], t }) => {
     .filter(([key]) => !excludedKeys.has(key) && !HIDDEN_DETAIL_KEY.test(key))
     .map(([key, value]) => ({
       label: translateCode("trace.field", key, t) ?? formatDetailLabel(key),
-      value: isCode(value) ? formatStatusLabel(value, t) : formatDetailValue(value, t),
+      // A status is a code even as one word ("partial").
+      value: isCode(value) || (key === "status" && typeof value === "string")
+        ? formatStatusLabel(value, t)
+        : formatDetailValue(value, t),
     }))
     .filter(({ value }) => value !== null);
 
@@ -541,7 +544,9 @@ const AgentTraceDetail = ({ step, t }) => {
     );
   }
 
-  if (step.type === "self_check") {
+  // The contract path records a goal as self_check and a repair as
+  // gap_analysis without these fields: its steps show their own fields below.
+  if (step.type === "self_check" && "passed" in detail) {
     return (
       <div className="archive-agent-detail">
         <div className="archive-agent-budget-grid">
@@ -575,7 +580,7 @@ const AgentTraceDetail = ({ step, t }) => {
     );
   }
 
-  if (step.type === "gap_analysis") {
+  if (step.type === "gap_analysis" && "gaps" in detail) {
     return (
       <div className="archive-agent-detail">
         <TraceDetailRows

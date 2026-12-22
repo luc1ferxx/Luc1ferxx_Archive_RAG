@@ -114,3 +114,16 @@ test("agent working memory records and resolves execution gaps by skill", () => 
   assert.equal(memory.workingMemory.resolvedGaps.length, 1);
   assert.equal(memory.workingMemory.resolvedGaps[0].resolvedPhase, "follow_up");
 });
+
+test("a bare verdict beside a supported fact is not an unsupported claim; alone it is", () => {
+  const verdict = { text: "Yes", supported: false, missingAnchors: ["substantive_claim"] };
+  const fact = { text: "Remote work requires manager approval.", supported: true, anchors: ["manager"] };
+  const record = (claims) => {
+    const memory = createAgentWorkingMemory({ question: "Is approval required?", docIds: ["doc-1"], maxFollowUps: 1 });
+    memory.recordWorkingMemoryClaimSupport({ skill: documentSkill, phase: "primary", check: { claimSupport: { claims } } });
+    return memory.workingMemory.unsupportedClaims.map((claim) => claim.text);
+  };
+
+  assert.deepEqual(record([verdict, fact]), []);
+  assert.deepEqual(record([verdict]), ["Yes"]);
+});

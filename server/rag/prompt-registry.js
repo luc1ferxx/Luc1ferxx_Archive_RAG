@@ -28,6 +28,8 @@ export const PROMPT_IDS = Object.freeze({
   qaAnswer: "qa_answer",
   queryTranslation: "query_translation",
   replanner: "replanner",
+  evidenceReplanner: "evidence_replanner",
+  emptyReadChoice: "empty_read_choice",
   webAnswer: "web_answer",
 });
 

@@ -2,6 +2,7 @@ import React from "react";
 import { Button } from "antd";
 import { createTranslator } from "../archiveI18n";
 import ApprovalGatePreviewList from "./ApprovalGatePreviewList";
+import AgentRunHistory from "./AgentRunHistory";
 import { formatStatusLabel, formatStepLabel } from "./workbenchFormatters";
 
 // English unless the app hands in its translator.
@@ -400,6 +401,7 @@ const AgentRunCenter = ({
               })}
         </strong>
       </div>
+      <AgentRunHistory t={t} />
       <div className="archive-agent-task-list">
         {shownTasks.map((task, index) => (
           <AgentTaskCard

@@ -1,3 +1,4 @@
+import { DocumentIndex } from "./document-index.js";
 import { createHash } from "node:crypto";
 import { getDocumentsPostgresTable, isPostgresDatabaseConfigured } from "./config.js";
 import { runPostgresMigrations } from "./db-migrations.js";
@@ -24,7 +25,10 @@ export const DOCUMENT_REGISTRY_BACKENDS = Object.freeze({
 });
 
 let configuredDocumentRegistryStore = null;
-let documentRegistry = new Map();
+const createIndex = () => new DocumentIndex((docId) => {
+  for (const touched of activeRefreshes) touched.add(docId);
+});
+let documentRegistry = createIndex();
 let documentRegistryInitialized = false;
 let legacyImportAttempted = false;
 // Document writes of this process whose transaction has not settled, the
@@ -1111,9 +1115,10 @@ export const isDocumentRegistryShared = () =>
     : isPostgresDatabaseConfigured();
 
 const setDocumentRegistry = (documents = []) => {
-  documentRegistry = new Map(
-    documents.map((document) => [document.docId, toStoredDocument(document)])
-  );
+  documentRegistry = createIndex();
+  for (const document of documents) {
+    documentRegistry.set(document.docId, toStoredDocument(document));
+  }
   documentRegistryInitialized = true;
 };
 
@@ -1189,7 +1194,7 @@ export const readDocumentRegistrySnapshot = async (accessScope = {}) => {
 
 export const configureDocumentRegistryStore = (store) => {
   configuredDocumentRegistryStore = store ?? null;
-  documentRegistry = new Map();
+  documentRegistry = createIndex();
   documentRegistryInitialized = false;
   legacyImportAttempted = false;
 };
@@ -1480,15 +1485,22 @@ export const loadDocumentsFromStore = async (docIds) => {
   return loaded;
 };
 
+const scopedDocuments = (scope) =>
+  documentRegistry.candidates(scope).filter((document) => documentMatchesAccessScope(document, scope));
+
 const refreshFromStore = async (accessScope) => {
-  // Every entry, not only the scope's: a listed row may replace an entry the
-  // map holds under another scope, and only if that entry did not change
-  // while the listing ran.
-  const before = new Map(documentRegistry);
+  const index = documentRegistry;
+  const revision = index.revision;
   const store = getDocumentRegistryStore();
-  const { result: rows, touched } = await readWhileTrackingWrites(() =>
-    runAsDatabaseSystem(async () => (store.list ? store.list(accessScope) : []))
-  );
+  const touched = new Set(documentWritesInFlight.keys());
+  activeRefreshes.add(touched);
+  let rows;
+  try {
+    rows = await runAsDatabaseSystem(async () => (store.list ? store.list(accessScope) : []));
+  } finally {
+    activeRefreshes.delete(touched);
+  }
+  if (index !== documentRegistry) return;
   // Each row normalized once; a store may list more than the scope.
   const stored = new Map();
 
@@ -1500,40 +1512,19 @@ const refreshFromStore = async (accessScope) => {
     }
   }
 
+  // Include removed rows and rows that have moved into this scope. The
+  // revision check protects even a row previously held under another owner.
+  const ids = new Set(scopedDocuments(accessScope).map((doc) => doc.docId));
+  for (const id of stored.keys()) ids.add(id);
+
   const changed = [];
-  const apply = (docId) => {
-    const previous = before.get(docId);
-
-    if (touched.has(docId) || documentRegistry.get(docId) !== previous) {
-      return;
-    }
-
+  for (const docId of ids) {
+    if (touched.has(docId) || index.changedSince(docId, revision)) continue;
+    const previous = index.get(docId);
     const next = stored.get(docId);
-
-    if (next) {
-      documentRegistry.set(docId, next);
-    } else {
-      documentRegistry.delete(docId);
-    }
-
-    if (isContentChange(previous, next)) {
-      changed.push(docId);
-    }
-  };
-
-  // The entries the listing covered (a missing one is gone) and the ones it
-  // returned, in map order, then the rows the map did not hold. Another
-  // scope's entry the listing did not return is left alone.
-  for (const [docId, previous] of before) {
-    if (stored.has(docId) || documentMatchesAccessScope(previous, accessScope)) {
-      apply(docId);
-    }
-  }
-
-  for (const docId of stored.keys()) {
-    if (!before.has(docId)) {
-      apply(docId);
-    }
+    if (next) index.set(docId, next);
+    else index.delete(docId);
+    if (isContentChange(previous, next)) changed.push(docId);
   }
 
   notifyDocumentStoreChange(changed);
@@ -1629,8 +1620,7 @@ export const listStoredDocumentSizes = () =>
   }));
 
 export const listDocuments = (accessScope = {}) =>
-  [...documentRegistry.values()]
-    .filter((document) => documentMatchesAccessScope(document, accessScope))
+  scopedDocuments(normalizeAccessScope(accessScope))
     .sort((left, right) => left.uploadedAt.localeCompare(right.uploadedAt))
     .map((document) => toPublicDocument(document));
 
@@ -1996,7 +1986,7 @@ export const backfillDocumentContentHashes = async ({
   });
 
 export const resetDocumentRegistry = async () => {
-  documentRegistry = new Map();
+  documentRegistry = createIndex();
   documentRegistryInitialized = false;
   legacyImportAttempted = false;
 };

@@ -1,4 +1,7 @@
 import { runDocumentRagLoop } from "./agent-document-loop.js";
+import { documentBoundQuestion } from "./agent-clause-fact.js";
+import { buildEvidenceClarification } from "./agent-response-builder.js";
+import { executeContractRead } from "./agent-contract-execution.js";
 import { isAgentRunInterrupt } from "./agent-interrupts.js";
 import {
   AGENT_EXECUTION_CONDITIONS,
@@ -174,6 +177,7 @@ export const createAgentExecutionPlanStages = ({
     registry,
     selectedSkills,
   });
+  const documentsOnly = () => Boolean(docIds?.length && documentBoundQuestion(question));
   const state = {
     arxivImportAnswer: null,
     actionAnswer: null,
@@ -217,6 +221,7 @@ export const createAgentExecutionPlanStages = ({
       const workspaceActionSkill = getSelectedSkill(
         AGENT_SKILL_IDS.workspaceAction
       );
+      if (!workspaceActionSkill || (plan.contractTask && !state.contract?.draft)) return;
 
       state.actionAnswer = await runWorkspaceActionSkill({
         accessScope,
@@ -225,7 +230,7 @@ export const createAgentExecutionPlanStages = ({
         capabilityRegistry,
         docIds,
         executeObservedSkill,
-        plan,
+        plan: state.contract ? { ...plan, taskDraft: state.contract.draft } : plan,
         question,
         recordSkillResult,
         workspaceActionSkill,
@@ -331,6 +336,15 @@ export const createAgentExecutionPlanStages = ({
 
     [AGENT_EXECUTION_STEP_IDS.documentRag]: async () => {
       state.documentRagSkill = getSelectedSkill(AGENT_SKILL_IDS.documentRag);
+      if (plan.contractTask) {
+        state.contract = await executeContractRead({
+          accessScope, addBudgetLimitTrace, addTraceStep, budgetState, docIds,
+          documentRagSkill: state.documentRagSkill, executeObservedSkill, plan, ragService,
+          replanAdapter, stepLifecycle, userId,
+        });
+        state.ragResult = state.contract.ragResult;
+        return;
+      }
 
       const documentLoopResult = await runDocumentRagLoop({
         accessScope,
@@ -360,6 +374,12 @@ export const createAgentExecutionPlanStages = ({
       state.ragResult = documentLoopResult.ragResult;
       state.documentEvidenceClarification =
         documentLoopResult.documentEvidenceClarification;
+      if (!state.documentEvidenceClarification &&
+          state.ragResult?.ok && state.ragResult.value.abstained && documentsOnly()) {
+        state.documentEvidenceClarification = buildEvidenceClarification({ reason: "document_scope_insufficient_evidence" });
+        state.response = await returnClarification(state.documentEvidenceClarification);
+        return;
+      }
 
       if (state.documentEvidenceClarification && !plan.wantsWeb) {
         state.response = await returnClarification(
@@ -377,6 +397,7 @@ export const createAgentExecutionPlanStages = ({
 
       state.shouldRunWeb =
         Boolean(webSearchSkill) &&
+        !documentsOnly() &&
         (Boolean(plannedWebSearchSkill) ||
           (state.ragResult?.ok && state.ragResult.value.abstained) ||
           state.ragResult?.ok === false);

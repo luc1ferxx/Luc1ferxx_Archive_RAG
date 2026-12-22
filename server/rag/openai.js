@@ -44,6 +44,12 @@ let chatModelInstances = new Map();
 let customProvider = null;
 
 const MAX_RETRIES = 3;
+// A call that has already taken this long is not sent again: at the default
+// 120 s request timeout a hung endpoint costs one timeout, not four (8 minutes).
+// shortcut: one fixed budget for every retriable error, so a transient failure
+// late in a call that runs longer than this (CPU inference) is not retried
+// either; derive it from the request timeout if such endpoints need that retry.
+const RETRY_BUDGET_MS = 60000;
 // Windows of 500, 1000, 2000 ms: three retries wait 2.6 s on average, the same
 // span as the fixed 250/750/1500 ms schedule this replaced, now jittered.
 const BACKOFF_BASE_MS = 500;
@@ -139,6 +145,7 @@ const throwIfAborted = (signal) => {
 const withRetry = async (operation, failureMessage, { signal } = {}) => {
   let lastError = null;
   let emptyCompletionRetries = 0;
+  const startedAt = Date.now();
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
     try {
@@ -155,6 +162,7 @@ const withRetry = async (operation, failureMessage, { signal } = {}) => {
         signal?.aborted ||
         !isRetriableError(error) ||
         attempt === MAX_RETRIES ||
+        Date.now() - startedAt >= RETRY_BUDGET_MS ||
         (retryAfterMs !== null && retryAfterMs > MAX_RETRY_AFTER_MS) ||
         (emptyCompletion && emptyCompletionRetries >= MAX_EMPTY_COMPLETION_RETRIES)
       ) {

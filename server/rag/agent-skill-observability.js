@@ -245,12 +245,18 @@ export const createAgentSkillTracker = ({
   const executeObservedSkill = async (
     skill,
     context,
-    { phase = "primary", budget = null, validateInput, validateOutput } = {}
+    {
+      phase = "primary",
+      budget = null,
+      validateInput,
+      validateOutput,
+      observedRetrievalPlan = context?.retrievalPlan,
+    } = {}
   ) => {
     recordWorkingMemoryQueries({
       skill,
       phase,
-      retrievalPlan: context?.retrievalPlan,
+      retrievalPlan: observedRetrievalPlan,
     });
 
     const budgetBefore = getBudgetSnapshot(budgetState);

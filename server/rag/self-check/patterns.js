@@ -113,11 +113,39 @@ export const MONTH_PATTERN =
   /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}(?:,\s*\d{4})?\b/gi;
 export const DATE_PATTERN = /\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b|\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b/g;
 export const CODE_PATTERN = /\b[A-Z0-9]{2,}(?:-[A-Z0-9]{1,})+\b/g;
-export const CLAIM_SPLIT_PATTERN = /(?<=[.!?。！？])\s+|[;；]+/gi;
-export const SOURCE_AFTER_PUNCTUATION_PATTERN =
-  /([.!?。！？])\s*((?:\[(?:source|来源)\s*\d+\]\s*)+)/gi;
+// A Latin terminator ends a sentence only before whitespace ("3.5", "v1.2").
+// 。！？ end one with or without it, as in the chunker (sentence-splitter.js).
+// What closes with the sentence stays with it: quotes and brackets (at most
+// three: an unbounded lookbehind is quadratic on a long run of them), Markdown
+// emphasis before whitespace ("**…。** "; before a word it opens the next
+// sentence), and a "[" that follows ("！[来源 1]！").
+// A closer after ？ or ！ does not end the sentence, and no sentence starts with
+// a comma: a quote or a title holds ？！ mid-sentence ("“……吗？”一节规定……",
+// "《……？》认为……"), and the predicate split off there was checked without its
+// subject.
+// shortcut: a quote that does end its sentence at ？！ stays one sentence with
+// the next ("“……！”报销在三天内到账": cited apart they are refused, a claim
+// mixing them passes), and "“……。”适用于乙方" is still cut after the quote;
+// punctuation cannot tell these apart, revisit if a Chinese eval shows either.
+const SENTENCE_CLOSERS = "\"')\\]}”’»」』）】》";
+const CJK_SENTENCE_END_SOURCE = `[。！？][${SENTENCE_CLOSERS}]{0,3}`;
+const EMPHASIS_MARK = "[*_~`]";
+const CLOSING_EMPHASIS_SOURCE = `${EMPHASIS_MARK}+(?=\\s|$)`;
+// Keep this alternative last: it can match nothing, and then hides a
+// separator that starts at the same place ("。但", "。；").
+export const CJK_SENTENCE_SPLIT_SOURCE = `(?<=(?:。[${SENTENCE_CLOSERS}]{0,3}|[！？])(?:${CLOSING_EMPHASIS_SOURCE})?)(?![。！？${SENTENCE_CLOSERS}\\[]|\\s*[，、,]|${CLOSING_EMPHASIS_SOURCE})\\s*`;
+export const CLAIM_SPLIT_PATTERN = new RegExp(
+  `(?<=[.!?])\\s+|[;；]+|${CJK_SENTENCE_SPLIT_SOURCE}`,
+  "gi"
+);
+export const SOURCE_AFTER_PUNCTUATION_PATTERN = new RegExp(
+  `([.!?]|${CJK_SENTENCE_END_SOURCE}${EMPHASIS_MARK}*)\\s*((?:\\[(?:source|来源)\\s*\\d+\\]\\s*)+)`,
+  "gi"
+);
+// Protect the abbreviation in "No. 12" or "No. A-25", not a standalone
+// "No." followed by another sentence that has a citation of its own.
 export const DOTTED_ABBREVIATION_PATTERN =
-  /\b(?:(?:[A-Za-z]\.){2,}|(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|No)\.)/g;
+  /\b(?:(?:[A-Za-z]\.){2,}|(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St)\.|No\.(?=\s*(?:[A-Za-z]+[-/]?)?\d))/g;
 export const PROTECTED_PERIOD = "";
 export const CLAIM_PREDICATE_PATTERN =
   /\b(?:is|are|was|were|be|been|being|may|must|can|cannot|can't|will|shall|should|has|have|had|allow(?:ed|s|ing)?|permit(?:s|ted|ting)?|prohibit(?:ed|s|ing)?|require(?:d|s|ing)?|include(?:d|s|ing)?|provide(?:d|s|ing)?|limit(?:ed|s|ing)?|specif(?:y|ies|ied)|state(?:d|s|ing)?|use(?:d|s|ing)?|refer(?:red|s|ring)?|receive(?:d|s|ing)?|exist(?:ed|s|ing)?|complete(?:d|s|ing)?|differ(?:s|ed|ent)?)\b/i;
@@ -189,8 +217,10 @@ export const REQUIRE_MODALITY_PATTERN =
 export const RECOMMEND_MODALITY_PATTERN = /\b(?:should|ought\s+to|recommended)\b/i;
 export const NEGATIVE_POLARITY_PATTERN =
   /(?:\b(?:no\s+longer|no|not|never|without|absent|missing|lacks?|cannot|can't|mustn't|needn't|shouldn't|isn't|aren't|wasn't|weren't|doesn't|don't|didn't|hasn't|haven't|hadn't)\b|不|未|无|禁止|不得|不能|不可|没有|缺少)/i;
-export const MODALITY_CLAUSE_SPLIT_PATTERN =
-  /(?<=[.!?。！？])\s+|\n+|[;；]+\s*|(?:[,，]\s*)?\b(?:but|however|whereas|while|whilst|yet)\b\s*|(?:[,，]\s*)?(?:而|但是?|然而|相比之下|相较之下)\s*/gi;
+export const MODALITY_CLAUSE_SPLIT_PATTERN = new RegExp(
+  `(?<=[.!?])\\s+|\\n+|[;；]+\\s*|(?:[,，]\\s*)?\\b(?:but|however|whereas|while|whilst|yet)\\b\\s*|(?:[,，]\\s*)?(?:而|但是?|然而|相比之下|相较之下)\\s*|${CJK_SENTENCE_SPLIT_SOURCE}`,
+  "gi"
+);
 export const MODALITY_CLAIM_TERMS = new Set([
   "allow",
   "allowed",

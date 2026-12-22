@@ -59,12 +59,15 @@ server/uploads/*
 
 # Personal notes, kept out of the repository.
 /server/docs/interview/
+/CLAUDE.md
 
 # The demo's real-model override (docs/demo-tenant-isolation.md).
 /compose.demo.local.yml
 
 # misc
 .DS_Store
+.idea/
+.vscode/
 .env
 .env.local
 .env.development.local

@@ -222,9 +222,6 @@ export const takePendingLogin = (storage, now = Date.now()) => {
   }
 };
 
-export const hasPendingLogin = (storage) =>
-  Boolean(getSessionStorage(storage)?.getItem(PENDING_LOGIN_STORAGE_KEY));
-
 export const parseCallbackParams = (href) => {
   const url = new URL(href);
   const params = url.searchParams;

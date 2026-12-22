@@ -35,6 +35,8 @@ const APPROVAL_OBJECT_HASH = `sha256:${"a".repeat(64)}`;
 // this answer, or none (the page after a reload).
 const renderWithSession = (answer) => {
   const refreshAgentRunRecovery = vi.fn().mockResolvedValue([]);
+  const refreshTaskLog = vi.fn().mockResolvedValue([]);
+  const setSelectedSource = vi.fn();
   const { result } = renderHook(() => {
     const session = useChatSession();
 
@@ -42,7 +44,8 @@ const renderWithSession = (answer) => {
       actions: useAgentRunActions({
         ...session,
         refreshAgentRunRecovery,
-        setSelectedSource: vi.fn(),
+        refreshTaskLog,
+        setSelectedSource,
         t: (key) => key,
       }),
       session,
@@ -55,7 +58,7 @@ const renderWithSession = (answer) => {
     });
   }
 
-  return { refreshAgentRunRecovery, result };
+  return { refreshAgentRunRecovery, refreshTaskLog, result, setSelectedSource };
 };
 
 const createHookDependencies = () => ({
@@ -170,6 +173,26 @@ describe("useAgentRunActions capability approval binding", () => {
     expect(messageInfo).toHaveBeenCalledWith("app.approvalDenied");
   });
 
+  it("replaces both plan snapshots on a run-only denial", async () => {
+    const pending = { goals: [{ id: "task", status: "waiting_for_user" }] };
+    const skipped = { goals: [{ id: "task", status: "skipped" }] };
+    const gate = { approvalObjectHash: APPROVAL_OBJECT_HASH, id: "task-gate" };
+    requestAgentRunActionMock.mockResolvedValue({
+      run: { result: { agentTaskPlan: skipped }, status: "completed", steps: [] },
+    });
+    const { result } = renderWithSession({
+      agentRunId: "run-1",
+      agentTaskPlan: pending,
+      agentObservability: { taskPlan: pending, budget: { used: {} } },
+    });
+    await act(async () => {
+      await result.current.actions.handleAgentApprovalAction({ action: "deny", gate, turnIndex: 0 });
+    });
+    const answer = result.current.session.currentTurn.answer;
+    expect(answer.agentTaskPlan).toEqual(skipped);
+    expect(answer.agentObservability).toEqual({ taskPlan: skipped, budget: { used: {} } });
+  });
+
   it.each(["approve", "deny"])(
     "does not send a %s request when the approval object hash is missing",
     async (action) => {
@@ -254,6 +277,86 @@ describe("useAgentRunActions with the chat session", () => {
     expect(result.current.session.conversation).toEqual([newTurn]);
     expect(setSelectedSource).not.toHaveBeenCalled();
     expect(messageSuccess).toHaveBeenCalledWith("app.approvalRecorded");
+  });
+});
+
+describe("useAgentRunActions after a Capability ran", () => {
+  // The approved capability_call step answers an approval and its own retry
+  // alike (server/rag/agent-run-step-handlers/capability-steps.js).
+  const RUN_ACTIONS = {
+    approval: (actions) =>
+      actions.handleAgentApprovalAction({
+        action: "approve",
+        gate: { approvalObjectHash: APPROVAL_OBJECT_HASH, id: "approval:task.create:1.0.0" },
+        turnIndex: 0,
+      }),
+    "recovery retry": (actions) =>
+      actions.handleAgentRecoveryAction({
+        action: "retry_failed_step",
+        runId: "run-1",
+        stepId: "capability:task.create",
+      }),
+    "step retry": (actions) =>
+      actions.handleAgentStepRetry({ step: { id: "capability:task.create" }, turnIndex: 0 }),
+  };
+  const run = async (action, { response = {}, turnAnswer = {} } = {}) => {
+    const answered = {
+      response: { agentAnswer: "The to-do was created.", agentRunId: "run-1", ...response },
+      run: { approvalGates: [], status: "completed", steps: [] },
+    };
+
+    requestAgentRunActionMock.mockResolvedValue(answered);
+    requestAgentRunRecoveryActionMock.mockResolvedValue(answered);
+    requestAgentRunStepRetryMock.mockResolvedValue(answered);
+    const rendered = renderWithSession({ agentRunId: "run-1", ...turnAnswer });
+
+    await act(() => RUN_ACTIONS[action](rendered.result.current.actions));
+
+    return rendered;
+  };
+
+  it.each(Object.keys(RUN_ACTIONS))(
+    "asks for the task list again after the %s: the Capability may have created a to-do",
+    async (action) => {
+      const { refreshTaskLog } = await run(action);
+
+      expect(refreshTaskLog).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  const QUOTED = [
+    {
+      chunkIndex: 3,
+      docId: "doc-a",
+      excerpt: "on thirty (30) days written notice",
+      fileName: "a.pdf",
+      pageNumber: 2,
+      rank: 1,
+    },
+  ];
+  // A contract task answers with its plan's evidence rows, which hold no quote.
+  const PLAN_ROWS = [{ docId: "doc-a", fileName: "a.pdf", pageNumber: 2, rank: 1 }];
+
+  it.each(Object.keys(RUN_ACTIONS))(
+    "keeps the quotes behind a contract task's numbers after the %s",
+    async (action) => {
+      const { result, setSelectedSource } = await run(action, {
+        response: { agentTaskPlan: { status: "completed" }, ragSources: PLAN_ROWS },
+        turnAnswer: { ragSources: QUOTED },
+      });
+
+      expect(result.current.session.currentTurn.answer.ragSources).toEqual(QUOTED);
+      expect(setSelectedSource).toHaveBeenLastCalledWith(QUOTED[0]);
+    }
+  );
+
+  it("shows any other approved answer (a web search) with the sources it came with", async () => {
+    const { result } = await run("approval", {
+      response: { ragSources: PLAN_ROWS },
+      turnAnswer: { ragSources: QUOTED },
+    });
+
+    expect(result.current.session.currentTurn.answer.ragSources).toEqual(PLAN_ROWS);
   });
 });
 

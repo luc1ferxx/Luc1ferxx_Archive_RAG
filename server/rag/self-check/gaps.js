@@ -1,3 +1,15 @@
+// A verdict with no proposition ("Yes.") cannot be supported. Beside a
+// supported claim it does not fail the answer: the finalizer removes it.
+export const getBlockingClaims = (claims) => {
+  const hasSupportedClaim = claims.some((claim) => claim.supported && !claim.heading);
+
+  return claims.filter(
+    (claim) =>
+      !claim.supported &&
+      !(hasSupportedClaim && (claim.missingAnchors ?? []).includes("substantive_claim"))
+  );
+};
+
 export function buildEvidenceGaps(check = {}) {
   const gaps = [];
   const answerLabel = check.answerLabel ?? "Document answer";
@@ -42,11 +54,7 @@ export function buildEvidenceGaps(check = {}) {
     });
   }
 
-  for (const claim of check.claimSupport?.claims ?? []) {
-    if (claim.supported) {
-      continue;
-    }
-
+  for (const claim of getBlockingClaims(check.claimSupport?.claims ?? [])) {
     gaps.push({
       type: "unsupported_claim",
       severity: "repairable",

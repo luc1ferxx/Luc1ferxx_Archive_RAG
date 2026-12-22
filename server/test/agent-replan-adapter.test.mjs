@@ -138,6 +138,44 @@ test("the replan prompt carries the redacted context and no identity", async () 
   assert.ok(!renderedPrompt.includes("execute"));
 });
 
+test("an evidence pause uses a separate patch prompt and charges only retained and newly added calls", async () => {
+  const prompts = [];
+  const observation = {
+    pendingNodeIds: ["next"], nodeId: "compare", remainingCustomSkillCalls: 2, missingDocIds: ["doc-1", "outside"],
+  };
+  await withProvider(async prompt => {
+    prompts.push(prompt);
+    return JSON.stringify({ addNodes: [], removeNodeIds: [] });
+  }, async () => {
+    await replanAdapter.createPatch(createReplanContext({ observation }));
+    await replanAdapter.createPatch(createReplanContext());
+  });
+  const [paused, settled] = prompts;
+  assert.match(paused, /pending nodes have NOT run/);
+  assert.match(paused, /Removed nodes cost zero/);
+  assert.match(paused, /"priorFindings":\{"source":"node","nodeId":"fresh","output":"text"\}/);
+  assert.doesNotMatch(paused, /outside|already run and did not satisfy/);
+  assert.deepEqual(JSON.parse(paused.split("\nInput:\n").at(-1)).observation,
+    { ...observation, missingDocIds: ["doc-1"] });
+  assert.doesNotMatch(settled, /pending nodes have NOT run/);
+});
+
+test("empty read with an offered option requests a bounded choice and rejects extra patch fields", async () => {
+  const context = createReplanContext({
+    observation: { nodeId: "compare", pendingNodeIds: ["next"], missingDocIds: ["doc-1"], remainingCustomSkillCalls: 2 },
+    nodeRuns: [{ nodeId: "compare", citationCount: 0, result: { abstained: true } }],
+  });
+  context.repairOption = { choice: "retry_read", skills: ["compare_documents", "risk_review"], calls: 2 };
+  const run = reply => withProvider(async prompt => {
+    assert.match(prompt, /Choose exactly one action/);
+    assert.doesNotMatch(prompt, /inputBindings|capabilities/);
+    return JSON.stringify(reply);
+  }, () => replanAdapter.createPatch(context));
+  for (const choice of ["decline", "retry_read"]) assert.deepEqual(await run({ choice }), { choice });
+  await assert.rejects(run({ choice: "retry_read", addNodes: [] }), /exactly one/);
+  await assert.rejects(run({ choice: "other" }), /exactly one/);
+});
+
 test("the replan adapter is identifiable in a trace", () => {
   assert.equal(replanAdapter.id, REPLAN_ADAPTER_IDS.llm);
 });

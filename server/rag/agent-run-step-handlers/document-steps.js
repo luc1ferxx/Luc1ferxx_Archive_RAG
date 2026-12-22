@@ -1,4 +1,5 @@
 import { AGENT_RUN_STEP_STATUSES } from "../agent-run-steps.js";
+import { checkDocumentAnswer, publicDocumentAnswer } from "../agent-document-evidence.js";
 import { runRetriableStep } from "./retriable-step-runner.js";
 import {
   buildAgentTraceFromRunSteps,
@@ -216,8 +217,8 @@ export const createDocumentRagStepExecutor = ({ ragService } = {}) => async ({
     buildStartedPatch: ({ input: stepInput }) => ({
       input: stepInput,
     }),
-    execute: async ({ input: stepInput }) =>
-      ragService.chat(stepInput.docIds, stepInput.question, {
+    execute: async ({ input: stepInput }) => {
+      const value = await ragService.chat(stepInput.docIds, stepInput.question, {
         accessScope,
         includeRetrievedContexts: true,
         retrievalPlan: stepInput.retrievalPlan,
@@ -226,7 +227,14 @@ export const createDocumentRagStepExecutor = ({ ragService } = {}) => async ({
         // A retry reads memory but writes none: only the agent request records
         // the user's exchange, once (rag/agent.js).
         memoryWrites: false,
-      }),
+      });
+      const check = await checkDocumentAnswer({
+        ragResult: { ok: true, value },
+        docIds: stepInput.docIds,
+        retrievalPlan: stepInput.retrievalPlan,
+      });
+      return publicDocumentAnswer(value, check);
+    },
     getCitations: getDocumentRagResultCitations,
     input,
     run,

@@ -14,6 +14,7 @@ import {
   getAgentRunInterruptPrivateDetail,
   isAgentRunInterrupt,
 } from "../rag/agent-interrupts.js";
+import { buildWorkspaceActionSkillInput } from "../rag/skills/built-ins.js";
 import {
   ARTIFACT_TYPES,
   createInMemoryWorkspaceArtifactStore,
@@ -779,6 +780,58 @@ test("task creation reuses the execution idempotency key when replay input has n
     "capability-artifact:run-1:step-1:task.create",
     "capability-artifact:run-1:step-1:task.create",
   ]);
+});
+
+test("the task sentence names the task by its title, not by its idempotency key", async () => {
+  const registry = createDefaultCapabilityRegistry({
+    actionTaskService: createInMemoryActionTaskService(),
+  });
+  // The shape an approved run passes (capabilities/artifacts.js), which becomes the task id.
+  const idempotencyKey = `capability-artifact:run-1:capability:task.create:approval:task.create:1.0.0:${"a".repeat(40)}`;
+
+  const result = await executeApproved(registry, CAPABILITY_IDS.taskCreate, {
+    accessScope: {
+      userId: "alice",
+      workspaceId: "workspace-a",
+    },
+    input: {
+      title: "合同条款复核",
+    },
+    services: {
+      artifactExecution: {
+        idempotencyKey,
+      },
+    },
+  });
+
+  assert.equal(result.task.id, idempotencyKey);
+  assert.equal(result.text, "Task recorded: 合同条款复核.");
+});
+
+test("the task sentence does not add a period to a title the action Skill already ended", async () => {
+  const registry = createDefaultCapabilityRegistry({
+    actionTaskService: createInMemoryActionTaskService(),
+  });
+  // The plain "create a task ..." path: the Skill builds the title and ends it with "." or keeps its "?".
+  const sentence = async (question) =>
+    (
+      await executeApproved(registry, CAPABILITY_IDS.taskCreate, {
+        accessScope: {
+          userId: "alice",
+          workspaceId: "workspace-a",
+        },
+        input: buildWorkspaceActionSkillInput({ question }).input,
+      })
+    ).text;
+
+  assert.equal(
+    await sentence("Create a task to review the renewal clause"),
+    "Task recorded: Review the renewal clause."
+  );
+  assert.equal(
+    await sentence("Add a todo: can we renew before May?"),
+    "Task recorded: Can we renew before May?"
+  );
 });
 
 test("artifact-producing capability reports missing storage as a typed write failure", async () => {

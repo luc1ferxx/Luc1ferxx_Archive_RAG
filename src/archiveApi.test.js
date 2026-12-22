@@ -1,5 +1,5 @@
 import { beforeEach, vi } from "vitest";
-import { fetchAgentRun, fetchDocumentFile } from "./archiveApi";
+import { fetchAgentRun, fetchAgentRuns, fetchDocumentFile } from "./archiveApi";
 
 const apiClientMocks = vi.hoisted(() => ({
   apiDelete: vi.fn(),
@@ -43,6 +43,14 @@ describe("fetchDocumentFile", () => {
 });
 
 describe("fetchAgentRun", () => {
+  test("forwards cancellation on the history list and the selected snapshot", async () => {
+    const { signal } = new AbortController();
+    await fetchAgentRuns(signal);
+    await fetchAgentRun("run/2", signal);
+    expect(apiClientMocks.apiGet).toHaveBeenCalledWith("/agent-runs", { signal });
+    expect(apiClientMocks.apiGet).toHaveBeenCalledWith("/agent-runs/run%2F2", { signal });
+  });
+
   test("reads one run by its encoded id", async () => {
     const run = { runId: "run/1", status: "failed" };
     apiClientMocks.apiGet.mockResolvedValue(run);

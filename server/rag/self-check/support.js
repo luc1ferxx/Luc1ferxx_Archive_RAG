@@ -70,6 +70,7 @@ import {
   extractClaimAnchors,
   getAdditiveDetailTermGroups,
   getClaimBindingTerms,
+  isUncheckableClaimText,
 } from "./claims.js";
 import {
   areCopularRelationsSupported,
@@ -478,6 +479,18 @@ export const evaluateClaimAgainstCitations = ({
   documentLabelCitations = citations,
   forceComparisonClaim = false,
 } = {}) => {
+  // A bare verdict ("Yes [Source 1]") has no proposition to match. Empty
+  // token sets otherwise get full overlap with any same-polarity sentence.
+  // Keep numbers, dates and codes with anchors, and let the separate
+  // comparison checks handle relations such as "No difference".
+  if (isUncheckableClaimText(claimText)) {
+    return {
+      supported: false,
+      tokenOverlap: 0,
+      anchors: [],
+      missingAnchors: ["substantive_claim"],
+    };
+  }
   const documentAliases = documentLabelCitations.flatMap((citation) =>
     getCitationDocumentAliases(citation)
   );
