@@ -57,7 +57,8 @@ test("bind a verified comparison and risk review to one pending approval, with n
 });
 
 test("a strict threshold is not met at equality, the comparison is still returned", async () => {
-  const { plan, approvalGates, stored } = await run({ question: request.replace("30 天", "60 天") });
+  const { plan, approvalGates, stored, agentMode } = await run({ question: request.replace("30 天", "60 天") });
+  assert.equal(agentMode, "contract_rules");
   assert.equal(plan.condition.met, false);
   assert.equal(plan.goals.at(-1).status, "skipped");
   assert.equal(stored.status, "completed");

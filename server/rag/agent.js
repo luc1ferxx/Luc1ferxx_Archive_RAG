@@ -993,7 +993,8 @@ const runAgentRagInScope = async ({
       const { taskPlan, ragResult, draft } = executionResult.contract;
       // A successful workspace write can only occur through a later approval.
       if (draft) throw Object.assign(new Error("Task approval unavailable."), { status: 409 });
-      const agentMode = "skill_chain";
+      // Rules read the clauses and templates write the answer: no Skill chain ran.
+      const agentMode = "contract_rules";
       const agentObservability = { ...buildAgentObservability({ agentMode }), taskPlan };
       const agentSkills = getAgentSkills();
       await recordAgentTrace({ agentMode, agentObservability, agentSkills, status: 200 });
