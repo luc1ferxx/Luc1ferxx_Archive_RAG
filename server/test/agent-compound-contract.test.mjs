@@ -179,6 +179,8 @@ test("a condition in other words gets the question, never an unconditional appro
     "对比两份合同的解约通知期，万一风险很高，再创建一条复核待办。",
     "比较两份合同的付款期限，账期对不上的话，创建待办",
     "对比两份合同的责任上限，责任上限差一倍以上的话，创建待办",
+    // 看 alone can state a condition; only 看看 and 看一下 are plain request words.
+    "比较两份合同的解约通知期，看风险再创建一条复核待办。",
     // It stands before a recognised condition, which alone must not open the approval.
     "比较两份合同的责任上限和解约通知期，责任上限对不上的话，如果解约通知期相差超过 30 天，就创建待办",
     "Compare the termination notice periods; in case the liability caps differ a lot, if the notice periods differ by more than 30 days, create a review task.",
@@ -209,6 +211,10 @@ test("a plain compare-then-create request proceeds, and its card says that no co
     "比较两份合同中的解约通知期，再创建一条复核待办。",
     "Compare the termination notice periods in these two contracts and create a review task.",
     "Compare the termination notice periods for both vendors and create a review task.",
+    // Review verbs, 看看 and 看一下 say no more than 比较.
+    "核对两份合同的解约通知期，再创建一条复核待办。",
+    "帮我看看这两份合同的解约通知期，然后创建一条复核待办。",
+    "看一下两份合同的解约通知期，再创建一条复核待办。",
   ]) {
     const result = await run({ question });
     assert.equal(result.plan?.condition, null, question);
@@ -227,6 +233,10 @@ test("a recognised condition is still parsed, and the card states it before anyt
     ["如果两份合同的解约通知期相差超过 30 天，就生成一条法务复核待办。创建前先让我确认。",
       { field: "notice_days", operator: "gt", threshold: 30, actual: 60, met: true }, "条件：解约通知期相差超过 30 天。 "],
     ["比较两份合同的解约通知期，如果通知期不一致，就创建一条复核待办。",
+      { field: "notice_days", operator: "ne", threshold: null, actual: 60, met: true }, "条件：解约通知期不一致。 "],
+    ["请审阅两份合同的责任上限和解约通知期。如果解约通知期相差超过 30 天，就生成一条法务复核待办。",
+      { field: "notice_days", operator: "gt", threshold: 30, actual: 60, met: true }, "条件：解约通知期相差超过 30 天。 "],
+    ["帮我看看这两份合同的解约通知期，如果通知期不一致，就创建一条复核待办。",
       { field: "notice_days", operator: "ne", threshold: null, actual: 60, met: true }, "条件：解约通知期不一致。 "],
     // The sentence before the condition only names the comparison.
     ["Compare the liability caps and termination notice periods of the two contracts. If the notice periods differ by more than 30 days, create a review task.",

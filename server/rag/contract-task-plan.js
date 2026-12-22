@@ -5,14 +5,17 @@ import { screenUntrustedText } from "./prompt-injection-screen.js";
 // days): such a clause is seen, never read, so no other clause can stand in for it.
 const enDays = String.raw`(?:(?:calendar\s+)?days?|((?:business|working)\s+days?|weeks?|months?))`;
 const zhDays = String.raw`(?:个?(?:自然)?[天日]|(个?工作日|周|个?月))`;
-// "30", "(30)" or "thirty (30)". A figure in words alone is not converted.
-const figure = String.raw`(?:[a-z-]+\s+(?=\())?\(?(\d{1,4})\)?`;
+// "30", "(30)", "thirty (30)" or "30 (thirty)". A figure in words alone is not converted.
+const inWords = String.raw`(?:\s*\([a-z-]+\))?`;
+const figure = String.raw`(?:[a-z-]+\s+(?=\())?\(?(\d{1,4})\)?${inWords}`;
 const zhNumeral = "[一二三四五六七八九十百两]";
 // Not after 月 or 第: 当月 15 日, 每月的第 15 日 and 每月十五（15）日 are dates, not periods.
 const noDate = String.raw`(?<!(?:月的?|第)\s?${zhNumeral}*\(?)`;
 const zhFigure = String.raw`${noDate}(?:${zhNumeral}*\(?(\d{1,4})\)?|${zhNumeral}+)`;
+// A sentence that names a breach, cure, remedy or default before the figure gives a cure period: it is not read.
+const forCause = String.raw`\b(?:breach|cure|remed|default)`;
 // 120: "…, in whole or in part, for any reason or for no reason, at its sole discretion, upon" is 107.
-const termination = String.raw`(?:\bterminat(?:e|ion)|解约|解除|终止)[^。.;；\d]{0,120}`;
+const termination = String.raw`(?<!${forCause}[^。.;；]{0,120})(?:\bterminat(?:e|ion)|解约|解除|终止)(?:(?!${forCause})[^。.;；\d]){0,120}`;
 const pattern = source => new RegExp(source, "gi");
 
 // A bounded vocabulary for comparable *units*. An amount in dollars is not a
@@ -25,7 +28,7 @@ const clauses = {
     focus: "written notice days to terminate the agreement",
     extract: [
       // The figure is optional here: "upon twenty days' written notice" is seen.
-      pattern(String.raw`${termination}(?:\(?(\d{1,4})\)?\s*)?${enDays}(?:['’]s?)?\s+(?:(?:prior|advance|written)\s+)*notice`),
+      pattern(String.raw`${termination}(?:\(?(\d{1,4})\)?${inWords}\s*)?${enDays}(?:['’]s?)?\s+(?:(?:prior|advance|written)\s+)*notice`),
       pattern(String.raw`${termination}${zhFigure}\s*${zhDays}(?:前)?(?:以?书面(?:形式)?)?通知`),
       pattern(String.raw`(?:termination notice(?: period)?|解约通知期|终止通知期|通知期限?)\s*(?:is|shall be|为|[:：]|of)?\s*${figure}\s*(?:${enDays}\b|${zhDays})`),
       pattern(String.raw`提前\s*${zhFigure}\s*${zhDays}(?:以?书面(?:形式)?)?通知[^。；]{0,18}(?:解约|解除|终止)`),
@@ -38,9 +41,11 @@ const clauses = {
     query: "limitation of liability fees paid months preceding claim",
     focus: "total liability shall not exceed fees paid months",
     extract: [
-      /liability[^.;\d]{0,75}(?:fees|amounts?|capped|limited|cap)[^.;\d]{0,45}\(?(\d{1,3})\)?\s*(?:months?|(years?))\b/gi,
+      // The sentence names the fees: "Warranty liability is limited to 12 months from delivery" is a warranty period.
+      /liability(?=[^.;]{0,160}\b(?:fees?|amounts?|charges|paid|payable)\b)[^.;\d]{0,75}(?:fees|amounts?|capped|limited|cap)[^.;\d]{0,45}\(?(\d{1,3})\)?\s*(?:months?|(years?))\b/gi,
       /(?:责任上限|赔偿上限|最多赔)[^。；\d]{0,30}\(?(\d{1,3})\)?\s*(?:个?月|(年))[^。；\d]{0,20}?费/g,
-      /责任[^。；\d]{0,30}\(?(\d{1,3})\)?\s*(?:个?月|(年))[^。；\d]{0,20}?为上?限/g,
+      // The same in Chinese, with the fees before 为限: 保修责任以交付后12个月为限 names none.
+      /责任(?=[^。；，,]{0,50}费[^。；，,]{0,30}为上?限)[^。；\d]{0,30}\(?(\d{1,3})\)?\s*(?:个?月|(年))[^。；\d]{0,20}?为上?限/g,
     ],
     review: "核对赔偿责任覆盖的费用周期和例外条款",
   },
@@ -78,7 +83,7 @@ const partBoundary = new RegExp(`[,，。；;](?!\\s*${confirmation}$)|\\band\\b
 // about. The `ask` patterns cannot do this: they leave pieces of names behind.
 // shortcut: a whitelist, so a plain request with a word outside it gets the question; add the word when a normal phrasing is refused.
 const clauseNames = /(?:解约|终止)?通知期限?|termination notice(?: periods?)?|notice periods?|责任上限|赔偿上限|limitation of liability|liability (?:caps?|limits?)|付款条[件款]|付款期限?|账期|payment (?:terms?|periods?|deadlines?)/gi;
-const requestWords = /帮我|请|先|再|然后|最后|并|分别|一下|比较|对比|对照|这?两份|这?两家|供应商|合同|协议|的|中|和|与|及|找出|列出|说明|给出|指出|其中|风险|\b(?:compare|the|these|two|both|contracts?|agreements?|vendors?|of|in|for|across|between|review|assess|list|flag|risks?|then|please)\b|['’]s?|[\s、]/gi;
+const requestWords = /帮我|请|先|再|然后|最后|并|分别|看看|看一下|一下|比较|对比|对照|核对|审阅|审查|检查|这?两份|这?两家|供应商|合同|协议|的|中|和|与|及|找出|列出|说明|给出|指出|其中|风险|\b(?:compare|the|these|two|both|contracts?|agreements?|vendors?|of|in|for|across|between|review|assess|list|flag|risks?|then|please)\b|['’]s?|[\s、]/gi;
 
 const conditionFor = question => {
   const parts = question.split(conditionalMarker);
