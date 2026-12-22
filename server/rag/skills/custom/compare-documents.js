@@ -1,4 +1,3 @@
-export { COMPARE_DOCUMENTS_SIGNAL_PATTERN } from "../../query-router.js";
 import { normalizeTrimmedText as normalizeText } from "../../../lib/normalize-text.js";
 import {
   CUSTOM_RAG_SKILL_CONTRACT,

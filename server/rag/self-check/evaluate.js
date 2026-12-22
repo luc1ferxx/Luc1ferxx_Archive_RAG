@@ -453,49 +453,6 @@ export const evaluateAnswerEvidence = ({
   };
 };
 
-const getEvidenceScore = (ragResult, evidenceContext = null) => {
-  if (!ragResult?.ok) {
-    return -1;
-  }
-
-  const value = ragResult.value ?? {};
-  const citations = attachRetrievedEvidence({
-    citations: value.citations ?? [],
-    retrievedContexts: value.retrievedContexts ?? [],
-  });
-  const citedDocIds = getCitationDocIds(citations);
-  const answerLength = typeof value.text === "string" ? value.text.trim().length : 0;
-  const claimSupport = evaluateClaimSupport({
-    answerText: value.text,
-    citations,
-    comparisonAnalysisSummary: value.comparisonAnalysisSummary,
-    evidenceContext,
-  });
-
-  return (
-    citations.length * 2 +
-    citedDocIds.size +
-    (answerLength > 0 ? 1 : 0) +
-    claimSupport.supportedClaimCount -
-    claimSupport.unsupportedClaimCount * 3
-  );
-};
-
-export const selectBetterRagResult = ({ primary, retry, evidenceContext = null } = {}) => {
-  if (!retry?.ok) {
-    return primary;
-  }
-
-  if (!primary?.ok) {
-    return retry;
-  }
-
-  return getEvidenceScore(retry, evidenceContext) >
-    getEvidenceScore(primary, evidenceContext)
-    ? retry
-    : primary;
-};
-
 export const evaluateDocumentEvidence = ({
   ragResult,
   docIds = [],
