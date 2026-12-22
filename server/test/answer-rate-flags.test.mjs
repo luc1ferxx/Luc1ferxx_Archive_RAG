@@ -247,16 +247,6 @@ test("with RAG_CLAIM_SOURCE_INHERITANCE an inherited label is checked like a wri
       [false, true]
     );
 
-    // A bare "Yes." is dropped as before rather than becoming a supported claim.
-    const yes = evaluateClaimSupport({
-      answerText: "Yes. Remote work requires manager approval before the first remote day [Source 1].",
-      citations: APPROVAL_CITATIONS,
-    });
-
-    assert.deepEqual(yes.claims.map((claim) => claim.text), [
-      "Remote work requires manager approval before the first remote day",
-    ]);
-
     // Labels never cross lines.
     assert.deepEqual(
       claimVerdicts(
@@ -298,6 +288,33 @@ test("with RAG_CLAIM_SOURCE_INHERITANCE an inherited label is checked like a wri
       [false, true]
     );
   });
+});
+
+test("a bare verdict cannot inherit a later citation or survive finalization", () => {
+  const supported = "Remote work requires manager approval before the first remote day";
+  for (const flag of ["true", "false"]) {
+    withFlags({ RAG_CLAIM_SOURCE_INHERITANCE: flag }, () => {
+      for (const prefix of ["It is not.", "They are not the same.", "Yes.", "No.", "是的。"]) {
+        const answerText = `${prefix} ${supported} [Source 1].`;
+        const result = finalizeGroundedAnswer({ answerText, citations: APPROVAL_CITATIONS });
+        const [verdict, evidence] = result.claimSupport.claims;
+        assert.equal(verdict.supported, false, prefix);
+        assert.deepEqual(verdict.sourceRanks, [], prefix);
+        assert.ok(!verdict.sourceRanksInherited, prefix);
+        assert.equal(evidence.supported, true, prefix);
+        assert.deepEqual(result.removedClaims, [prefix.slice(0, -1)], prefix);
+        assert.equal(result.text, `${supported}. [Source 1]`, prefix);
+      }
+    });
+  }
+});
+
+test("heading lines, rules and numbered references are not bare verdicts", () => {
+  const { claims } = splitAnswerStructure(
+    "## Summary\n---\n- Review document No. 12 and file No. A-25. [Source 1]"
+  );
+  assert.equal(claims.length, 1);
+  assert.match(claims[0].text, /document No\. 12 and file No\. A-25/);
 });
 
 test("splitAnswerStructure inherits only when asked", () => {

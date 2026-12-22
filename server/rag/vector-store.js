@@ -3,6 +3,7 @@ import {
   getHybridFusionMethod,
   getHybridDenseWeight,
   getHybridSparseWeight,
+  getPostgresPoolMax,
   getRetrievalRoute,
   getRetrievalScoringMode,
   getRrfK,
@@ -11,6 +12,8 @@ import {
   isHybridRetrievalEnabled,
 } from "./config.js";
 import { computeAdmissionScore, getResultKey } from "./citations.js";
+import { createConcurrencyLimiter } from "./model-call-guard.js";
+import { throwIfRequestCancelled } from "./request-deadline.js";
 import { buildPublicFilePath } from "./document-utils.js";
 import {
   addDocumentsToLocalIndex,
@@ -805,12 +808,23 @@ export const embedDocumentTextsForIndex = (texts, space) =>
  * searches never fails an upload; any other failure is thrown. Resolves to
  * { spaces, vectorsBySpace } for the spaces that were embedded.
  */
-export const embedTextsForIndexWrite = async ({ texts, embedInSpace = embedDocumentTextsForIndex }) => {
+export const embedTextsForIndexWrite = async ({
+  texts,
+  embedInSpace = embedDocumentTextsForIndex,
+  validateSpaces = null,
+}) => {
   const implementation = getVectorStoreImplementation();
+  const writeSpaces = getIndexWriteEmbeddingSpaces();
   const spaces = [];
   const vectorsBySpace = {};
 
-  for (const [spaceIndex, space] of getIndexWriteEmbeddingSpaces().entries()) {
+  // Only pgvector enforces the declared dimensions. Validate the whole set
+  // before dispatch: an oversized output is not a failed model to fence.
+  if (validateSpaces && implementation.id === VECTOR_STORE_PROVIDERS.pgvector) {
+    await validateSpaces(writeSpaces);
+  }
+
+  for (const [spaceIndex, space] of writeSpaces.entries()) {
     try {
       const vectors = await embedInSpace(texts, space);
 
@@ -947,22 +961,38 @@ export const clearVectorIndex = async ({ client = null } = {}) => {
 export const searchDocuments = async (args) =>
   (await searchDocumentsWithRoutes(args)).results;
 
+// Share one limiter across all subqueries in a comparison step. A hybrid
+// search starts two statements. Keep a large pool from making a single
+// comparison arbitrarily wide and bound non-SQL providers as well.
+export const createDocumentSearchLimiter = () => {
+  const routesPerSearch = isHybridRetrievalEnabled() ? 2 : 1;
+  const capacity = Math.floor(getPostgresPoolMax() / routesPerSearch);
+  return createConcurrencyLimiter(Math.max(1, Math.min(8, capacity)));
+};
+
 export const searchDocumentsPerDocumentWithRoutes = async ({
   queryVector,
   queryText = "",
   docIds,
+  searchLimiter = createDocumentSearchLimiter(),
   topKPerDoc,
 }) => {
   const resultsByDocument = await Promise.all(
-    docIds.map(async (docId) => [
-      docId,
-      await searchDocumentsWithRoutes({
-        queryVector,
-        queryText,
-        docIds: [docId],
-        topK: topKPerDoc,
-      }),
-    ])
+    [...new Set(docIds)].map(async (docId) => {
+      const release = await searchLimiter.acquire();
+      try {
+        throwIfRequestCancelled();
+        const search = await searchDocumentsWithRoutes({
+          queryVector,
+          queryText,
+          docIds: [docId],
+          topK: topKPerDoc,
+        });
+        return [docId, search];
+      } finally {
+        release();
+      }
+    })
   );
 
   return {

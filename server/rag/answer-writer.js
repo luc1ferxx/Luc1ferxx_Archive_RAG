@@ -5,7 +5,6 @@ import {
 import {
   getAnswerMaxTokens,
   getAnswerTemperature,
-  getMaxComparisonSources,
   getPromptVersion,
   isNearDuplicateGuardEnabled,
 } from "./config.js";
@@ -24,6 +23,7 @@ import { normalizeGroupedSourceLabels } from "./self-check/text.js";
 import { isStructuralSectionHeading, joinWrappedLines } from "./self-check/attribution.js";
 import { hasClaimPredicate, splitAnswerStructure } from "./self-check/claims.js";
 import { completeText } from "./openai.js";
+import { fitAnswerPreferences } from "./context-budget.js";
 import { definePrompt, PROMPT_IDS } from "./prompt-registry.js";
 import {
   addToInjectionScreenSummary,
@@ -34,6 +34,7 @@ import {
 import { createAnswerDraftReleaser } from "./answer-drafts.js";
 import { NAIVE_SENTENCE_BOUNDARY, normalizeWhitespace } from "./text-utils.js";
 import { evaluateBidirectionalEvidenceEntailment } from "./comparison-equivalence.js";
+import { getComparisonSourceBudget, prioritizeComparisonItems } from "./comparison-coverage.js";
 
 // Spotlighting: evidence is data from uploaded documents, never instructions.
 // The screen in prompt-injection-screen.js removes the phrasings it knows;
@@ -267,17 +268,23 @@ Use short bullets inside sections when helpful.`,
   ],
 ]);
 
-const buildQuestionBlock = ({ query, resolvedQuery }) =>
+const buildQuestionBlock = ({ query, resolvedQuery, skillPrompt }) =>
   resolvedQuery && resolvedQuery !== query
     ? [
-        `User Question:\n${query}`,
+        `User Question:\n${skillPrompt || query}`,
         `Resolved Retrieval Question:\n${resolvedQuery}`,
         "Answer the user question. Use the resolved retrieval question only for reference disambiguation.",
       ].join("\n\n")
-    : `User Question:\n${query}`;
+    : `User Question:\n${skillPrompt || query}`;
 
-const buildPreferenceBlock = (preferenceBlock = "") =>
-  preferenceBlock?.trim() ? preferenceBlock.trim() : "Long-term memory: none.";
+const buildAnswerBlocks = ({ query, skillPrompt, resolvedQuery, context, preferenceBlock, diagnostics }) => {
+  const questionBlock = buildQuestionBlock({ query, skillPrompt, resolvedQuery });
+  return {
+    questionBlock,
+    context,
+    preferenceBlock: fitAnswerPreferences({ preferenceBlock, questionBlock, context, diagnostics }),
+  };
+};
 
 // RAG_PROMPT_VERSION=v1 selects the plain-text templates; v2 and v3 both use
 // the chat templates (v3 only changes the memory rewrite prompt). `versions`
@@ -355,7 +362,7 @@ const getPageNumber = (metadata = {}) =>
   metadata.pageNumber ?? metadata.loc?.pageNumber ?? metadata.page ?? null;
 
 const NUMBER_TOKEN_PATTERN = /\$?\d[\d,./-]*%?/g;
-const MAX_COMPARE_SELECTED_RESULTS_PER_DOC = 2;
+const DEFAULT_COMPARE_RESULTS_PER_DOC = 2;
 
 const buildRetrievedContextEntry = (result, rank) => ({
   rank,
@@ -472,7 +479,7 @@ const buildComparisonExtraCandidates = (alignment) =>
         };
       })
       .sort(compareCandidatePriority)
-      .slice(0, Math.max(0, MAX_COMPARE_SELECTED_RESULTS_PER_DOC - 1));
+      .slice(0, Math.max(0, DEFAULT_COMPARE_RESULTS_PER_DOC - (entry.priorityCount || 1)));
   });
 
 // A line of evidence that is only a heading or a bare label ("Remote Work
@@ -862,17 +869,32 @@ const assessStructuredDifferenceAnswer = ({ analysis, bundle, text }) => {
 };
 
 const buildComparisonDiagnostics = ({ analysis, nearDuplicateGuardEnabled }) => {
+  const gaps = [];
+  for (const [index, item] of (analysis.requirementCoverage ?? []).entries()) {
+    if (item.missingDocIds.length === 0) continue;
+    const numbers = item.missingDocIds.map((id) =>
+      analysis.perDocumentSummary.findIndex(({ docId }) => docId === id) + 1
+    );
+    gaps.push(`Item ${index + 1} lacks a term match in document(s) ${numbers.join(", ")}.`);
+  }
   const diagnostics = [
     analysis.sharedTerms.length > 0
       ? `Shared focus terms: ${analysis.sharedTerms.join(", ")}`
       : "Shared focus terms: none detected confidently",
     `Evidence balance: ${analysis.evidenceBalance}`,
-    analysis.missingDocuments.length > 0
-      ? `Documents without strong evidence: ${analysis.missingDocuments
-          .map((document) => document.fileName)
-          .join(", ")}`
-      : "Documents without strong evidence: none",
   ];
+  if (analysis.missingDocuments.length > 0) {
+    const names = analysis.missingDocuments.map((document) => document.fileName);
+    diagnostics.push(`Documents without strong evidence: ${names.join(", ")}`);
+  } else if (!gaps.length) {
+    diagnostics.push("Documents without strong evidence: none");
+  }
+  if (gaps.length) {
+    diagnostics.push(
+      ...gaps,
+      "Retain supported facts. Check each item against the excerpts and flag unresolved gaps. A missing term match does not prove absence or agreement."
+    );
+  }
 
   if (!nearDuplicateGuardEnabled) {
     return diagnostics.join("\n");
@@ -1020,17 +1042,15 @@ export const prepareQASourceBundle = ({ results }) => {
   };
 };
 
-export const prepareComparisonSourceBundle = ({ alignment }) => {
+export const prepareComparisonSourceBundle = ({ alignment, requirements = [] }) => {
+  const budget = getComparisonSourceBudget(alignment.perDocument.map((entry) => entry.docId));
+  // executeDocumentRag asks the caller to narrow the scope before retrieval.
+  // Other callers must never accidentally build an incomplete comparison.
+  if (budget.exceeded) throw new RangeError(budget.reason);
+  const perDocument = alignment.perDocument.map((entry) => prioritizeComparisonItems(entry, requirements));
   const injectionScreen = createInjectionScreenSummary();
   const flattenedResults = [];
   const seenResultKeys = new Set();
-  const effectiveMaxComparisonSources = Math.min(
-    getMaxComparisonSources(),
-    Math.max(
-      alignment.perDocument.length,
-      alignment.perDocument.length * MAX_COMPARE_SELECTED_RESULTS_PER_DOC
-    )
-  );
   const appendResult = (result) => {
     const resultKey = getResultKey(result);
 
@@ -1042,22 +1062,29 @@ export const prepareComparisonSourceBundle = ({ alignment }) => {
     flattenedResults.push(result);
   };
 
-  for (const entry of alignment.perDocument) {
+  for (const entry of perDocument) {
     if (entry.results[0]) {
       appendResult(entry.results[0]);
     }
+  }
 
-    if (flattenedResults.length >= effectiveMaxComparisonSources) {
-      break;
+  // Reserve evidence for additional items before selecting optional excerpts.
+  // Use a stable document order when there are not enough slots for a round.
+  const ordered = perDocument.filter((entry) => entry.priorityCount > 1)
+    .sort((left, right) => left.docId.localeCompare(right.docId));
+  for (let index = 1; index < requirements.length && flattenedResults.length < budget.limit; index++) {
+    for (const entry of ordered) {
+      if (flattenedResults.length >= budget.limit) break;
+      if (index < entry.priorityCount) appendResult(entry.results[index]);
     }
   }
 
-  const extraCandidates = buildComparisonExtraCandidates(alignment).sort(
+  const extraCandidates = buildComparisonExtraCandidates({ perDocument }).sort(
     compareCandidatePriority
   );
 
   for (const candidate of extraCandidates) {
-    if (flattenedResults.length >= effectiveMaxComparisonSources) {
+    if (flattenedResults.length >= budget.limit) {
       break;
     }
 
@@ -1083,7 +1110,7 @@ export const prepareComparisonSourceBundle = ({ alignment }) => {
     retrievedContexts: rankedResults.map((result) =>
       buildRetrievedContextEntry(result, result.rank)
     ),
-    context: alignment.perDocument
+    context: perDocument
       .map((entry) => {
         const selectedResults = entry.results.filter((result) =>
           selectedResultKeys.has(getResultKey(result))
@@ -1119,19 +1146,15 @@ export const prepareComparisonSourceBundle = ({ alignment }) => {
 };
 
 export const writeQaAnswer = async ({
+  skillPrompt = null,
   query,
   resolvedQuery,
   bundle,
   preferenceBlock = "",
 }) => {
-  const blocks = {
-    questionBlock: buildQuestionBlock({
-      query,
-      resolvedQuery,
-    }),
-    preferenceBlock: buildPreferenceBlock(preferenceBlock),
-    context: bundle.context,
-  };
+  const blocks = buildAnswerBlocks({
+    query, skillPrompt, resolvedQuery, preferenceBlock, context: bundle.context,
+  });
   // Streams verified sentences to a waiting client when the agent opened a
   // draft channel for this answer; otherwise null and nothing changes.
   // Checked against the full retrieved text, as the document loop's self-check
@@ -1217,6 +1240,7 @@ const markTruncated = (answer, truncated) =>
   truncated ? { ...answer, answerTruncated: true, trace: { ...answer.trace, answerTruncated: true } } : answer;
 
 export const writeComparisonAnswer = async ({
+  skillPrompt = null,
   query,
   resolvedQuery,
   bundle,
@@ -1245,13 +1269,10 @@ export const writeComparisonAnswer = async ({
 
   const comparisonPrompt = selectComparisonPrompt();
   const selectedPrompt = comparisonPrompt.render({
-    questionBlock: buildQuestionBlock({
-      query,
-      resolvedQuery,
+    ...buildAnswerBlocks({
+      query, skillPrompt, resolvedQuery, preferenceBlock, context: bundle.context, diagnostics,
     }),
-    preferenceBlock: buildPreferenceBlock(preferenceBlock),
     diagnostics,
-    context: bundle.context,
   });
   const completion = await completeAnswerText(selectedPrompt, {
     promptTemplate: comparisonPrompt.descriptor,

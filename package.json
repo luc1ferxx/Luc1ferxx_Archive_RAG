@@ -4,6 +4,7 @@
   "private": true,
   "dependencies": {
     "@babel/runtime": "^7.29.7",
+    "@noble/hashes": "2.5.0",
     "antd": "^5.8.4",
     "axios": "^1.5.0",
     "react": "^18.2.0",
@@ -23,6 +24,7 @@
     "vitest": "^3.2.0"
   },
   "scripts": {
+    "demo:agent": "node server/evaluation/run-agent-demo.mjs",
     "dev": "concurrently \"npm start\" \"npm run server\"",
     "server": "cd server && npm run start",
     "start": "vite",

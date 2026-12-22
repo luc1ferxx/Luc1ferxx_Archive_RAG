@@ -5,7 +5,13 @@ import {
 } from "./agent-intent-rules.js";
 import { normalizeIntentText } from "./agent-intent-validator.js";
 
-const ALLOWED_EXPERIENCE_INTENT_IDS = new Set(Object.values(AGENT_INTENT_IDS));
+// Only successful read-only chains may nominate or boost a candidate.
+// Corrections and gap hints are still visible to the planner as advice.
+const ALLOWED_EXPERIENCE_INTENT_IDS = new Set([
+  AGENT_INTENT_IDS.contractReviewChain,
+  AGENT_INTENT_IDS.compareRiskChain,
+  AGENT_INTENT_IDS.projectChangeChain,
+]);
 
 export const normalizeExperienceHints = (experienceMemory = {}) =>
   Array.isArray(experienceMemory.planningHints)
@@ -26,6 +32,7 @@ export const normalizeExperienceHints = (experienceMemory = {}) =>
         }))
         .filter(
           (hint) =>
+            hint.type === "successful_plan" &&
             hint.intentId &&
             ALLOWED_EXPERIENCE_INTENT_IDS.has(hint.intentId) &&
             hint.confidence >= 0.45

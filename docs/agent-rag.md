@@ -146,6 +146,12 @@ custom Skill DAG 由 LangGraph.js 调度：按 superstep 进入节点，进程�
 
 ### 有界 replan
 
+在符合条件的单根只读图中，执行器会在后续步骤开始前检查首个节点的证据。缺少文档时先挂起待执行节点，再校验补查提案、剩余预算和下游输入绑定。参见[动态重规划的时序与恢复](agent-dynamic-planning.md)和[跨论文评测](agent-papers.md)。
+
+有重规划器且未显式指定 Skill 调用上限时，双 Skill 链在主图两次调用之外保留一次补救预算。初始图不能挪用它。对缺少证据的只读节点，补丁可缩小查询范围。成功的补救只关闭同一 Skill、同一范围内相应的失败，保留原尝试供回放。显式预算一直优先。
+
+[两份合同的定量比较](../server/rag/agent-contract-execution.js)走独立的受限路径。比较、风险提示和条件待办共享一张逐字段证据表。第二次检索只查询缺少的字段和相关文档，合并结果后重新检查冲突。它使用文档调用预算，无需调用图重规划模型。详见[案例](agent-demo.md)。
+
 触发条件限定为 `insufficient_evidence`、`retryable_failure`、`output_schema_failure`、`missing_input`、`unmet_success_criterion`。Replanner 只返回 graph patch，不执行任何工具；patch 必须重新过同一个 validator，不能扩大 scope、白名单或预算。已完成的 node 默认不重跑（`completed` 和上一轮 `reused` 都算既成事实）；如果有写副作用的 node 已尝试但失败，不能证明写入未落地，因此本轮不自动 replan，避免整图第二次运行时重做该 node。指纹集合会拒绝重复等价的 plan，`DEFAULT_MAX_REPLANS` 为 `1`。无进展或预算耗尽时返回 `abstain`，交由上游走 clarification 或 evidence-limited answer，而不是继续重试。预算只看选中的 Skill 实际会用的预算键（custom Skill 都是 `customSkillCalls`）：这些键都为 0 时，在调用 replanner 模型之前就以 `replan_budget_exhausted` 弃答（阶段 12 之前，只要网页搜索等别的键还剩就会先调一次模型，补丁再因预算不足被拒）。Replan 的拒绝原因同样有稳定 code：`replan_not_triggered`、`replan_limit_reached`、`replan_budget_exhausted`、`replan_no_progress`、`replan_duplicate_plan`、`replan_invalid_patch`、`replan_adapter_failed`、`replan_completed_node_retired`、`replan_side_effect_node_failed`、`replan_side_effect_node_retired`。
 
 ### 图排不出来时
@@ -195,7 +201,7 @@ Approval 仍然绑定原始 input hash：交给 Capability 的每个审批都必
 
 "不重跑已完成的 node"先由 step executor 限定 `retry_failed_step` / approval resume 的目标（没有 `resume_from_step`，阶段 9 删除）；对于 graph node，通用单步 retry 会在任何状态修改前拒绝，中断的图只能走整图恢复，以免跳过依赖、输出契约和预算。该拒绝也在 run store 的单次 CAS 内重新判断，覆盖预检与状态修改之间的竞态；只有持久事件能证明是在终态 graph event 之后创建的外层 step/gate 才可单步续跑。图节点的启动和结算都必须携带同一恢复 claim。Graph replan 则用 `completedNodeRuns` 复用已完成或已 `reused` 的 node。Guarded stage 进一步把 graph、owner、已结算 node 和预算起点写入同一个 agent run 的私有 checkpoint；专用续跑路径会校验摘要、scope、文档、graph、live Skill contract 与已持久化 step，重算已发生的预算后才复用已完成节点。`runAgentRag` 不重入已有的 run：带 `agentRunId` 的请求新建一个 run（记一条指向原 run 的 `run_continued` 事件），不改写原 run 的快照和事件。状态不一致、缺少已完成 step 的 checkpoint、或 node 仍处于未知 in-flight 状态时会拒绝静默续跑，转由 recovery policy 处理。公开 `/agent-runs` 投影不暴露私有 checkpoint。
 
-启动自动恢复只续跑图，不单独重放任何 step。能续跑的只有 guarded custom-Skill 图（已删除的 v3 统一图留下的 run 不续跑，没结束的交给人，被更早一次启动恢复领取过的也一样，原因 `unified_graph_removed` 或 `unknown_in_flight_node`，见 ADR 0001 阶段 10）。只有 `guarded` checkpoint 与已存 step 能对账、没有待审批 gate，且持久化的外层 execution plan 恰好只有 `custom_skills` 阶段时，recovery 才通过持久化的单次 CAS claim 调用 `resumeAgentExecutionGraphRun()`。它直接使用已存 plan/graph 续跑，不重新调用 Intent 或外层 planner；已完成 node 复用，未知 in-flight 节点、owner/step 不匹配、含 document/Web 等外层阶段的 run 一般转人工恢复。自动续跑只在节点间的安全边界发生；即使 in-flight 节点声明 `readOnly`，存储层也无法证明旧 worker 已停止，因此仍转人工。`phase` 已是 `completed` 或 `partial`、但 run 尚未终结时也不自动 claim：旧 worker 可能正在写入经验或提交最终响应，这个终结窗口转人工；`agent-run-recovery.test.mjs` 覆盖两个 phase。claim 和下一节点的启动在同一 run-revision CAS 上互斥：旧 worker 先启动则 claim 失败，claim 先完成则旧 worker 在调用 Skill 前被挡住。其他 worker 遇到已领取的 graph 会跳过而不改写状态；如果 owner 在领取后崩溃，claim 不会自动重放，需要运维定位并人工处理。这不意味着整个 AgentRAG execution plan 都支持自动续跑。`eval:recovery-observability` 的 `skill_graph_startup_resume` 使用同一内存 store 重建服务实例，覆盖生产续跑 API 和 checkpoint 协议；独立的 `agent-execution-graph-postgres.integration.test.mjs` 则在真实 PostgreSQL 上由另一个 Node 进程续跑，验证已完成写节点不重放。真实发布仍需通过同提交的 release 证据门禁。
+[执行租约](agent-leases.md)会阻止其他实例处理尚未过期的运行。恢复服务会在启动时扫描，并周期检查已过期的租约。下述自动恢复只续跑图，不单独重放任何 step。能续跑的只有 guarded custom-Skill 图（已删除的 v3 统一图留下的 run 不续跑，没结束的交给人，被更早一次启动恢复领取过的也一样，原因 `unified_graph_removed` 或 `unknown_in_flight_node`，见 ADR 0001 阶段 10）。只有 `guarded` checkpoint 与已存 step 能对账、没有待审批 gate，且持久化的外层 execution plan 恰好只有 `custom_skills` 阶段时，recovery 才通过持久化的单次 CAS claim 调用 `resumeAgentExecutionGraphRun()`。它直接使用已存 plan/graph 续跑，不重新调用 Intent 或外层 planner；已完成 node 复用，未知 in-flight 节点、owner/step 不匹配、含 document/Web 等外层阶段的 run 一般转人工恢复。自动续跑只在节点间的安全边界发生；即使 in-flight 节点声明 `readOnly`，存储层也无法证明旧 worker 已停止，因此仍转人工。`phase` 已是 `completed` 或 `partial`、但 run 尚未终结时也不自动 claim：旧 worker 可能正在写入经验或提交最终响应，这个终结窗口转人工；`agent-run-recovery.test.mjs` 覆盖两个 phase。claim 和下一节点的启动在同一 run-revision CAS 上互斥：旧 worker 先启动则 claim 失败，claim 先完成则旧 worker 在调用 Skill 前被挡住。其他 worker 遇到已领取的 graph 会跳过而不改写状态；如果 owner 在领取后崩溃，claim 不会自动重放，需要运维定位并人工处理。这不意味着整个 AgentRAG execution plan 都支持自动续跑。`eval:recovery-observability` 的 `skill_graph_startup_resume` 使用同一内存 store 重建服务实例，覆盖生产续跑 API 和 checkpoint 协议；独立的 `agent-execution-graph-postgres.integration.test.mjs` 则在真实 PostgreSQL 上由另一个 Node 进程续跑，验证已完成写节点不重放。真实发布仍需通过同提交的 release 证据门禁。
 
 ### 当前限制
 
@@ -495,6 +501,8 @@ Span 在 AsyncLocalStorage 上下文里嵌套，所以 `ragService` 深处的模
 - `document_follow_up_budget_exhausted`
 
 ## Working memory
+
+跨轮使用的会话历史按文档顺序与版本隔离。可选内容受字符和估算 token 双重预算约束。规划时会先处理有效期内的负反馈，详见[上下文与经验记忆](agent-context-memory.md)。
 
 Working memory 是一次 agent run 内的短期状态，不写入长期记忆。它记录：
 

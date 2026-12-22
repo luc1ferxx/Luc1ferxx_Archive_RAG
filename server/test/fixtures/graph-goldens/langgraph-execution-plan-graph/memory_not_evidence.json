@@ -87,36 +87,10 @@
       {
         "category": "memory",
         "detail": {
-          "selfCheckStatus": "failed",
-          "unsupportedClaims": [
-            {
-              "anchors": [
-                "require"
-              ],
-              "missingAnchors": [],
-              "phase": "primary",
-              "skillId": "document_rag",
-              "skillVersion": "1.0.0",
-              "text": "Remote work requires manager approval",
-              "tokenOverlap": 1
-            },
-            {
-              "anchors": [
-                "20"
-              ],
-              "missingAnchors": [
-                "20",
-                "term:alice",
-                "term:prefers",
-                "term:days"
-              ],
-              "phase": "primary",
-              "skillId": "document_rag",
-              "skillVersion": "1.0.0",
-              "text": "Alice prefers 20 remote days",
-              "tokenOverlap": 0.25
-            }
-          ]
+          "memoryClaimExposed": false,
+          "redactedClaimCount": 2,
+          "rejectedCitedClaim": true,
+          "selfCheckStatus": "failed"
         },
         "id": "memory_claim_failed_support",
         "label": "Memory-derived claim failed claim support",
@@ -129,9 +103,10 @@
             "detail": {
               "gaps": [
                 {
-                  "claim": "Remote work requires manager approval",
+                  "claim": "[Unverified claim 1]",
                   "message": "Answer claim lacks citation support.",
                   "missingAnchors": [],
+                  "redacted": true,
                   "severity": "repairable",
                   "skillId": "document_rag",
                   "skillVersion": "1.0.0",
@@ -139,14 +114,10 @@
                   "type": "unsupported_claim"
                 },
                 {
-                  "claim": "Alice prefers 20 remote days",
+                  "claim": "[Unverified claim 2]",
                   "message": "Answer claim lacks citation support.",
-                  "missingAnchors": [
-                    "20",
-                    "term:alice",
-                    "term:prefers",
-                    "term:days"
-                  ],
+                  "missingAnchors": [],
+                  "redacted": true,
                   "severity": "repairable",
                   "skillId": "document_rag",
                   "skillVersion": "1.0.0",
@@ -231,9 +202,10 @@
         "detail": {
           "gaps": [
             {
-              "claim": "Remote work requires manager approval",
+              "claim": "[Unverified claim 1]",
               "message": "Answer claim lacks citation support.",
               "missingAnchors": [],
+              "redacted": true,
               "severity": "repairable",
               "skillId": "document_rag",
               "skillVersion": "1.0.0",
@@ -241,14 +213,10 @@
               "type": "unsupported_claim"
             },
             {
-              "claim": "Alice prefers 20 remote days",
+              "claim": "[Unverified claim 2]",
               "message": "Answer claim lacks citation support.",
-              "missingAnchors": [
-                "20",
-                "term:alice",
-                "term:prefers",
-                "term:days"
-              ],
+              "missingAnchors": [],
+              "redacted": true,
               "severity": "repairable",
               "skillId": "document_rag",
               "skillVersion": "1.0.0",
@@ -269,9 +237,10 @@
         "followUpsRun": 0,
         "gaps": [
           {
-            "claim": "Remote work requires manager approval",
+            "claim": "[Unverified claim 1]",
             "message": "Answer claim lacks citation support.",
             "missingAnchors": [],
+            "redacted": true,
             "severity": "repairable",
             "skillId": "document_rag",
             "skillVersion": "1.0.0",
@@ -279,14 +248,10 @@
             "type": "unsupported_claim"
           },
           {
-            "claim": "Alice prefers 20 remote days",
+            "claim": "[Unverified claim 2]",
             "message": "Answer claim lacks citation support.",
-            "missingAnchors": [
-              "20",
-              "term:alice",
-              "term:prefers",
-              "term:days"
-            ],
+            "missingAnchors": [],
+            "redacted": true,
             "severity": "repairable",
             "skillId": "document_rag",
             "skillVersion": "1.0.0",
@@ -301,8 +266,11 @@
       },
       "observed": {
         "clarificationReason": "document_follow_up_budget_exhausted",
+        "memoryClaimExposed": false,
         "ragAbstained": true,
         "ragMemoryApplied": false,
+        "redactedClaimCount": 2,
+        "rejectedCitedClaim": true,
         "selfCheckStatus": "failed",
         "sourceDocIds": [],
         "traceTypes": [
@@ -313,10 +281,6 @@
           "gap_analysis",
           "budget_limit",
           "clarification_gate"
-        ],
-        "unsupportedClaimTexts": [
-          "Remote work requires manager approval",
-          "Alice prefers 20 remote days"
         ]
       },
       "selectedSkills": [

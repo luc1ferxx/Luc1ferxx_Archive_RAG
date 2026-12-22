@@ -1,13 +1,16 @@
 import { runWithAnswerDraftChannel } from "./answer-drafts.js";
 import { consumeBudget } from "./agent-budget.js";
+import {
+  checkDocumentAnswer,
+  publicDocumentAnswer,
+  publicDocumentCheck,
+} from "./agent-document-evidence.js";
 import { buildAgentRetrievalPlan } from "./agent-query-planner.js";
 import { serializeError } from "../lib/error-text.js";
 import { buildEvidenceClarification } from "./agent-response-builder.js";
 import {
   buildEvidenceGaps,
   buildFollowUpQuestion,
-  evaluateDocumentEvidenceWithJudge,
-  selectBetterRagResult,
 } from "./agent-self-check.js";
 import {
   buildGapAnalysisSummary,
@@ -29,12 +32,13 @@ const noop = () => {};
 
 // answerTruncated appears only when an output limit cut the answer model's
 // reply off, so with no reply cut the step output keeps its shape.
-const buildRagStepOutput = (result = {}) =>
+const buildRagStepOutput = (result, check) =>
   result.ok
     ? {
         abstained: Boolean(result.value?.abstained),
         citationCount: result.value?.citations?.length ?? 0,
-        text: result.text ?? result.value?.text ?? "",
+        text: check.passed ? result.value.text : "",
+        ...(!check.passed ? { verified: false } : {}),
         ...(result.value?.answerTruncated === true ? { answerTruncated: true } : {}),
       }
     : null;
@@ -48,12 +52,6 @@ const buildRagStepError = (result = {}, fallbackMessage) =>
       };
 
 const DOCUMENT_RAG_PRIMARY_STEP_ID = "document_rag:primary";
-
-// Only a comparison must cite two documents: a question one document answers
-// passes on that document's citations however many are in scope. Without a
-// plan the intent is unknown, so the default of two stays.
-const getMaxRequiredDocCoverage = (retrievalPlan) =>
-  retrievalPlan && retrievalPlan.intent !== "comparison" ? 1 : 2;
 
 // Both phases call ragService.chat with the live session/user identity and
 // memoryWrites: false (the agent records the user's exchange once, after
@@ -119,10 +117,9 @@ export const runDocumentRagLoop = async ({
 
   let documentEvidenceClarification = null;
   let ragResult = null;
-  // One claim-check memo for this /chat: the follow-up check, the choice
-  // between the two answers, and the finalizer (through the returned result)
-  // reuse what an earlier check computed for the same text and evidence.
+  // The follow-up and finalizer reuse earlier checks of the same evidence.
   const evidenceContext = createSelfCheckEvidenceContext();
+  const claimLabels = new Map();
   const primaryInput = buildDocumentRagStepInput({
     docIds,
     documentRagSkill,
@@ -133,6 +130,7 @@ export const runDocumentRagLoop = async ({
   });
   const primaryBudget = consumeBudget(budgetState, documentRagSkill.budgetKey);
   let primaryRagResult = null;
+  let primaryCheck;
 
   if (primaryBudget.ok) {
     await stepLifecycle?.startStep?.({
@@ -161,6 +159,11 @@ export const runDocumentRagLoop = async ({
           }
         )
       );
+      // Check before completing the step: its output is visible even while
+      // a second lookup or a web approval is still pending.
+      primaryCheck = await checkDocumentAnswer({
+        ragResult: primaryRagResult, docIds, evidenceContext, retrievalPlan,
+      });
     } catch (error) {
       await stepLifecycle?.failStep?.({
         error,
@@ -172,7 +175,7 @@ export const runDocumentRagLoop = async ({
     if (primaryRagResult.ok) {
       await stepLifecycle?.completeStep?.({
         id: DOCUMENT_RAG_PRIMARY_STEP_ID,
-        output: buildRagStepOutput(primaryRagResult),
+        output: buildRagStepOutput(primaryRagResult, primaryCheck),
       });
     } else {
       await stepLifecycle?.failStep?.({
@@ -181,7 +184,7 @@ export const runDocumentRagLoop = async ({
           "Unable to answer from the document."
         ),
         id: DOCUMENT_RAG_PRIMARY_STEP_ID,
-        output: buildRagStepOutput(primaryRagResult),
+        output: null,
       });
 
       // No answer because a dependency is down (retrieval, the model, the
@@ -231,7 +234,7 @@ export const runDocumentRagLoop = async ({
             "Unable to answer from the document."
           )}`,
       input: primaryInput,
-      output: buildRagStepOutput(primaryRagResult),
+      output: buildRagStepOutput(primaryRagResult, primaryCheck),
       error: buildRagStepError(
         primaryRagResult,
         "Unable to answer from the document."
@@ -243,15 +246,7 @@ export const runDocumentRagLoop = async ({
     });
   }
 
-  // The judge (RAG_CLAIM_JUDGE=llm) re-checks claims the lexical check
-  // rejected; off, this is the lexical check alone.
-  const primaryCheck = await evaluateDocumentEvidenceWithJudge({
-    ragResult: primaryRagResult,
-    docIds,
-    evidenceContext,
-    maxRequiredDocCoverage: getMaxRequiredDocCoverage(retrievalPlan),
-  });
-
+  const visiblePrimaryCheck = primaryCheck && publicDocumentCheck(primaryCheck, claimLabels);
   if (primaryBudget.ok) {
     recordWorkingMemoryClaimSupport({
       skill: documentRagSkill,
@@ -264,17 +259,17 @@ export const runDocumentRagLoop = async ({
       label: "Self Check",
       status: primaryCheck.passed ? "completed" : "failed",
       summary: buildSelfCheckSummary(primaryCheck),
-      detail: primaryCheck,
+      detail: visiblePrimaryCheck,
     });
   }
 
   if (
-    primaryCheck.retryRecommended &&
+    primaryCheck?.retryRecommended &&
     executionLoop.followUpsRun < executionLoop.maxFollowUps
   ) {
     const gaps = recordExecutionGaps({
       skill: documentRagSkill,
-      check: primaryCheck,
+      check: visiblePrimaryCheck,
     });
 
     executionLoop.stoppedReason = "follow_up_planned";
@@ -299,7 +294,7 @@ export const runDocumentRagLoop = async ({
       question,
       resolvedQuestion,
     });
-    const followUpRetrievalPlan = buildAgentRetrievalPlan({
+    const followUpRequest = {
       question: followUpQuestion,
       plan,
       docIds,
@@ -307,12 +302,12 @@ export const runDocumentRagLoop = async ({
       focus: {
         originalQuestion: resolvedQuestion || question,
         reasons: primaryCheck.reasons,
-        unsupportedClaims: primaryCheck.claimSupport?.claims
-          ?.filter((claim) => !claim.supported)
-          .map((claim) => claim.text) ?? [],
         gaps,
       },
-    });
+    };
+    // Only the live lookup needs the rejected text. Persist the same question,
+    // issue types and options for a retry without saving a copy of the claim.
+    const followUpRetrievalPlan = buildAgentRetrievalPlan(followUpRequest);
     const followUpBudget = consumeBudget(
       budgetState,
       documentRagSkill.budgetKey
@@ -356,20 +351,40 @@ export const runDocumentRagLoop = async ({
       });
 
       let followUpRagResult = null;
+      let followUpCheck;
 
       try {
+        const lookupPlan = buildAgentRetrievalPlan({
+          ...followUpRequest,
+          focus: {
+            ...followUpRequest.focus,
+            unsupportedClaims: primaryCheck.claimSupport.claims
+              .filter((claim) => !claim.supported)
+              .map((claim) => claim.text),
+          },
+        });
         followUpRagResult = await executeObservedSkill(
           documentRagSkill,
           {
             ...followUpInput,
+            retrievalPlan: lookupPlan,
             accessScope,
             ragService,
           },
           {
             phase: "follow_up",
             budget: followUpBudget,
+            observedRetrievalPlan: followUpRetrievalPlan,
           }
         );
+        if (followUpRagResult.ok) {
+          followUpCheck = await checkDocumentAnswer({
+            ragResult: followUpRagResult,
+            docIds,
+            evidenceContext,
+            retrievalPlan: followUpRetrievalPlan,
+          });
+        }
       } catch (error) {
         await stepLifecycle?.failStep?.({
           error,
@@ -381,7 +396,7 @@ export const runDocumentRagLoop = async ({
       if (followUpRagResult.ok) {
         await stepLifecycle?.completeStep?.({
           id: followUpStepId,
-          output: buildRagStepOutput(followUpRagResult),
+          output: buildRagStepOutput(followUpRagResult, followUpCheck),
         });
       } else {
         await stepLifecycle?.failStep?.({
@@ -390,7 +405,7 @@ export const runDocumentRagLoop = async ({
             "Unable to run follow-up document evidence lookup."
           ),
           id: followUpStepId,
-          output: buildRagStepOutput(followUpRagResult),
+          output: null,
         });
       }
 
@@ -414,7 +429,7 @@ export const runDocumentRagLoop = async ({
               "Unable to run follow-up document evidence lookup."
             )}`,
         input: followUpInput,
-        output: buildRagStepOutput(followUpRagResult),
+        output: buildRagStepOutput(followUpRagResult, followUpCheck),
         error: buildRagStepError(
           followUpRagResult,
           "Unable to run follow-up document evidence lookup."
@@ -427,14 +442,7 @@ export const runDocumentRagLoop = async ({
       });
 
       if (followUpRagResult.ok) {
-        const followUpCheck = await evaluateDocumentEvidenceWithJudge({
-          ragResult: followUpRagResult,
-          docIds,
-          evidenceContext,
-          maxRequiredDocCoverage: getMaxRequiredDocCoverage(
-            followUpRetrievalPlan
-          ),
-        });
+        const visibleFollowUpCheck = publicDocumentCheck(followUpCheck, claimLabels);
         recordWorkingMemoryClaimSupport({
           skill: documentRagSkill,
           phase: "follow_up",
@@ -446,7 +454,7 @@ export const runDocumentRagLoop = async ({
           label: "Follow-up Self Check",
           status: followUpCheck.passed ? "completed" : "failed",
           summary: buildSelfCheckSummary(followUpCheck),
-          detail: followUpCheck,
+          detail: visibleFollowUpCheck,
         });
 
         executionLoop.stoppedReason = followUpCheck.passed
@@ -454,6 +462,9 @@ export const runDocumentRagLoop = async ({
           : "follow_up_unresolved";
 
         if (followUpCheck.passed) {
+          // A rejected primary answer can have more citations but cannot
+          // displace a verified follow-up.
+          ragResult = followUpRagResult;
           resolveWorkingMemoryGaps({
             skill: documentRagSkill,
             phase: "follow_up",
@@ -461,9 +472,9 @@ export const runDocumentRagLoop = async ({
         }
 
         if (!followUpCheck.passed) {
-          const followUpGaps = (followUpCheck.gaps?.length
-            ? followUpCheck.gaps
-            : buildEvidenceGaps(followUpCheck)).map((gap) => ({
+          const followUpGaps = (visibleFollowUpCheck.gaps?.length
+            ? visibleFollowUpCheck.gaps
+            : buildEvidenceGaps(visibleFollowUpCheck)).map((gap) => ({
               ...gap,
               skillId: documentRagSkill.id,
               skillVersion: documentRagSkill.version,
@@ -479,23 +490,29 @@ export const runDocumentRagLoop = async ({
             gaps: followUpGaps,
           });
         }
+      } else {
+        executionLoop.stoppedReason = "follow_up_failed";
+        documentEvidenceClarification = buildEvidenceClarification({
+          reason: "document_evidence_unresolved_after_follow_up",
+          check: primaryCheck,
+          gaps,
+        });
       }
-
-      ragResult = selectBetterRagResult({
-        evidenceContext,
-        primary: primaryRagResult,
-        retry: followUpRagResult,
-      });
     }
-  } else if (primaryCheck.retryRecommended) {
+  } else if (primaryCheck?.retryRecommended) {
     executionLoop.stoppedReason = "follow_up_limit_reached";
     documentEvidenceClarification = buildEvidenceClarification({
       reason: "document_follow_up_limit_reached",
       check: primaryCheck,
-      gaps: primaryCheck.gaps?.length
-        ? primaryCheck.gaps
-        : buildEvidenceGaps(primaryCheck),
+      gaps: visiblePrimaryCheck.gaps?.length
+        ? visiblePrimaryCheck.gaps
+        : buildEvidenceGaps(visiblePrimaryCheck),
     });
+  }
+
+  if (documentEvidenceClarification) {
+    const value = publicDocumentAnswer(primaryRagResult.value, primaryCheck);
+    ragResult = { ...primaryRagResult, ...value, value };
   }
 
   return {

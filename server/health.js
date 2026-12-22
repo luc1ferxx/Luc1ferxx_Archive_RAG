@@ -99,6 +99,7 @@ import {
   isRemoteAgentEnabled,
   isRemoteRetrievalEnabled,
   SERVICE_TIERS,
+  SINGLE_AGENT_ADVICE,
 } from "./rag/service-topology.js";
 
 const buildEntry = (status, details = {}) => ({
@@ -1675,7 +1676,7 @@ const checkAgentServiceHealth = async ({ env = process.env, lookup = lookupHostA
     .filter(({ count }) => count > 1)
     .map(
       ({ count, host }) =>
-        `AGENT_SERVICE_URL's host ${host} resolves to ${count} addresses, so ${count} agents may answer there (for example Compose --scale agent=${count}); run a single agent: each agent's startup recovery treats every running run as interrupted, another agent's live ones included.`
+        `AGENT_SERVICE_URL's host ${host} resolves to ${count} addresses, so ${count} agents may answer there (for example Compose --scale agent=${count}). ${SINGLE_AGENT_ADVICE}`
     );
 
   return buildEntry(reachableReplicas === replicas.length && sharedNames.length === 0 ? "ok" : "warning", {

@@ -51,6 +51,10 @@ export const SERVICE_ROLES = Object.freeze([
 
 export const DEFAULT_SERVICE_ROLE = "all";
 
+// Shared by startup validation and the DNS check in health.js.
+export const SINGLE_AGENT_ADVICE =
+  "Please run a single agent. AgentRun leases protect individual runs. Background task scheduling and per-tenant concurrency checks still rely on process-local state.";
+
 // The tiers a request can be sent to, which are also the audiences of the
 // internal tokens those tiers accept.
 export const SERVICE_TIERS = Object.freeze({
@@ -279,11 +283,9 @@ export const validateServiceTopology = (env = process.env) => {
     }
   }
 
-  // shortcut: one agent only; its startup recovery cannot tell another agent's live run from an interrupted one. Upgrade with run ownership, leases and heartbeats before supporting agent replicas.
+  // JobOrchestrator serializes each tenant's task claims within one process.
   if (parsed[SERVICE_TIERS.agent].urls.length > 1) {
-    warnings.push(
-      "AGENT_SERVICE_URL lists more than one agent; run a single agent: each agent's startup recovery treats every running run as interrupted, another agent's live ones included."
-    );
+    warnings.push(`AGENT_SERVICE_URL lists more than one agent. ${SINGLE_AGENT_ADVICE}`);
   }
 
   const hasUrls = (tier) => parsed[tier].urls.length > 0;

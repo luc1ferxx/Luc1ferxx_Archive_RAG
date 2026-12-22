@@ -1,9 +1,11 @@
 import { applyExperienceHintsToCandidates } from "./agent-intent-memory-hints.js";
+import { isSimpleDocumentFact, recallSemanticIntents } from "./agent-semantic-routing.js";
 import {
   deterministicIntentPlannerAdapter,
   llmIntentPlannerAdapter,
 } from "./agent-intent-llm-adapter.js";
 import {
+  buildIntentPlanCandidate,
   buildIntentPlanCandidates,
 } from "./agent-intent-rules.js";
 import {
@@ -50,11 +52,10 @@ export const createAgentIntentPlanResult = async ({
   question,
   taskMemory = null,
 } = {}) => {
-  const candidates = applyExperienceHintsToCandidates({
-    candidates: providedCandidates ?? buildIntentPlanCandidates({
-      docIds,
-      question,
-    }),
+  const initial = providedCandidates ?? buildIntentPlanCandidates({ docIds, question });
+  const compound = initial.length === 1 && initial[0].plan?.contractTask;
+  const candidates = compound ? initial : applyExperienceHintsToCandidates({
+    candidates: initial,
     docIds,
     experienceMemory,
     question,
@@ -62,6 +63,17 @@ export const createAgentIntentPlanResult = async ({
   const fallbackPlannerId = normalizePlannerId(fallbackPlannerAdapter);
   const requestedPlannerId = normalizePlannerId(plannerAdapter);
   const rolloutMode = getPlannerRolloutMode(plannerAdapter);
+  const weakMatch = !providedCandidates && !taskMemory && docIds.length && candidates.length === 1 &&
+    candidates[0].id === "document" && !experienceMemory?.planningHints?.length;
+  const fastPath = weakMatch && docIds.length === 1 && plannerAdapter?.fastPath && isSimpleDocumentFact(question);
+  let semantic;
+  if (weakMatch && !fastPath && plannerAdapter?.semanticRouter && question &&
+      !/(?:不用|不要|无需|别帮)|\b(?:no|not|without)\b/i.test(question)) {
+    semantic = await recallSemanticIntents({ router: plannerAdapter.semanticRouter, docIds, question });
+    for (const intentId of semantic.intentIds) {
+      candidates.push(buildIntentPlanCandidate({ intentId, reason: "Retrieved from Skill examples and counterexamples." }));
+    }
+  }
   const withRolloutMetadata = (planner = {}) =>
     rolloutMode
       ? {
@@ -97,9 +109,15 @@ export const createAgentIntentPlanResult = async ({
   };
   const attachRolloutMode = ({ plan, planner }) => ({
     plan,
-    planner: withRolloutMetadata(planner),
+    planner: withRolloutMetadata(semantic ? { ...planner, semantic } : planner),
   });
 
+  if (compound || fastPath) {
+    const result = await createFallbackResult();
+    return attachRolloutMode({ ...result, planner: {
+      ...result.planner, requestedPlannerId, policy: compound ? "contract_dependencies" : "single_document_fact",
+    } });
+  }
   if (!plannerAdapter || plannerAdapter === fallbackPlannerAdapter) {
     return attachRolloutMode(await createFallbackResult());
   }

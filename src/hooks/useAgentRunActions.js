@@ -20,9 +20,16 @@ const buildAgentRunActionAnswer = (currentAnswer = {}, result = {}) => {
     : {
         ...currentAnswer,
       };
+  // A decision may return only the run. Both projections must then replace
+  // the plan that was waiting for approval on the original turn.
+  const plan = run?.result?.agentTaskPlan;
 
   return {
     ...nextAnswer,
+    ...(plan && {
+      agentTaskPlan: plan,
+      agentObservability: { ...nextAnswer.agentObservability, taskPlan: plan },
+    }),
     agentRunRecovery: run?.recovery ?? nextAnswer.agentRunRecovery,
     agentRunStatus: run?.status ?? nextAnswer.agentRunStatus,
     agentRunSteps: run?.steps ?? nextAnswer.agentRunSteps,
@@ -100,17 +107,13 @@ export const useAgentRunActions = ({
           return;
         }
 
-        const updatedGates = result?.run?.approvalGates ?? [];
-        const updatedSteps = result?.run?.steps ?? [];
-
         updateTurnByRunId(runId, (currentTurn) => ({
           ...currentTurn,
           answer: {
-            ...currentTurn.answer,
+            ...buildAgentRunActionAnswer(currentTurn.answer, { run: result?.run }),
             agentAnswer: t("app.approvalDeniedAnswer"),
-            agentRunStatus: result?.run?.status ?? currentTurn.answer?.agentRunStatus,
-            agentRunSteps: updatedSteps,
-            approvalGates: updatedGates,
+            agentRunSteps: result?.run?.steps ?? [],
+            approvalGates: result?.run?.approvalGates ?? [],
             clarification: {
               ...(currentTurn.answer?.clarification ?? {}),
               needed: false,

@@ -521,6 +521,33 @@
           "receipts",
           "__proto__"
         ],
+        "nodes": [
+          {
+            "dependsOn": [],
+            "nodeId": "risk:v2|draft",
+            "skillId": "risk_review"
+          },
+          {
+            "dependsOn": [
+              "risk:v2|draft"
+            ],
+            "nodeId": "__start__",
+            "skillId": "extract_timeline"
+          },
+          {
+            "dependsOn": [],
+            "nodeId": "receipts",
+            "skillId": "compare_documents"
+          },
+          {
+            "dependsOn": [
+              "__start__",
+              "receipts"
+            ],
+            "nodeId": "__proto__",
+            "skillId": "summarize_contract"
+          }
+        ],
         "version": "v1"
       },
       "mode": "guarded",

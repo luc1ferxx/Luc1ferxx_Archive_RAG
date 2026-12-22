@@ -381,11 +381,13 @@ test("startup explains an interrupted run and never picks a step to replay", () 
 
 const createGraphRecoveryFixture = async ({
   agentRunStore = createInMemoryAgentRunStore(),
+  executionLeases = false,
   outerStepIds = ["custom_skills"],
 } = {}) => {
   const accessScope = { userId: "alice", workspaceId: "workspace-a" };
   const agentRunService = createAgentRunService({
     agentRunStore,
+    executionLeases,
   });
   const runId = `graph-${outerStepIds.join("-")}`;
   const goal = "Compare these documents.";
@@ -874,3 +876,67 @@ test("an executed guarded graph with a missing checkpoint is manual recovery", a
   });
   assert.equal(run.result.recovery.reason, "graph_checkpoint_missing");
 });
+
+
+for (const inFlight of [false, true]) {
+  test(`expired graph claim with ${inFlight ? "an uncertain write goes manual" : "no in-flight node is safely replaced once"}`, async () => {
+    let time = 0;
+    const agentRunStore = createInMemoryAgentRunStore({ leaseClock: () => time });
+    const { agentRunService, accessScope, runId } = await createGraphRecoveryFixture({
+      agentRunStore, executionLeases: true,
+    });
+    const target = { accessScope, runId };
+    const entered = deferred();
+    const release = deferred();
+    const oldRecovery = createAgentRunRecoveryService({
+      agentRunService,
+      recordRecoveryTrace: () => {},
+      resumeExecutionGraph: async ({ checkpoint }) => {
+        assert.equal(checkpoint.resumeClaim.leaseEpoch, 1);
+        if (inFlight) {
+          await agentRunService.recordRunStep({
+            ...target,
+            graphResumeClaimId: checkpoint.resumeClaim.claimId,
+            input: {
+              docIds: ["doc-1", "doc-2"], effects: SKILL_EFFECTS.workspaceWrite,
+              nodeId: "compare", question: "Compare these documents.",
+              skillId: "compare_documents", skillVersion: "1.0.0",
+            },
+            status: "running",
+            stepId: "custom_skill:compare",
+            type: "custom_skill",
+          });
+        }
+        entered.resolve();
+        await release.promise;
+        await agentRunService.appendRunEvent({ ...target, type: "stale_owner" });
+      },
+    });
+    const old = oldRecovery.recoverOnStartup({ mode: "auto" });
+    await entered.promise;
+    time += 31_000;
+    const successor = createAgentRunService({ agentRunStore, executionLeases: true });
+    let resumes = 0;
+    const recovery = createAgentRunRecoveryService({
+      agentRunService: successor,
+      recordRecoveryTrace: () => {},
+      resumeExecutionGraph: async ({ checkpoint }) => {
+        resumes += 1;
+        assert.equal(checkpoint.resumeClaim.leaseEpoch, 2);
+        await successor.completeRun({ ...target, graphResumeClaimId: checkpoint.resumeClaim.claimId });
+      },
+    });
+    const [a, b] = await Promise.all([1, 2].map(() =>
+      recovery.recoverOnStartup({ mode: "auto", expiredOnly: true })
+    ));
+    release.resolve();
+    assert.equal((await old).skippedCount, 1);
+    assert.equal(a.recoveredCount + b.recoveredCount, 1);
+    assert.equal(resumes, inFlight ? 0 : 1);
+    const final = await successor.getRun(target);
+    assert.equal(final.status, inFlight ? "waiting_for_user" : "completed");
+    assert.equal(final.events.some(({ type }) => type === "stale_owner"), false);
+    assert.equal(final.events.filter(({ type }) => type === "skill_graph_resume_claimed").length, inFlight ? 1 : 2);
+    if (inFlight) assert.equal(final.result.recovery.reason, "unknown_in_flight_node");
+  });
+}

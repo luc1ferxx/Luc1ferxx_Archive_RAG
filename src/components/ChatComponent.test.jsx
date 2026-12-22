@@ -130,6 +130,48 @@ describe("ChatComponent", () => {
     );
   });
 
+  test.each([{ sessionId: "session-2" }, { resetKey: 1 }])(
+    "cancels the old stream and discards its drafts and answer on %j",
+    async (change) => {
+      const request = Promise.withResolvers();
+      mockStreamChatAnswer.mockReturnValueOnce(request.promise);
+      const { rerender } = renderChat();
+      await userEvent.type(screen.getByRole("searchbox"), "First{enter}");
+      const { signal, onEvent } = mockStreamChatAnswer.mock.calls[0][0];
+      const emit = () => onEvent({ event: "answer_draft", data: { draft: { text: "Stale draft" } } });
+      act(emit);
+      expect(screen.getByText("Stale draft")).toBeInTheDocument();
+
+      rerender(
+        <ChatComponent
+          sessionId="session-1"
+          handleResp={handleResp}
+          setIsLoading={setIsLoading}
+          {...change}
+        />
+      );
+      expect(signal.aborted).toBe(true);
+      expect(setIsLoading).toHaveBeenLastCalledWith(false);
+      expect(screen.queryByTestId("live-answer")).not.toBeInTheDocument();
+      setIsLoading.mockClear();
+      await act(async () => {
+        emit();
+        request.resolve({ agentAnswer: "Stale" });
+      });
+      expect(screen.queryByTestId("live-answer")).not.toBeInTheDocument();
+      expect(handleResp).not.toHaveBeenCalled();
+      expect(setIsLoading).not.toHaveBeenCalled();
+    }
+  );
+
+  test("hides the inactive retrieval switch without hiding other tools", async () => {
+    renderChat();
+    await userEvent.click(screen.getByRole("button", { name: "chat.composerTools" }));
+    expect(screen.queryByRole("button", { name: /chat.retrieval/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "chat.voiceMode" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "chat.attachDocuments" })).toBeInTheDocument();
+  });
+
   test("ignores stream events from a request that has been superseded", async () => {
     const emitters = [];
 

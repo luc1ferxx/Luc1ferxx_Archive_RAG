@@ -1447,6 +1447,40 @@
       "result": {
         "agentMode": "document",
         "answer": "The agreement renews every 12 months. [Source 1]\nThe monthly fee is 12.5 thousand dollars. [Source 1]",
+        "budget": {
+          "limits": {
+            "maxArxivPaperFetches": 1,
+            "maxCustomSkillCalls": 2,
+            "maxDocumentRagCalls": 2,
+            "maxResearchQuestions": 3,
+            "maxTraceSteps": 16,
+            "maxWebSearchCalls": 1
+          },
+          "run": {
+            "exhausted": null,
+            "limits": {
+              "maxCostUsd": 0.5,
+              "maxDurationMs": 300000,
+              "maxTokens": 100000
+            },
+            "used": {
+              "costUsd": 0,
+              "durationMs": "<elapsed>",
+              "modelCalls": 1,
+              "tokens": 602,
+              "unpricedModelCalls": 1
+            }
+          },
+          "traceTruncated": false,
+          "used": {
+            "arxivPaperFetches": 0,
+            "customSkillCalls": 0,
+            "documentRagCalls": 1,
+            "researchQuestions": 0,
+            "traceSteps": 6,
+            "webSearchCalls": 0
+          }
+        },
         "citationCount": 1,
         "ragAbstained": false,
         "status": 200

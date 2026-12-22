@@ -364,6 +364,33 @@ test("chunks require exact lengths and cannot overwrite different content", asyn
   });
 });
 
+test("a file SHA-256 mismatch rejects equal-size chunks before publishing the merge", async () => {
+  await withUploadStore("digest-mismatch", async ({ tempRoot }) => {
+    const fileSha256 = createHash("sha256").update("1234567890").digest("hex");
+    const metadata = createMetadata({ fileSha256 });
+    const session = await initializeUploadSession({ accessScope: ALICE_SCOPE, ...metadata });
+    assert.equal(session.fileSha256, fileSha256);
+
+    // Both chunks have the declared lengths. Only the last byte differs.
+    for (const [chunkIndex, bytes] of ["123456", "7891"].entries()) {
+      await storeUploadChunk({
+        accessScope: ALICE_SCOPE,
+        fileId: metadata.fileId,
+        totalChunks: metadata.totalChunks,
+        chunkIndex,
+        chunkBuffer: Buffer.from(bytes),
+      });
+    }
+
+    const destinationPath = path.join(tempRoot, "merged.pdf");
+    await assertUploadError(
+      () => finalizeClaimedUpload({ accessScope: ALICE_SCOPE, fileId: metadata.fileId, destinationPath }),
+      { status: 409, pattern: /Merged upload SHA-256 does not match fileSha256/ }
+    );
+    assert.deepEqual(await readdir(tempRoot), ["sessions"], "neither a published nor a temporary merge remains");
+  });
+});
+
 test("finalization rejects tampered chunk bytes and does not publish a merged file", async () => {
   await withUploadStore(
     "tamper",

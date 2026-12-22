@@ -314,7 +314,11 @@ export const createApp = async (options = {}) => {
         intervalMs: getUploadSessionCleanupIntervalMs(),
       })
     : null;
+  const runLeaseRecovery = hostsAgentWork
+    ? agentRunRecoveryService.startLeaseRecovery?.({ mode: getAgentRunRecoveryMode() })
+    : null;
   app.locals.stop = async () => {
+    runLeaseRecovery?.stop();
     uploadSessionSweeper?.stop();
     // Writes the usage this process still holds (rag/tenant-usage.js) before
     // the shutdown closes the pool; never fails the shutdown.

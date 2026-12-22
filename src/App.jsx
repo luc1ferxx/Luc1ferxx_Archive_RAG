@@ -93,6 +93,7 @@ const App = () => {
   const {
     activeTurnIndex,
     addConversationTurn,
+    chatRequestRef,
     conversation,
     currentTurn,
     isLoading,
@@ -245,9 +246,7 @@ const App = () => {
             clearArxivSuggestion();
           }
 
-          await refreshTaskLog();
-          await refreshAgentRunRecovery();
-          await resetWorkspaceSession();
+          await Promise.all([resetWorkspaceSession(), refreshTaskLog(), refreshAgentRunRecovery()]);
         },
       }),
     [
@@ -544,9 +543,9 @@ const App = () => {
 
       if (target === "new-chat") {
         setActiveHomeSection("home");
+        setIsWorkbenchOpen(false);
         await resetWorkspaceSession();
         message.success(t("app.startedNewChat"));
-        setIsWorkbenchOpen(false);
         return;
       }
 
@@ -786,6 +785,7 @@ const App = () => {
     if (activeConversationView === "tasks") {
       return (
         <AgentRunCenter
+          key={sessionId}
           isLoading={isTaskLogLoading || isRecoveryLoading}
           onTaskAction={handleTaskAction}
           t={t}
@@ -816,6 +816,7 @@ const App = () => {
   const renderAgentComposer = ({ inputId, ref, resetKey, showQuickActions = false } = {}) => (
     <div className="archive-composer" ref={ref}>
       <ChatComponent
+        chatRequestRef={chatRequestRef}
         chatScopeMode={chatScopeMode}
         chatScopeOptions={chatScopeOptions}
         draftQuestion={inputId === "archive-home-agent-search" ? homeDraftQuestion : ""}

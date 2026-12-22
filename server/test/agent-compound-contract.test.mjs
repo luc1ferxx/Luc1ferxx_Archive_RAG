@@ -1,0 +1,158 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { runAgentRag } from "../rag/agent.js";
+import { createAgentRunService } from "../rag/agent-runs.js";
+import { createAgentRunStepExecutor } from "../rag/agent-run-step-executor.js";
+import { DOCCOMPARE_FIXTURES } from "../evaluation/build-doccompare-fixtures.mjs";
+
+const accessScope = { workspaceId: "compound", userId: "user" };
+const docs = [DOCCOMPARE_FIXTURES.vendorA, DOCCOMPARE_FIXTURES.vendorB];
+const ids = docs.map(d => d.docId);
+const request = "帮我比较这两份供应商合同的责任上限、付款条件和解约通知期，找出风险。如果解约通知期相差超过 30 天，就生成一条法务复核待办，创建前先让我确认。";
+const contexts = docs.map(({ docId, fileName, pages }, i) => ({
+  docId, fileName, pageNumber: 2, rank: i + 1,
+  text: pages[1].join(" ") + " Payment is due within 45 days.",
+}));
+const run = async (options = {}, read = () => contexts) => {
+  const calls = [];
+  const agentRunService = createAgentRunService();
+  const response = await runAgentRag({
+    agentRunService, docIds: ids, accessScope, question: request, replanAdapter: {},
+    ragService: {
+      getDocument: (id, scope) => scope?.workspaceId === "compound" && docs.find(d => d.docId === id),
+      chat: async (docIds, question, opts) => {
+        calls.push({ docIds, question, opts });
+        const rows = read(calls.length, docIds);
+        return { text: "Untrusted model output 1000 days", abstained: !rows.length,
+          citations: rows.map(({ text, ...row }) => ({ ...row, excerpt: text })), retrievedContexts: rows };
+      },
+    },
+    ...options,
+  });
+  const runId = response.body.agentRunId;
+  const stored = await agentRunService.getRun({ accessScope, runId });
+  return { agentRunService, runId, calls, stored, ...response.body, plan: response.body.agentTaskPlan };
+};
+
+test("bind a verified comparison and risk review to one pending approval, with no implicit write", async () => {
+  const never = () => assert.fail("must not drop a dependent goal");
+  const result = await run({ intentPlannerAdapter: { selectIntentPlan: never }, executionPlannerAdapter: { createExecutionPlan: never } });
+  const { plan, calls, stored, approvalGates } = result;
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].opts.memoryWrites, false);
+  assert.deepEqual(calls[0].opts.accessScope, accessScope);
+  assert.deepEqual(plan.goals.map(g => g.status), ["completed", "completed", "waiting_for_user"]);
+  assert.deepEqual(plan.goals.at(-1).dependsOn, ["compare", "risk"]);
+  assert.deepEqual(plan.condition, { field: "notice_days", operator: "gt", threshold: 30, actual: 60, met: true });
+  assert.equal(plan.evidence.length, 6);
+  assert.ok(plan.evidence.every(c => c.status === "verified" && result.ragSources[c.sourceRank - 1]?.docId === c.docId));
+  assert.equal(approvalGates.length, 1);
+  assert.equal(approvalGates[0].capabilityId, "task.create");
+  assert.ok(approvalGates[0].approvalObjectHash);
+  assert.equal(stored.status, "waiting_for_user");
+  assert.deepEqual(stored.result.agentTaskPlan, plan);
+  assert.match(result.agentAnswer, /60/);
+  assert.doesNotMatch(JSON.stringify(result), /Untrusted model output/);
+});
+
+test("a strict threshold is not met at equality, the comparison is still returned", async () => {
+  const { plan, approvalGates, stored } = await run({ question: request.replace("30 天", "60 天") });
+  assert.equal(plan.condition.met, false);
+  assert.equal(plan.goals.at(-1).status, "skipped");
+  assert.equal(stored.status, "completed");
+  assert.equal(approvalGates?.length ?? 0, 0);
+});
+
+test("recover only the missing cell with a new query, preserve previous evidence, respect explicit caps", async () => {
+  const read = n => n === 1 ? [contexts[0], { ...contexts[1], text: docs[1].pages[1].join(" ") }]
+    : [{ ...contexts[1], text: "Payment is due within 45 days." }];
+  const { calls, plan } = await run({}, read);
+  assert.deepEqual(calls[1].docIds, [ids[1]]);
+  assert.notEqual(calls[1].question, calls[0].question);
+  assert.equal(plan.replans[0].status, "resolved");
+  assert.equal(plan.replans[0].field, "payment_days");
+  assert.equal(plan.evidence.find(c => c.docId === ids[1] && c.field === "notice_days").value, 90);
+  assert.equal(plan.status, "waiting_for_user");
+  for (const opts of [{ agentBudget: { maxDocumentRagCalls: 1 } }, { replanAdapter: null }]) {
+    const blocked = await run(opts, read);
+    assert.equal(blocked.calls.length, 1);
+    assert.equal(blocked.plan.goals.at(-1).status, "blocked");
+    assert.equal(blocked.approvalGates?.length ?? 0, 0);
+  }
+});
+
+test("conflicting evidence, unknown conditions, duplicate docs or out-of-scope rows cannot open an approval", async () => {
+  const conflict = await run({}, () => [...contexts, { ...contexts[0], text: "Termination notice period: 15 days." }]);
+  assert.ok(conflict.plan.evidence.some(c => c.status === "conflict"));
+  assert.equal(conflict.plan.condition.met, null);
+  assert.equal(conflict.approvalGates?.length ?? 0, 0);
+  const extra = await run({}, () => [contexts[0], { ...contexts[1], docId: "unselected" }]);
+  assert.equal(extra.approvalGates?.length ?? 0, 0);
+  assert.doesNotMatch(JSON.stringify(extra.plan), /unselected/);
+  for (const opts of [
+    { question: request.replace("超过", "不超过") }, { question: request.replace("超过 30 天", "很大") },
+    { question: request.replace("就生成", "就不要生成") }, { docIds: [ids[0], ids[0]] }, { docIds: [ids[0]] },
+  ]) {
+    const b = await run(opts);
+    assert.equal(b.approvalGates?.length ?? 0, 0);
+    assert.equal(b.clarification.needed, true);
+  }
+});
+
+test("denial and approval update the persisted goal without repeating earlier reads", async () => {
+  for (const action of ["deny", "approve"]) {
+    const { agentRunService, runId, approvalGates, calls } = await run();
+    const writes = [];
+    const executor = createAgentRunStepExecutor({
+      agentRunService,
+      ragService: { getDocument: (id, scope) => scope?.workspaceId === "compound" && docs.find(d => d.docId === id) },
+      capabilityRegistry: { execute: async (capability, payload) => {
+        writes.push({ capability, payload });
+        return { text: "created" };
+      } },
+      recordStepReplayTrace: async () => {},
+    });
+    const gate = approvalGates[0];
+    const input = { accessScope, runId, action, gateId: gate.id, payload: { approvalObjectHash: gate.approvalObjectHash } };
+    const { run: updated } = await executor.applyApprovalAction(input);
+    assert.equal(writes.length, action === "deny" ? 0 : 1);
+    assert.equal(calls.length, 1);
+    assert.equal(updated.result.agentTaskPlan.goals.at(-1).status, action === "deny" ? "skipped" : "completed");
+    if (writes.length) {
+      assert.match(writes[0].payload.input.description, /60/);
+      assert.ok(writes[0].payload.services.artifactExecution.idempotencyKey);
+    }
+    await assert.rejects(executor.applyApprovalAction(input));
+    assert.equal(writes.length, action === "deny" ? 0 : 1);
+  }
+});
+
+test("a direct request with sentence punctuation still needs approval", async () => {
+  const result = await run({ question: "对比两份合同的解约通知期，再创建一条复核待办。" });
+  assert.equal(result.approvalGates?.length, 1);
+  assert.equal(result.plan.condition, null);
+});
+
+test("do not turn a partially parsed predicate into unconditional task creation", async () => {
+  for (const question of [
+    request.replace("，就生成", "，且付款期限相差超过 10 天，就生成"),
+    "比较两份合同的付款期限，付款期限少于 5 天时创建待办。",
+    "比较两份合同的解约通知期，通知期一致时给我生成待办。",
+    "比较两份合同的解约通知期，只有风险高才创建待办。",
+    "Compare notice periods and create a task only for matching periods.",
+  ]) {
+    const result = await run({ question });
+    assert.equal(result.clarification?.needed, true, question);
+    assert.equal(result.approvalGates?.length ?? 0, 0, question);
+  }
+});
+
+test("a repair that contradicts an older clause invalidates both the value and the approval", async () => {
+  const result = await run({}, n => n === 1 ?
+    [contexts[0], { ...contexts[1], text: docs[1].pages[1].join(" ") }] :
+    [{ ...contexts[1], text: "Termination notice period: 30 days. Payment is due within 45 days." }]);
+  assert.equal(result.plan.condition.met, null);
+  assert.equal(result.plan.goals.at(-1).status, "blocked");
+  assert.equal(result.plan.evidence.find(c => c.field === "notice_days" && c.docId === ids[1]).status, "conflict");
+  assert.equal(result.approvalGates?.length ?? 0, 0);
+});

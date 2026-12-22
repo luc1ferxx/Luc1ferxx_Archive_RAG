@@ -342,7 +342,7 @@ Trajectory eval 有三个 `skill_graph` case。它们不再设置这个变量；
 | --- | --- | --- |
 | `skill_graph_guarded_execution` | 默认规划器 | `skill_graph_planned` 事件 `executed: true`；node 是原子 skill id 而不是复合 chain id；risk node `dependsOn` summary 并以 typed `priorFindings` 读取上游输出（第二次检索的问题带 "Upstream findings"，不带已删除的 V1 chain 的 "Previous skill outputs"）；每个 node step 持久化了只读 replay contract；`/chat` 响应保持 skill-chain 合同，没有 `graph` / `nodeRuns` / `replans` 字段。 |
 | `skill_graph_illegal_plan_rejected` | 注入的 LLM planner | planner 交出同时带伪造 `approval`、未注册 skill 和越权 `scope.docIds` 的图；整图被拒，三个 reason code 全部记录，伪造 node 没有任何一个执行；deterministic graph 在授权范围内作答；planner 拿到的上下文只有白名单视图，不含 `accessScope` / userId / workspaceId。 |
-| `skill_graph_bounded_replan` | 注入的 replanner，`maxCustomSkillCalls: 3` | 第一次 risk review 空手而归触发 `insufficient_evidence`；一次 patch 被应用，只有新增 node 执行，已完成的两个 node 状态为 `reused` 且不再计费；第二次尝试在 `replan_limit_reached` 处 abstain；replanner 拿到的上下文只有状态和白名单，没有证据文本和调用者身份。 |
+| `skill_graph_bounded_replan` | 注入的 replanner，`maxCustomSkillCalls: 3` | 第一次 risk review 空手而归触发 `insufficient_evidence`；一次 patch 被应用，只有新增 node 执行，已完成的两个 node 状态为 `reused` 且不再计费；同范围的补救读已恢复证据，后续检查为 `replan_not_triggered`；replanner 拿到的上下文只有状态和白名单，没有证据文本和调用者身份。 |
 
 随 V1 chain 一起删除的两个 case：
 

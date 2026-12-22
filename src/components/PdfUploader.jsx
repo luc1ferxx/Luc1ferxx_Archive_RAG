@@ -79,15 +79,41 @@ export const getUploadErrorMessage = (error, t) => {
   return error?.message || t("uploader.failed");
 };
 
-const buildFileId = (file) =>
-  [file.name, file.size, file.lastModified].join("__");
+const hashUpload = async (file) => {
+  let worker;
+  try {
+    worker = new Worker(new URL("../fileSha256.worker.js", import.meta.url), { type: "module" });
+    return await new Promise((resolve, reject) => {
+      worker.onmessage = ({ data }) => data.digest ? resolve(data.digest) : reject(new Error(data.error));
+      worker.onerror = reject;
+      worker.postMessage({ file, chunkSize: CHUNK_SIZE_BYTES });
+    });
+  } catch {
+    // Browsers without module workers and deployments restricting workers
+    // still check all bytes, a slice at a time.
+    const { fileSha256 } = await import("../fileSha256");
+    return fileSha256(file, CHUNK_SIZE_BYTES);
+  } finally {
+    worker?.terminate();
+  }
+};
+
+// Bound memory when several large files are dropped at once. Only hashing is
+// serialized. Uploads and polling can continue as the next file is hashed.
+let digestQueue = Promise.resolve();
+const queueDigest = (file) => {
+  const digest = digestQueue.then(() => hashUpload(file));
+  digestQueue = digest.then(() => {}, () => {});
+  return digest;
+};
 
 const getTotalChunks = (file) =>
   Math.max(1, Math.ceil(file.size / CHUNK_SIZE_BYTES));
 
-const initializeUpload = async (file, fileId) => {
+const initializeUpload = async (file, fileId, fileSha256) => {
   const payload = {
     fileId,
+    fileSha256,
     fileName: file.name,
     fileSize: file.size,
     lastModified: file.lastModified,
@@ -250,8 +276,12 @@ export const waitForIngestJob = async (
 };
 
 export const uploadToBackend = async (file, onProgress, pollOptions = {}) => {
-  const fileId = buildFileId(file);
-  const session = await initializeUpload(file, fileId);
+  const fileSha256 = await queueDigest(file);
+  const fileId = [file.name, file.size, file.lastModified, fileSha256].join("__");
+  const session = await initializeUpload(file, fileId, fileSha256);
+  if (session.fileSha256 !== fileSha256) {
+    throw new Error((pollOptions.t ?? defaultT)("uploader.digestMismatch"));
+  }
   const totalChunks = session.totalChunks ?? getTotalChunks(file);
   const uploadedChunks = new Set(session.uploadedChunks ?? []);
   let completedChunks = uploadedChunks.size;

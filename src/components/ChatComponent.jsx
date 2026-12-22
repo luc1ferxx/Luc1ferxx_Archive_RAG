@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Input, message } from "antd";
 import {
   AudioOutlined,
@@ -23,6 +23,7 @@ const defaultT = (key, values = {}) =>
 
 const ChatComponent = (props) => {
   const {
+    chatRequestRef,
     docIds = [],
     docLabel,
     chatScopeMode = "uploaded",
@@ -46,13 +47,12 @@ const ChatComponent = (props) => {
   const [isRecording, setIsRecording] = useState(false);
   const [isScopeOpen, setIsScopeOpen] = useState(false);
   const [isToolsOpen, setIsToolsOpen] = useState(false);
-  const [retrievalMode, setRetrievalMode] = useState("auto");
   // What the running request has streamed so far: the latest agent step and the
   // answer sentences that already passed verification. Cleared when the final
   // answer arrives, which replaces the drafts.
   const [liveProgress, setLiveProgress] = useState(null);
-  const abortControllerRef = useRef(null);
-  const requestSeqRef = useRef(0);
+  const localRequestRef = useRef(null);
+  const abortControllerRef = chatRequestRef ?? localRequestRef;
   const speechRef = useRef(null);
   const initPromiseRef = useRef(null);
   const sourceControlRef = useRef(null);
@@ -169,13 +169,13 @@ const ChatComponent = (props) => {
       abortControllerRef.current?.abort();
       const controller = new AbortController();
       abortControllerRef.current = controller;
-      const seq = ++requestSeqRef.current;
+      const isCurrent = () => abortControllerRef.current === controller && !controller.signal.aborted;
 
       setIsLoading(true);
       setLiveProgress(null);
 
       const onStreamEvent = ({ event, data }) => {
-        if (seq !== requestSeqRef.current) {
+        if (!isCurrent()) {
           return;
         }
 
@@ -203,7 +203,7 @@ const ChatComponent = (props) => {
           onEvent: onStreamEvent,
         });
 
-        if (controller.signal.aborted || seq !== requestSeqRef.current) {
+        if (!isCurrent()) {
           return;
         }
 
@@ -213,7 +213,7 @@ const ChatComponent = (props) => {
           talk(data?.agentAnswer ?? data?.ragAnswer);
         }
       } catch (error) {
-        if (controller.signal.aborted || seq !== requestSeqRef.current) {
+        if (!isCurrent()) {
           return;
         }
 
@@ -241,13 +241,15 @@ const ChatComponent = (props) => {
           }),
         });
       } finally {
-        if (seq === requestSeqRef.current) {
+        if (isCurrent()) {
+          abortControllerRef.current = null;
           setIsLoading(false);
           setLiveProgress(null);
         }
       }
     },
     [
+      abortControllerRef,
       docIds,
       handleResp,
       isChatModeOn,
@@ -267,11 +269,19 @@ const ChatComponent = (props) => {
     onDraftQuestionConsumed?.();
   }, [draftQuestion, onDraftQuestionConsumed]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    setLiveProgress(null);
     setSearchValue("");
     setIsScopeOpen(false);
     setIsToolsOpen(false);
-  }, [resetKey]);
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+        setIsLoading(false);
+      }
+    };
+  }, [abortControllerRef, resetKey, sessionId, setIsLoading]);
 
   useEffect(() => {
     if (!isScopeOpen) {
@@ -318,12 +328,6 @@ const ChatComponent = (props) => {
     }
   }, [hasDocuments, resetTranscript]);
 
-  useEffect(() => {
-    return () => {
-      abortControllerRef.current?.abort();
-    };
-  }, []);
-
   const chatModeClickHandler = () => {
     if (!hasDocuments) {
       message.warning(t("chat.noDocumentsForVoice"));
@@ -367,23 +371,6 @@ const ChatComponent = (props) => {
     }
   };
 
-  const cycleRetrievalMode = () => {
-    setRetrievalMode((currentMode) => {
-      if (currentMode === "auto") {
-        message.info(t("chat.retrievalModeDocs"));
-        return "docs";
-      }
-
-      if (currentMode === "docs") {
-        message.info(t("chat.retrievalModeWeb"));
-        return "web";
-      }
-
-      message.info(t("chat.retrievalModeAuto"));
-      return "auto";
-    });
-  };
-
   const handleScopeClick = (option) => {
     if (option.count <= 0) {
       message.info(t("chat.scopeEmpty", { label: option.label }));
@@ -401,11 +388,6 @@ const ChatComponent = (props) => {
     : hasDocuments
       ? t("chat.workingWith", { label: docLabel })
       : t("chat.agentEmptyWorkspace");
-  const retrievalLabelByMode = {
-    auto: t("chat.retrievalAuto"),
-    docs: t("chat.retrievalDocs"),
-    web: t("chat.retrievalWeb"),
-  };
   const activeScopeOption =
     chatScopeOptions.find((option) => option.id === chatScopeMode) ??
     chatScopeOptions[0];
@@ -612,10 +594,6 @@ const ChatComponent = (props) => {
               <button type="button" onClick={() => onAttach?.()}>
                 <PaperClipOutlined aria-hidden="true" />
                 {t("chat.attachDocuments")}
-              </button>
-              <button type="button" onClick={cycleRetrievalMode}>
-                <AppstoreOutlined aria-hidden="true" />
-                {t("chat.retrievalPrefix")}: {retrievalLabelByMode[retrievalMode]}
               </button>
               <button type="button" onClick={chatModeClickHandler}>
                 <SoundOutlined aria-hidden="true" />

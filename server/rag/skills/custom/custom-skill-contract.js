@@ -70,3 +70,17 @@ export const buildPriorFindingsSection = (priorFindings) => {
     "Use these findings to avoid repeating work. Verify every claim you keep against the selected document citations, and drop anything the documents do not support.",
   ].join("\n\n");
 };
+
+// Keep the composed message for chat adapters. The document service uses
+// the original request for retrieval, including quoted phrases and identifiers.
+export const executeCustomRag = ({
+  ragService, docIds, question, prompt, accessScope, retrievalPlan, forceComparison = false,
+}) => ragService.chat(docIds, prompt, {
+  sessionId: null,
+  userId: null,
+  memoryWrites: false,
+  includeRetrievedContexts: true,
+  accessScope,
+  retrievalPlan,
+  skillRequest: { question, forceComparison },
+});

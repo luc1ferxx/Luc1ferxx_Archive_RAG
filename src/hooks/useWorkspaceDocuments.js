@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { message } from "antd";
 import {
   fetchDocuments,
@@ -16,43 +16,42 @@ const getBackendMessage = (error, fallbackMessage) =>
 
 export const useWorkspaceDocuments = ({ t = defaultT } = {}) => {
   const [activeDocuments, setActiveDocuments] = useState([]);
+  const pendingRead = useRef(null);
+  const tRef = useRef(t);
+  tRef.current = t;
 
   const refreshDocuments = useCallback(async () => {
-    const documents = await fetchDocuments();
-
-    setActiveDocuments(documents);
-    return documents;
+    const request = {};
+    pendingRead.current = request;
+    try {
+      const documents = await fetchDocuments();
+      if (pendingRead.current !== request) return;
+      setActiveDocuments(documents);
+      return documents;
+    } catch (error) {
+      if (pendingRead.current !== request) return;
+      if (error.code === "ERR_NETWORK") {
+        console.warn("Persisted documents are unavailable:", error.message);
+      } else {
+        message.error(getBackendMessage(error, tRef.current("app.loadDocumentsFailed")));
+      }
+    } finally {
+      if (pendingRead.current === request) pendingRead.current = null;
+    }
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
-
-    const loadDocuments = async () => {
-      try {
-        const documents = await fetchDocuments();
-
-        if (!cancelled) {
-          setActiveDocuments(documents);
-        }
-      } catch (error) {
-        if (!cancelled) {
-          if (error.code === "ERR_NETWORK") {
-            console.warn("Persisted documents are unavailable:", error.message);
-          } else {
-            message.error(getBackendMessage(error, t("app.loadDocumentsFailed")));
-          }
-        }
-      }
-    };
-
-    void loadDocuments();
-
+    void refreshDocuments();
     return () => {
-      cancelled = true;
+      pendingRead.current = null;
     };
-    // Loads once: a language switch is no reason to fetch again.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [refreshDocuments]);
+
+  // A read started before this write can undo it. Replace that read so an
+  // interrupted initial load still returns the rest of the workspace.
+  const reconcilePendingRead = useCallback(() => {
+    if (pendingRead.current) void refreshDocuments();
+  }, [refreshDocuments]);
 
   const handleUploadSuccess = useCallback((document) => {
     setActiveDocuments((prev) => {
@@ -66,7 +65,8 @@ export const useWorkspaceDocuments = ({ t = defaultT } = {}) => {
 
       return [...prev, document];
     });
-  }, []);
+    reconcilePendingRead();
+  }, [reconcilePendingRead]);
 
   const removeDocument = useCallback(async (docId, { afterSuccess } = {}) => {
     try {
@@ -74,23 +74,25 @@ export const useWorkspaceDocuments = ({ t = defaultT } = {}) => {
       setActiveDocuments((prev) =>
         prev.filter((document) => document.docId !== docId)
       );
+      reconcilePendingRead();
       await afterSuccess?.();
       message.success(t("app.documentRemoved"));
     } catch (error) {
       message.error(getBackendMessage(error, t("app.removeDocumentFailed")));
     }
-  }, [t]);
+  }, [reconcilePendingRead, t]);
 
   const clearDocuments = useCallback(async ({ afterSuccess } = {}) => {
     try {
       await requestDocumentClear();
       setActiveDocuments([]);
+      reconcilePendingRead();
       await afterSuccess?.();
       message.success(t("app.documentsCleared"));
     } catch (error) {
       message.error(getBackendMessage(error, t("app.clearDocumentsFailed")));
     }
-  }, [t]);
+  }, [reconcilePendingRead, t]);
 
   const docIds = useMemo(
     () => activeDocuments.map((document) => document.docId),

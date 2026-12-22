@@ -1,9 +1,11 @@
+import { readClauseFact } from "./agent-clause-fact.js";
 import {
   getComparisonTopKPerDoc,
   getHybridFusionMethod,
   getRerankCandidateMultiplier,
   getRerankProvider,
   getRerankWeight,
+  getRetrievalServiceMaxQueries,
   getRetrievalTopK,
   getRrfK,
   getVectorStoreProvider,
@@ -15,6 +17,11 @@ import {
 import {
   buildComparisonAnalysisFromContexts,
 } from "./comparison-analysis-summary.js";
+import {
+  buildComparisonCoverage,
+  getComparisonSourceBudget,
+  matchesComparisonItem,
+} from "./comparison-coverage.js";
 import {
   assessComparisonConfidence,
   assessQaConfidence,
@@ -37,6 +44,9 @@ import {
   buildRetrievalQueries,
 } from "./query-decomposer.js";
 import { isFollowUpRetrievalQuery } from "./agent-retrieval-queries.js";
+import { normalizeSearchText } from "./text-utils.js";
+import { checkRunUsage, getActiveRunUsage } from "./run-usage.js";
+import { throwIfRequestCancelled } from "./request-deadline.js";
 import { routeQuery } from "./query-router.js";
 import { rerankResultsOrKeepOrder } from "./reranker.js";
 import {
@@ -51,7 +61,12 @@ import {
   retrievePerDocumentContextRemotely,
   searchGlobalContextRemotely,
 } from "./retrieval-service/remote-retrieval.js";
-import { describeVectorStoreRuntime, mergeRouteSummaries } from "./vector-store.js";
+import {
+  createDocumentSearchLimiter,
+  describeVectorStoreRuntime,
+  keepNewestDocumentVersion,
+  mergeRouteSummaries,
+} from "./vector-store.js";
 import {
   prepareComparisonSourceBundle,
   prepareQASourceBundle,
@@ -153,7 +168,7 @@ export const tagResultsWithQuery = (results = [], retrievalQuery = {}) =>
     };
   });
 
-export const mergeRetrievedResults = (...resultGroups) => {
+const mergeCurrentResults = (...resultGroups) => {
   const mergedResults = [];
   const resultIndexByKey = new Map();
 
@@ -178,6 +193,11 @@ export const mergeRetrievedResults = (...resultGroups) => {
   return mergedResults;
 };
 
+// A replacement can commit between queries just as it can between the dense
+// and sparse routes. Old chunk indexes must not supply scores or provenance.
+export const mergeRetrievedResults = (...resultGroups) =>
+  mergeCurrentResults(...keepNewestDocumentVersion(...resultGroups.map((group) => group ?? [])));
+
 // The text a retrieval step reranks against: its primary query (the question),
 // else its first.
 const getStepQueryText = (retrievalQueries) =>
@@ -196,8 +216,11 @@ const getStepQueryText = (retrievalQueries) =>
 // fused top-K, as a query reranked on its own would.
 // `searches`: one { retrievalQuery, results, topK } per query, results tagged
 // with the query.
-const rerankRetrievalStep = async (searches) => {
-  const keptOrder = mergeRetrievedResults(
+const rerankRetrievalStep = async (rawSearches) => {
+  // Filter before any top-K cut, including the fallback if the reranker fails.
+  const current = keepNewestDocumentVersion(...rawSearches.map(({ results }) => results));
+  const searches = rawSearches.map((search, index) => ({ ...search, results: current[index] }));
+  const keptOrder = mergeCurrentResults(
     ...searches.map(({ results, topK }) => results.slice(0, topK))
   );
 
@@ -206,7 +229,7 @@ const rerankRetrievalStep = async (searches) => {
   }
 
   if (searches.some(({ retrievalQuery }) => isFollowUpRetrievalQuery(retrievalQuery))) {
-    return mergeRetrievedResults(
+    return mergeCurrentResults(
       ...(await Promise.all(
         searches.map(({ retrievalQuery, results, topK }) =>
           rerankResultsOrKeepOrder({ queryText: retrievalQuery.query, results, topK })
@@ -218,7 +241,7 @@ const rerankRetrievalStep = async (searches) => {
   return rerankResultsOrKeepOrder({
     keptOrder,
     queryText: getStepQueryText(searches.map(({ retrievalQuery }) => retrievalQuery)),
-    results: mergeRetrievedResults(...searches.map(({ results }) => results)),
+    results: mergeCurrentResults(...current),
     topK: searches.reduce((total, { topK }) => total + topK, 0),
   });
 };
@@ -338,6 +361,55 @@ export const normalizeRetrievalPlan = (retrievalPlan = null) => {
   };
 };
 
+// Share a small expansion budget between replacement races and comparison
+// gaps. The service's configured query ceiling is also respected locally.
+const MAX_SUPPLEMENTAL_QUERIES = 4;
+const retrievalQueryLimit = (planned) =>
+  Math.min(planned + MAX_SUPPLEMENTAL_QUERIES, getRetrievalServiceMaxQueries());
+
+// If a replacement committed between subqueries, retry each affected query
+// once, restricted to the selected documents whose chunks went stale. This
+// does not buy another top-K. The final merge still filters versions in case
+// another replacement raced the retry or the run had no budget left.
+const runRetrievalSearches = async ({ docIds, retrievalQueries, search }) => {
+  const searches = await Promise.all(retrievalQueries.map((query) => search(query, docIds)));
+  const routes = searches.map((entry) => entry.routes);
+  const versionRefreshes = [];
+  const limit = retrievalQueryLimit(searches.length);
+  if (searches.length > 1 && searches.length < limit) {
+    const groups = searches.map((entry) => entry.results ?? [...entry.resultsByDocument.values()].flat());
+    const current = keepNewestDocumentVersion(...groups);
+    for (const [index, group] of groups.entries()) {
+      if (current[index].length === group.length) continue;
+      if (routes.length >= limit || !checkRunUsage(getActiveRunUsage()).ok) break;
+      throwIfRequestCancelled();
+      const kept = new Set(current[index]);
+      const stale = new Set(
+        group.filter((result) => !kept.has(result)).map((result) => result.document.metadata.docId)
+      );
+      const affected = docIds.filter((docId) => stale.has(docId));
+      if (!affected.length) continue;
+      const original = searches[index];
+      const retry = await search(original.retrievalQuery, affected);
+      if (original.results) {
+        original.results.push(...retry.results);
+      } else {
+        for (const docId of affected) {
+          original.resultsByDocument.set(docId, retry.resultsByDocument.get(docId) ?? []);
+        }
+      }
+      routes.push(retry.routes);
+      versionRefreshes.push({ queryId: original.retrievalQuery.id, docIds: affected });
+    }
+  }
+  const retrieval = buildRetrievalSummary({
+    queryCount: routes.length,
+    routes: mergeRouteSummaries(...routes),
+  });
+  if (versionRefreshes.length) retrieval.versionRefreshes = versionRefreshes;
+  return { searches, retrieval };
+};
+
 // The retrieval seam. Every chunk the document RAG path reads -- the QA and
 // comparison retrievals, the gap plan's supplemental searches, and
 // retrieveQaCandidates for the evaluation entry points -- comes
@@ -367,8 +439,10 @@ export const retrieveGlobalContextForQueriesInProcess = async ({
   retrievalOptions = {},
   queryAdapterScope = null,
 }) => {
-  const searches = await Promise.all(
-    retrievalQueries.map(async (retrievalQuery) => {
+  const { searches, retrieval } = await runRetrievalSearches({
+    docIds,
+    retrievalQueries,
+    search: async (retrievalQuery, selectedIds) => {
       const queryVector =
         retrievalQuery.primary && retrievalQuery.query === primaryQueryText
           ? primaryQueryVector
@@ -376,7 +450,7 @@ export const retrieveGlobalContextForQueriesInProcess = async ({
       const search = await searchGlobalCandidatesWithRoutes({
         queryVector,
         queryText: retrievalQuery.query,
-        docIds,
+        docIds: selectedIds,
         topK: retrievalOptions.topK,
         queryAdapterScope,
       });
@@ -387,8 +461,8 @@ export const retrieveGlobalContextForQueriesInProcess = async ({
         routes: search.routes,
         topK: search.topK,
       };
-    })
-  );
+    },
+  });
 
   return {
     // The unified final Top-K budgets one retrieval depth (topK) per requirement,
@@ -407,10 +481,7 @@ export const retrieveGlobalContextForQueriesInProcess = async ({
       await rerankRetrievalStep(searches),
       (retrievalOptions.topK ?? getRetrievalTopK()) * retrievalQueries.length
     ),
-    retrieval: buildRetrievalSummary({
-      queryCount: retrievalQueries.length,
-      routes: mergeRouteSummaries(...searches.map((search) => search.routes)),
-    }),
+    retrieval,
   };
 };
 
@@ -421,16 +492,20 @@ export const retrievePerDocumentContextForQueriesInProcess = async ({
   retrievalQueries,
   retrievalOptions = {},
 }) => {
-  const searches = await Promise.all(
-    retrievalQueries.map(async (retrievalQuery) => {
+  const searchLimiter = createDocumentSearchLimiter();
+  const { searches, retrieval } = await runRetrievalSearches({
+    docIds,
+    retrievalQueries,
+    search: async (retrievalQuery, selectedIds) => {
       const queryVector =
         retrievalQuery.primary && retrievalQuery.query === primaryQueryText
           ? primaryQueryVector
           : await embedQueryCached(retrievalQuery.query);
       const search = await searchPerDocumentCandidatesWithRoutes({
+        searchLimiter,
         queryVector,
         queryText: retrievalQuery.query,
-        docIds,
+        docIds: selectedIds,
         topKPerDoc: retrievalOptions.topKPerDoc,
       });
 
@@ -445,8 +520,8 @@ export const retrievePerDocumentContextForQueriesInProcess = async ({
         routes: search.routes,
         topKPerDoc: search.topKPerDoc,
       };
-    })
-  );
+    },
+  });
 
   // Per document, budget one retrieval depth (topKPerDoc) per requirement for the
   // same reason as the global path: a decomposed comparison retrieves evidence for
@@ -478,10 +553,7 @@ export const retrievePerDocumentContextForQueriesInProcess = async ({
         ])
       )
     ),
-    retrieval: buildRetrievalSummary({
-      queryCount: retrievalQueries.length,
-      routes: mergeRouteSummaries(...searches.map((search) => search.routes)),
-    }),
+    retrieval,
   };
 };
 
@@ -558,17 +630,6 @@ const buildQaGapPlan = async ({
     ...supplementalSearches.map((search) => search.results)
   );
 
-  if (mergedResults.length === results.length) {
-    return toClientGapPlan(
-      initialGapPlan,
-      supplementalSearches.map((search) => ({
-        label: search.label,
-        query: search.query,
-        resultCount: search.results.length,
-      }))
-    );
-  }
-
   return toClientGapPlan(
     planQaEvidenceGap({
       query,
@@ -615,12 +676,15 @@ const buildAlignmentSummaryTrace = (alignment = {}) => ({
 });
 
 const buildRetrievalInputs = async ({
+  forceComparison = false,
+  enforceSourceLimit = false,
   agentRetrievalPlan,
   docIds,
   queryTranslations = [],
   resolvedQuery,
 }) => {
   const route = routeQuery({
+    forceComparison,
     query: resolvedQuery,
     docIds,
   });
@@ -628,6 +692,12 @@ const buildRetrievalInputs = async ({
     query: resolvedQuery,
     mode: route.mode,
   });
+  if (enforceSourceLimit && route.mode === "compare") {
+    const sourceBudget = getComparisonSourceBudget(docIds);
+    if (sourceBudget.exceeded) {
+      return { route, agentRetrievalPlan, evidenceRequirements, sourceBudget, plannedRetrievalQueries: [] };
+    }
+  }
   const retrievalQueries = buildRetrievalQueries({
     query: resolvedQuery,
     requirements: evidenceRequirements,
@@ -696,13 +766,99 @@ const buildCommonTraceFields = ({
   retrievalQueries: buildRequirementTrace(plannedRetrievalQueries),
 });
 
+// mergeRouteSummaries counts each input as one query. Here each input
+// already summarizes a step that can contain multiple queries.
+const addRetrievalStep = (retrieval, step) => {
+  const routes = mergeRouteSummaries(retrieval.routes, step.routes);
+  for (const [name, summary] of Object.entries(routes)) {
+    summary.queryCount = (retrieval.routes[name]?.queryCount ?? 0) + (step.routes[name]?.queryCount ?? 0);
+  }
+  retrieval.routes = routes;
+  retrieval.queryCount += step.queryCount;
+};
+
+// The agent normally searches the question plus broad comparison prompts.
+// Direct RAG already searches the individual items. Never replay an existing
+// query, recurse on an unresolved item, or start another pass on a follow-up.
+const fillComparisonGaps = async ({
+  accessScope, agentRetrievalPlan, docIds, evidenceRequirements, perDocumentResults,
+  plannedRetrievalQueries, resolvedQuery, retrieval, retrievalOptions,
+}) => {
+  const assess = () => assessComparisonConfidence({ docIds, perDocumentResults, queryText: resolvedQuery });
+  let confidence = assess();
+  const searches = [];
+  const queries = [...plannedRetrievalQueries];
+  if (
+    evidenceRequirements.length < 2 ||
+    !agentRetrievalPlan ||
+    (agentRetrievalPlan.phase ?? "primary") !== "primary" ||
+    queries.some(isFollowUpRetrievalQuery)
+  ) {
+    return { confidence, queries, searches };
+  }
+
+  const searched = new Set(queries.map(({ query }) => normalizeSearchText(query)));
+  const maxQueries = retrievalQueryLimit(queries.length);
+  while (retrieval.queryCount < maxQueries && checkRunUsage(getActiveRunUsage()).ok) {
+    const coverage = buildComparisonCoverage({
+      requirements: evidenceRequirements,
+      resultsByDocument: confidence.usableResultsByDoc,
+    });
+    const next = coverage.findIndex(({ missingDocIds }, index) =>
+      missingDocIds.length && !searched.has(normalizeSearchText(evidenceRequirements[index].query))
+    );
+    if (next === -1) break;
+
+    throwIfRequestCancelled();
+    const { missingDocIds } = coverage[next];
+    const requirement = evidenceRequirements[next];
+    const supplemental = await retrievePerDocumentContextForQueries({
+      accessScope,
+      docIds: missingDocIds,
+      retrievalQueries: [requirement],
+      retrievalOptions,
+    });
+    for (const docId of missingDocIds) {
+      // Drop earlier versions before filtering. An unrelated hit, even with
+      // a high dense score, must not use a slot reserved for this item.
+      const [current, incoming] = keepNewestDocumentVersion(
+        perDocumentResults.get(docId) ?? [], supplemental.resultsByDocument.get(docId) ?? []
+      );
+      const matches = incoming.filter((result) => matchesComparisonItem(result, requirement));
+      perDocumentResults.set(docId, mergeCurrentResults(current, matches));
+    }
+    // A result can cover multiple items, or retire an older document version.
+    // Re-evaluate the original question and anchors before choosing the next item.
+    confidence = assess();
+    searches.push({ requirementId: requirement.id, docIds: missingDocIds });
+    queries.push(requirement);
+    searched.add(normalizeSearchText(requirement.query));
+    addRetrievalStep(retrieval, supplemental.retrieval);
+  }
+  return { confidence, queries, searches };
+};
+
+// Numeric clause bindings read the same admitted chunks as an answer
+// writer. Never generate or cache an answer that this caller will discard.
+const returnEvidence = ({ route, traceFields, confidence, bundle, evidenceSummary, retrieval }) => ({
+  routeMode: route.mode,
+  traceFields: { ...traceFields, evidenceOnly: true },
+  response: {
+    text: "", citations: bundle.citations, retrievedContexts: bundle.retrievedContexts,
+    evidenceSummary, retrieval, abstained: !confidence.confident,
+    abstainReason: confidence.confident ? null : confidence.reason,
+  },
+});
+
 const executeComparisonRag = async ({
+  evidenceOnly,
   accessScope = null,
   agentRetrievalPlan,
   docIds,
   evidenceRequirements,
   plannedRetrievalQueries,
   preferenceBlock,
+  skillPrompt,
   query,
   queryVector,
   resolvedQuery,
@@ -719,10 +875,9 @@ const executeComparisonRag = async ({
       retrievalOptions,
       docIds,
     });
-  const confidence = assessComparisonConfidence({
-    docIds,
-    perDocumentResults,
-    queryText: resolvedQuery,
+  const { confidence, queries, searches } = await fillComparisonGaps({
+    accessScope, agentRetrievalPlan, docIds, evidenceRequirements, perDocumentResults,
+    plannedRetrievalQueries, resolvedQuery, retrieval, retrievalOptions,
   });
   const evidenceSummary = buildComparisonEvidenceSummary({
     confidence,
@@ -737,7 +892,20 @@ const executeComparisonRag = async ({
   });
   const bundle = prepareComparisonSourceBundle({
     alignment: retrievalAlignment,
+    requirements: evidenceRequirements,
   });
+  if (evidenceRequirements.length > 1) {
+    evidenceSummary.requirementCoverage = buildComparisonCoverage({
+      requirements: evidenceRequirements,
+      resultsByDocument: confidence.usableResultsByDoc,
+      rankedResults: bundle.rankedResults,
+    });
+    if (evidenceSummary.requirementCoverage.some(({ omittedDocIds }) => omittedDocIds.length)) {
+      evidenceSummary.reasons.push(
+        "Some matching excerpts exceeded the comparison source limit. Select fewer documents or comparison items to include them."
+      );
+    }
+  }
   const {
     alignment,
     analysis,
@@ -751,9 +919,10 @@ const executeComparisonRag = async ({
     ...buildCommonTraceFields({
       agentRetrievalPlan,
       evidenceRequirements,
-      plannedRetrievalQueries,
+      plannedRetrievalQueries: queries,
       route,
     }),
+    ...(searches.length ? { comparisonSearches: searches } : {}),
     retrieval,
     perDocumentResults: buildPerDocumentResultsTrace(docIds, perDocumentResults),
     confidence: buildConfidenceTrace(confidence),
@@ -763,6 +932,7 @@ const executeComparisonRag = async ({
     finalSourceBundle: buildBundleTrace(bundle),
   };
 
+  if (evidenceOnly) return returnEvidence({ route, traceFields, confidence, bundle, evidenceSummary, retrieval });
   if (!confidence.confident) {
     return {
       routeMode: route.mode,
@@ -786,6 +956,7 @@ const executeComparisonRag = async ({
     bundle,
     analysis,
     preferenceBlock,
+    skillPrompt,
   });
 
   // The writer's trace-only diagnostics (why the model's comparison answer
@@ -838,12 +1009,14 @@ export const retrieveQaCandidates = async ({ accessScope = null, docIds, resolve
 };
 
 const executeQaRag = async ({
+  evidenceOnly,
   accessScope = null,
   agentRetrievalPlan,
   docIds,
   evidenceRequirements,
   plannedRetrievalQueries,
   preferenceBlock,
+  skillPrompt,
   query,
   queryVector,
   resolvedQuery,
@@ -907,6 +1080,7 @@ const executeQaRag = async ({
     finalSourceBundle: buildBundleTrace(bundle),
   };
 
+  if (evidenceOnly) return returnEvidence({ route, traceFields, confidence, bundle, evidenceSummary, retrieval });
   if (!confidence.confident) {
     const gapPlan = await buildQaGapPlan({
       accessScope,
@@ -935,11 +1109,19 @@ const executeQaRag = async ({
     };
   }
 
+  if (!skillPrompt && docIds.length === 1 && agentRetrievalPlan?.intent === "fact" &&
+      agentRetrievalPlan.retrievalQueries?.some(q => q.id === "clause-evidence") && resolvedQuery === query) {
+    const fact = readClauseFact({ question: query, docId: docIds[0], bundle });
+    if (fact) {
+      return { routeMode: route.mode, traceFields: { ...traceFields, clauseEvidence: true }, response: { ...fact, evidenceSummary, retrieval } };
+    }
+  }
   const answer = await writeQaAnswer({
     query,
     resolvedQuery,
     bundle,
     preferenceBlock,
+    skillPrompt,
   });
 
   // The answer's trace fields go to the RAG trace, never into the response.
@@ -966,9 +1148,11 @@ const executeQaRag = async ({
 export const QA_CONTEXT_MIN_COVERAGE = 0;
 
 const runDocumentRag = ({
+  evidenceOnly,
   accessScope,
   docIds,
   preferenceBlock,
+  skillPrompt,
   query,
   resolvedQuery,
   retrievalInputs,
@@ -977,18 +1161,22 @@ const runDocumentRag = ({
   retrievalInputs.route.mode === "compare"
     ? executeComparisonRag({
         ...retrievalInputs,
+        evidenceOnly,
         accessScope,
         docIds,
         preferenceBlock,
+        skillPrompt,
         query,
         resolvedQuery,
         selectedDocuments,
       })
     : executeQaRag({
         ...retrievalInputs,
+        evidenceOnly,
         accessScope,
         docIds,
         preferenceBlock,
+        skillPrompt,
         query,
         resolvedQuery,
       });
@@ -1000,6 +1188,9 @@ const runDocumentRag = ({
 // such callers and serves them only entries that kept it. With the cache off
 // nothing here changes.
 export const executeDocumentRag = async ({
+  evidenceOnly = false,
+  forceComparison = false,
+  skillPrompt = null,
   accessScope = null,
   agentRetrievalPlan = null,
   docIds,
@@ -1011,12 +1202,41 @@ export const executeDocumentRag = async ({
   selectedDocuments,
 }) => {
   const retrievalInputs = await buildRetrievalInputs({
+    forceComparison,
+    enforceSourceLimit: true,
     agentRetrievalPlan,
     docIds,
     queryTranslations,
     resolvedQuery,
   });
-  const cacheLookup = await lookupSemanticCache({
+  // Callers outside the agent also need a scope check, before embedding,
+  // cache lookup or retrieval. No document has been judged for evidence.
+  if (retrievalInputs.sourceBudget?.exceeded) {
+    const { sourceBudget, route } = retrievalInputs;
+    const evidenceSummary = {
+      mode: route.mode,
+      confident: false,
+      reasons: [sourceBudget.reason],
+      sourceBudget,
+      retrievedCount: 0,
+      usableCount: 0,
+    };
+    return {
+      routeMode: route.mode,
+      traceFields: { ...buildCommonTraceFields(retrievalInputs), evidenceSummary },
+      response: {
+        abstained: true,
+        abstainReason: sourceBudget.reason,
+        text: sourceBudget.reason,
+        evidenceSummary,
+        citations: [],
+        retrievedContexts: [],
+      },
+    };
+  }
+  // The same question can have different instructions and upstream findings.
+  const clauseEvidence = agentRetrievalPlan?.retrievalQueries?.some(q => q.id === "clause-evidence");
+  const cacheLookup = skillPrompt || evidenceOnly || clauseEvidence ? null : await lookupSemanticCache({
     accessScope,
     agentRetrievalPlan,
     docIds,
@@ -1042,6 +1262,8 @@ export const executeDocumentRag = async ({
   }
 
   const execution = await runDocumentRag({
+    evidenceOnly,
+    skillPrompt,
     accessScope,
     docIds,
     preferenceBlock,

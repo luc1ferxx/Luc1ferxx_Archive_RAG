@@ -517,7 +517,7 @@ test("a /chat without a follow-up runs the claim check once and reuses it in the
   assert.equal(stats.hits.claimSupport, 1);
 });
 
-test("a /chat with a follow-up checks each answer once across the loop, the selection, and the finalizer", async () => {
+test("a /chat with a follow-up checks each answer once across the loop and the finalizer", async () => {
   const ragService = followUpRagService({
     primaryText:
       "Remote work requires manager approval. [Source 1] The satellite stipend is 500 dollars. [Source 1]",
@@ -535,8 +535,8 @@ test("a /chat with a follow-up checks each answer once across the loop, the sele
 
   const stats = getSelfCheckEvidenceContextStats(contexts[0]);
 
-  // primary check, follow-up check, two selection scores, finalizer
-  assert.equal(calls, 5);
+  // Primary check, follow-up check, finalizer. A verified follow-up always wins.
+  assert.equal(calls, 3);
   assert.equal(stats.misses.claimSupport, 2);
-  assert.equal(stats.hits.claimSupport, 3);
+  assert.equal(stats.hits.claimSupport, 1);
 });

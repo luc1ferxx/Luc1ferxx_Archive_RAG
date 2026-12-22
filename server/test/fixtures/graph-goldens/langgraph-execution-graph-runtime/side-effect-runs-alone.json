@@ -416,6 +416,23 @@
           "publish",
           "timeline"
         ],
+        "nodes": [
+          {
+            "dependsOn": [],
+            "nodeId": "risk",
+            "skillId": "risk_review"
+          },
+          {
+            "dependsOn": [],
+            "nodeId": "publish",
+            "skillId": "publish_report"
+          },
+          {
+            "dependsOn": [],
+            "nodeId": "timeline",
+            "skillId": "extract_timeline"
+          }
+        ],
         "version": "v1"
       },
       "mode": "guarded",

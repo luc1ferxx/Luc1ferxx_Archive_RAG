@@ -1340,6 +1340,26 @@ test("an attempt that lost its lease never starts the index commit, and a supers
   assert.equal(toPublicIngestJob(await store.get(job.jobId)).superseded, false);
 });
 
+test("local and Qdrant check actual embedding width instead of assuming the configured dimensions", async () => {
+  const inputs = { chunks: encodeJsonOutput("chunks", { documents: [{ pageContent: "alpha" }] }) };
+  for (const provider of ["local", "qdrant"]) {
+    await withEnv({ VECTOR_STORE_PROVIDER: provider, RAG_EMBEDDING_DIMENSIONS: "1536" }, async () => {
+      let calls = 0;
+      const pipeline = createIngestPipeline({
+        batchingEnabled: false,
+        embedUnbatched: async () => (++calls === 1 ? [[1, 2]] : [[1, 2, 3]]),
+        maxOutputBytes: 8,
+      });
+      const { output } = await pipeline.embed({ inputs });
+      assert.deepEqual(Object.values(decodeEmbeddingsOutput(output).vectorsBySpace), [[[1, 2]]]);
+      await assert.rejects(pipeline.embed({ inputs }), (error) =>
+        error.status === 413 && isRetryableIngestError(error, "embed") && /12 bytes/.test(error.message)
+      );
+      assert.equal(calls, 2);
+    });
+  }
+});
+
 test("the embeddings output is bounded per space, so a document fits while a second model is being built", () => {
   const spaces = [
     { dimensions: 4, key: "a|4", model: "a" },

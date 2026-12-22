@@ -41,6 +41,7 @@ export const prepareAgentRun = async ({
   });
 
   const preExecutionClarification = buildPreExecutionClarification({
+    question,
     plan,
     docIds,
   });

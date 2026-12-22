@@ -275,6 +275,7 @@ export const claimNumbersAppearInEvidence = (claimText, evidenceText) => {
 const isJudgeEligible = (claim) =>
   !claim.supported &&
   !claim.heading &&
+  !(claim.missingAnchors ?? []).includes("substantive_claim") &&
   claim.section !== "differences" &&
   (claim.sourceRanks ?? []).length > 0 &&
   (claim.missingSourceRanks ?? []).length === 0 &&

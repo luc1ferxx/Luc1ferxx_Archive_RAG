@@ -1,3 +1,6 @@
+import { createTaskService } from "../rag/tasks.js";
+import { createActionTaskService } from "../rag/capabilities/actions.js";
+import { buildAgentRunRecoveryState } from "../rag/agent-run-recovery-actions.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -12,6 +15,7 @@ import {
   createExecutionGraphCheckpoint,
   updateExecutionGraphCheckpoint,
 } from "../rag/agent-execution-graph-checkpoint.js";
+import { createAgentRunRecoveryService } from "../rag/agent-run-recovery.js";
 import { createAgentRunStepExecutor } from "../rag/agent-run-step-executor.js";
 import {
   createDocumentRagStepExecutor,
@@ -370,6 +374,52 @@ test("agent run steps persist trace input, output, and failure reason", () => {
   assert.equal(followUpStep.error.message, "Focused follow-up failed: timeout.");
 });
 
+test("a lease lost during an approved capability call fences its settlement and prevents re-dispatch", async () => {
+  let time = 0;
+  const agentRunStore = createInMemoryAgentRunStore({ leaseClock: () => time });
+  const first = createAgentRunService({ agentRunStore, executionLeases: true });
+  const second = createAgentRunService({ agentRunStore, executionLeases: true });
+  const { gate, executionInput } = await createPendingApprovalRun(first);
+  const target = { accessScope, runId: "run-approval" };
+  const command = {
+    ...target, action: "approve", gateId: gate.id,
+    payload: { approvalObjectHash: gate.approvalObjectHash },
+  };
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let calls = 0;
+  const executor = (agentRunService) => createAgentRunStepExecutor({
+    agentRunService,
+    capabilityRegistry: {
+      execute: async (_id, payload) => {
+        calls += 1;
+        entered.resolve(payload.input);
+        await release.promise;
+        return { text: "late answer" };
+      },
+    },
+  });
+  const original = executor(first).applyApprovalAction(command);
+  assert.deepEqual(await Promise.race([entered.promise, original]), executionInput);
+  await assert.rejects(executor(second).applyApprovalAction(command), { code: "AGENT_RUN_LEASE_BUSY" });
+  time += 31_000;
+  const recovery = createAgentRunRecoveryService({
+    agentRunService: second, recordRecoveryTrace: () => {},
+  });
+  const outcome = await recovery.recoverOnStartup({ mode: "auto", expiredOnly: true });
+  assert.equal(outcome.manualRecoveredCount, 1);
+  release.resolve();
+  await assert.rejects(original, { code: "AGENT_RUN_LEASE_LOST" });
+  await assert.rejects(executor(second).applyApprovalAction(command), {
+    status: 404, message: "Pending approval gate not found.",
+  });
+  const run = await second.getRun(target);
+  assert.equal(run.status, AGENT_RUN_STATUSES.waitingForUser);
+  assert.equal(run.approvalGates[0].status, "approved");
+  assert.equal(run.steps.find(({ kind }) => kind === "capability_call").status, "running");
+  assert.equal(calls, 1);
+});
+
 test("agent run step executor resumes an approved capability step", async () => {
   const agentRunService = createAgentRunService({
     agentRunStore: createInMemoryAgentRunStore(),
@@ -600,7 +650,7 @@ test("agent run step executor retries an approved capability step", async () => 
   assert.match(retriedAgain.response.agentAnswer, /Web answer 3/);
 });
 
-test("approved report artifact resume and nested retries create one stored artifact", async () => {
+test("completed report export cannot be queued again", async () => {
   const agentRunService = createAgentRunService({
     agentRunStore: createInMemoryAgentRunStore(),
   });
@@ -694,20 +744,10 @@ test("approved report artifact resume and nested retries create one stored artif
   assert.equal(capabilityStep.input, null);
   assert.equal(approval.gate.inputPreview.content, undefined);
   assert.equal(approval.executionInput.content, reportInput.content);
-  const firstRetry = await executor.retryStep({
-    accessScope,
-    runId: "run-report-approval",
-    stepId: capabilityStep.id,
-  });
-  const firstRetryStep = firstRetry.run.steps.find(
-    (step) => step.retryOfStepId === capabilityStep.id
+  await assert.rejects(
+    executor.retryStep({ accessScope, runId: "run-report-approval", stepId: capabilityStep.id }),
+    { status: 409 }
   );
-
-  await executor.retryStep({
-    accessScope,
-    runId: "run-report-approval",
-    stepId: firstRetryStep.id,
-  });
 
   const stored = await workspaceArtifactService.listArtifacts({
     accessScope,
@@ -716,7 +756,7 @@ test("approved report artifact resume and nested retries create one stored artif
   assert.equal(stored.total, 1);
   assert.equal(stored.artifacts[0].artifactId, "artifact-1");
   assert.equal(stored.artifacts[0].artifactType, "report");
-  assert.equal(artifactId, 3);
+  assert.equal(artifactId, 1);
 });
 
 // A run parked at the gate of one Capability, with `goal` as the user's
@@ -1333,6 +1373,7 @@ test("agent run step executor retries document_rag through the wired document ha
             citations: [
               {
                 docId: "doc-1",
+                excerpt: `Retried document answer: ${question}`,
                 pageNumber: 2,
                 rank: 1,
               },
@@ -1470,6 +1511,7 @@ test("agent run step executor retries follow_up_retrieval through the wired docu
             citations: [
               {
                 docId: "doc-1",
+                excerpt: `Retried follow-up answer: ${question}`,
                 pageNumber: 3,
                 rank: 1,
               },
@@ -2242,4 +2284,61 @@ test("guarded graph nodes reject a generic retry before any step mutation", asyn
       assert.deepEqual(await agentRunService.getRun({ accessScope, runId }), beforeRun);
     }
   }
+});
+
+test("external import reconciles a lost acknowledgement and rejects stale or concurrent write retries", async () => {
+  const agentRunService = createAgentRunService({ agentRunStore: createInMemoryAgentRunStore() });
+  const taskService = createTaskService();
+  const actionTasks = createActionTaskService({ taskService });
+  const calls = [];
+  let lostAck = true;
+  const capabilityRegistry = createDefaultCapabilityRegistry({
+    actionTaskService: {
+      ...actionTasks,
+      async createActionTask(args) {
+        const task = await actionTasks.createActionTask(args);
+        if (lostAck) {
+          lostAck = false;
+          throw new Error("lost task acknowledgement");
+        }
+        return task;
+      },
+    },
+    externalImportService: {
+      async importExternal({ idempotencyKey }) {
+        calls.push(idempotencyKey);
+        return { documentId: "doc-1" };
+      },
+    },
+  });
+  const runId = "import-once";
+  const input = { title: "Policy", provider: "test", sourceUrl: "https://example.test/a.pdf" };
+  const approval = await createCapabilityApprovalRun(agentRunService, {
+    capabilityId: CAPABILITY_IDS.externalImport,
+    capabilityLabel: "External Import",
+    executionInput: input,
+    goal: "Import one document",
+    runId,
+  });
+  await assert.rejects(
+    approveCapabilityGate({ agentRunService, approval, capabilityRegistry, runId }),
+    /lost task acknowledgement/
+  );
+  const failed = await agentRunService.getRun({ accessScope, runId });
+  const step = failed.steps.find((step) => step.kind === "capability_call");
+  assert.equal(step.status, "failed");
+  const executor = createAgentRunStepExecutor({ agentRunService, capabilityRegistry });
+  const retry = () => executor.retryStep({ accessScope, runId, stepId: step.id });
+  const attempts = await Promise.allSettled([retry(), retry()]);
+  assert.equal(attempts.filter((attempt) => attempt.status === "fulfilled").length, 1);
+  assert.equal(attempts.find((attempt) => attempt.status === "rejected").reason.status, 409);
+  const run = await agentRunService.getRun({ accessScope, runId });
+  assert.equal(run.status, "completed");
+  assert.ok(!buildAgentRunRecoveryState({ run }).actions.some((action) => action.stepId === step.id));
+  await assert.rejects(retry(), { status: 409 });
+  const tasks = (await taskService.listTasks({ accessScope })).tasks;
+  assert.equal(tasks.length, 1);
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0]);
+  assert.equal(tasks[0].id, calls[0]);
 });

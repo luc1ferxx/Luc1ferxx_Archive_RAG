@@ -1,3 +1,6 @@
+import { COMPARE_DOCUMENTS_SIGNAL_PATTERN } from "./query-router.js";
+import { detectContractTask } from "./contract-task-plan.js";
+import { documentBoundQuestion } from "./agent-clause-fact.js";
 import { SKILL_CHAIN_MODE } from "./agent-planner.js";
 import { CAPABILITY_IDS } from "./capabilities/shared.js";
 import { CUSTOM_SKILL_IDS } from "./skills/registry.js";
@@ -12,7 +15,7 @@ const ACTION_SIGNAL_PATTERNS = [
   {
     capabilityId: CAPABILITY_IDS.taskCreate,
     pattern:
-      /\b(create|add|generate|make)\b.*\b(task|todo|to-do|follow[-\s]?up)\b|\b(task|todo|to-do|follow[-\s]?up)\b.*\b(create|add|generate|make)\b|(?:创建|生成|新增|添加).*(?:任务|待办|事项)|(?:任务|待办|事项).*(?:创建|生成|新增|添加)/i,
+      /\b(create|add|generate|make)\b.*\b(task|todo|to-do|follow[-\s]?up)\b|\b(task|todo|to-do|follow[-\s]?up)\b.*\b(create|add|generate|make)\b|(?:创建|生成|新增|添加|建(?:一)?个).*(?:任务|待办|事项)|(?:任务|待办|事项).*(?:创建|生成|新增|添加)/i,
   },
   {
     capabilityId: CAPABILITY_IDS.documentOrganize,
@@ -41,16 +44,13 @@ const RESEARCH_SIGNAL_PATTERN =
   /\b(research|brief|report|analy[sz]e|analysis|investigate|study|risk|risks|key findings|executive summary)\b|研究|简报|报告|分析|调研|风险|结论|发现|梳理/i;
 
 const TIMELINE_SIGNAL_PATTERN =
-  /\b(timeline|chronology|chronological|sequence|milestones?|key dates?|event order|date order)\b|时间线|时间顺序|按时间|大事记|里程碑|事件顺序|关键日期/i;
+  /\b(timeline|chronology|chronological|sequence|milestones?|key dates?|event order|date order)\b|时间线|时间顺序|按时间|大事记|里程碑|事件顺序|关键日期|按日期排|先后发生/i;
 
 const RISK_REVIEW_SIGNAL_PATTERN =
   /\b(risk review|review risks?|risk analysis|gaps?|exceptions?|conflicts?|contradictions?|uncertaint(?:y|ies)|red flags?|missing terms?)\b|风险审查|风险|缺口|例外|冲突|矛盾|不确定|遗漏/i;
 
 const CONTRACT_SUMMARY_SIGNAL_PATTERN =
   /\b(summarize|summary|summarise|contract summary|agreement summary|key terms?|parties|obligations?|deadlines?|effective date|renewal|termination)\b.*\b(contract|agreement|policy|terms|msa|sow|nda)\b|\b(contract|agreement|msa|sow|nda)\b.*\b(summarize|summary|summarise|key terms?|parties|obligations?|deadlines?|renewal|termination)\b|合同摘要|协议摘要|合同总结|关键条款|合同义务|协议义务|合同期限|续约|终止/i;
-
-const COMPARE_DOCUMENTS_SIGNAL_PATTERN =
-  /\b(compare|comparison|differences?|different|versus|vs|same|similar|contrast|common ground|missing terms?|across|between)\b|对比|比较|差异|不同|相同|一致|共同点|缺失条款|遗漏条款|之间/i;
 
 const CONTRACT_REVIEW_CHAIN_SIGNAL_PATTERN =
   /\b(review|audit|assess|analy[sz]e)\b.*\b(contract|agreement|msa|sow|nda)\b|\b(contract|agreement|msa|sow|nda)\b.*\b(review|audit|assess|analy[sz]e)\b|审查.*(?:合同|协议)|审核.*(?:合同|协议)|(?:合同|协议).*审查|(?:合同|协议).*审核/i;
@@ -96,10 +96,8 @@ const OTHER_DOCUMENT_REFERENCE_PATTERN =
 const HYPHENATED_NAME_PATTERN = /\b[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)+\b/gu;
 const STUDY_NOUN_PATTERN = /\b(?:this|the|our|their|that|in|of)\s+study\b/gi;
 const QUESTION_END_PATTERN = /[?？]\s*$/;
-// shortcut: only the English "can/could/would/will you" opening keeps a
-// question-mark request on research_brief ("能写一份研究简报吗？" goes to
-// document QA), add other openings when one is seen misrouted.
-const REQUEST_OPENING_PATTERN = /^\s*(?:can|could|would|will)\s+you\b/i;
+const REQUEST_OPENING_PATTERN =
+  /^\s*(?:(?:can|could|would|will)\s+you\b|(?:请问)?(?:你)?(?:能否|能不能|能|可以|可否)(?:帮我|为我)?(?:写|做|生成|整理|起草|撰写|出具))/i;
 
 const narrowSingleDocumentSignals = ({ question, docIds, signals }) => {
   const comparesOneDocument =
@@ -130,19 +128,22 @@ const detectActionCapabilityId = (question) =>
 export const detectPlanSignals = ({ question = "", docIds = [] } = {}) => {
   const wantsArxivImport = ARXIV_IMPORT_SIGNAL_PATTERN.test(question);
   const actionCapabilityId = detectActionCapabilityId(question);
-  const wantsResearch = RESEARCH_SIGNAL_PATTERN.test(question);
+  const riskDeclined = /(?:不用|不要|无需).{0,7}(?:风险|隐患|坑)|\b(?:no|without|do not|don't)\b[^.,;]{0,18}\brisks?\b/i.test(question);
+  const wantsResearch = !riskDeclined && RESEARCH_SIGNAL_PATTERN.test(question);
   const wantsInventory = INVENTORY_SIGNAL_PATTERN.test(question);
   const wantsDiscovery = DISCOVERY_SIGNAL_PATTERN.test(question);
-  const wantsWeb = WEB_SIGNAL_PATTERN.test(question);
+  const wantsWeb = WEB_SIGNAL_PATTERN.test(question) && !documentBoundQuestion(question);
   const wantsTimeline = TIMELINE_SIGNAL_PATTERN.test(question);
-  const wantsRiskReview = RISK_REVIEW_SIGNAL_PATTERN.test(question);
+  const wantsRiskReview = !riskDeclined &&
+    (RISK_REVIEW_SIGNAL_PATTERN.test(question) || /有(?:什么|哪些)坑|有何隐患|需要当心/.test(question));
   const wantsContractSummary = CONTRACT_SUMMARY_SIGNAL_PATTERN.test(question);
   const wantsCompareDocuments = COMPARE_DOCUMENTS_SIGNAL_PATTERN.test(question);
   const wantsContractReviewChain =
     (wantsRiskReview && wantsContractSummary) ||
     CONTRACT_REVIEW_CHAIN_SIGNAL_PATTERN.test(question);
   const wantsRiskComparisonChain =
-    wantsCompareDocuments && RISK_CHAIN_SIGNAL_PATTERN.test(question);
+    wantsCompareDocuments && (RISK_CHAIN_SIGNAL_PATTERN.test(question) || /有(?:什么|哪些)坑|有何隐患|需要当心/.test(question)) &&
+    !riskDeclined;
   const wantsProjectChangeChain = PROJECT_CHANGE_CHAIN_SIGNAL_PATTERN.test(question);
   const hasDocuments = docIds.length > 0;
 
@@ -345,6 +346,19 @@ export const buildIntentPlanCandidates = ({ question = "", docIds = [] } = {}) =
     docIds,
   });
   const candidates = [];
+  const contractTask = detectContractTask({ question, signals, docIds });
+  if (contractTask) {
+    const plan = createBasePlan({
+      mode: contractTask.write ? "workspace_action" : SKILL_CHAIN_MODE,
+      wantsAction: contractTask.write,
+      actionCapabilityId: contractTask.write ? CAPABILITY_IDS.taskCreate : null,
+      wantsDocumentRag: true,
+      contractTask,
+      summary: "Verify each requested contract clause before risk review or a conditional approval.",
+    });
+    const id = contractTask.write || contractTask.risk ? "compound_contract" : AGENT_INTENT_IDS.compareDocuments;
+    return [createPlanCandidate({ id, plan, reason: plan.summary })];
+  }
   const addCandidate = (id, reason) => {
     if (candidates.some((candidate) => candidate.id === id)) {
       return;

@@ -178,7 +178,7 @@ test("more than one agent replica warns", () => {
 
   assert.deepEqual(twoAgents.errors, []);
   assert.deepEqual(twoAgents.warnings, [
-    "AGENT_SERVICE_URL lists more than one agent; run a single agent: each agent's startup recovery treats every running run as interrupted, another agent's live ones included.",
+    "AGENT_SERVICE_URL lists more than one agent. Please run a single agent. AgentRun leases protect individual runs. Background task scheduling and per-tenant concurrency checks still rely on process-local state.",
   ]);
 });
 

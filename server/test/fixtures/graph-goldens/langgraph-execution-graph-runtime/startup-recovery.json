@@ -337,6 +337,20 @@
             "compare",
             "risk"
           ],
+          "nodes": [
+            {
+              "dependsOn": [],
+              "nodeId": "compare",
+              "skillId": "compare_documents"
+            },
+            {
+              "dependsOn": [
+                "compare"
+              ],
+              "nodeId": "risk",
+              "skillId": "risk_review"
+            }
+          ],
           "version": "v1"
         },
         "mode": "guarded",
@@ -446,6 +460,40 @@
   "result": {
     "agentMode": "skill_chain",
     "answer": "I do not have enough citation-backed evidence to answer reliably.",
+    "budget": {
+      "limits": {
+        "maxArxivPaperFetches": 1,
+        "maxCustomSkillCalls": 3,
+        "maxDocumentRagCalls": 2,
+        "maxResearchQuestions": 3,
+        "maxTraceSteps": 16,
+        "maxWebSearchCalls": 1
+      },
+      "run": {
+        "exhausted": null,
+        "limits": {
+          "maxCostUsd": 0.5,
+          "maxDurationMs": 300000,
+          "maxTokens": 100000
+        },
+        "used": {
+          "costUsd": 0,
+          "durationMs": "<duration>",
+          "modelCalls": 0,
+          "tokens": 0,
+          "unpricedModelCalls": 0
+        }
+      },
+      "traceTruncated": false,
+      "used": {
+        "arxivPaperFetches": 0,
+        "customSkillCalls": 2,
+        "documentRagCalls": 0,
+        "researchQuestions": 0,
+        "traceSteps": 5,
+        "webSearchCalls": 0
+      }
+    },
     "citationCount": 0,
     "ragAbstained": true,
     "recovery": {

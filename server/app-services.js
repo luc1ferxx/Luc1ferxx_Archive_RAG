@@ -85,7 +85,10 @@ import {
   assertAnswerGenerationSettings,
   assertDocumentFormatSettings,
   getAgentPlannerRollout,
+  getSemanticRoutingEnabled,
+  getAgentFactFastPath,
 } from "./rag/config.js";
+import { embedQuery, embedTexts } from "./rag/openai.js";
 import { createDocumentDeletionCascade } from "./rag/document-deletion-cascade.js";
 import { createDocumentTrashService } from "./rag/document-trash.js";
 import {
@@ -132,13 +135,17 @@ export const createRolloutPlannerAdapter = ({
 export const createExecutionPlannerAdapter = () =>
   createRolloutPlannerAdapter({
     deterministicPlanner: deterministicPlannerAdapter,
-    llmPlanner: llmPlannerAdapter,
+    llmPlanner: { ...llmPlannerAdapter, fastPath: getAgentFactFastPath() },
   });
 
 export const createIntentPlannerAdapter = () =>
   createRolloutPlannerAdapter({
     deterministicPlanner: deterministicIntentPlannerAdapter,
-    llmPlanner: llmIntentPlannerAdapter,
+    llmPlanner: {
+      ...llmIntentPlannerAdapter,
+      fastPath: getAgentFactFastPath(),
+      ...(getSemanticRoutingEnabled() ? { semanticRouter: { embedQuery, embedTexts } } : {}),
+    },
   });
 
 // Planning a typed DAG is still execution planning, so it reads the dial the
@@ -314,6 +321,7 @@ export const createAppServices = (options = {}, { uploadsDirectory }) => {
     options.agentRunService ??
     createAgentRunService({
       agentRunStore,
+      executionLeases: typeof agentRunStore.acquireLease === "function",
     });
   const workspaceArtifactStore =
     options.workspaceArtifactStore ?? createDefaultWorkspaceArtifactStore();
@@ -445,6 +453,7 @@ export const createAppServices = (options = {}, { uploadsDirectory }) => {
     createAgentRunStepExecutor({
       agentRunService,
       capabilityRegistry,
+      ragService,
       executeDocumentRagStep: createDocumentRagStepExecutor({
         ragService,
       }),

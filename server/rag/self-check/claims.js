@@ -121,18 +121,22 @@ export const restoreProtectedPeriods = (value = "") =>
 // one ("A. B [Source 1]." and "A [Source 1]. B."). Never across lines, so a
 // list item or a paragraph without labels stays unsourced. The inherited
 // labels are checked exactly like written ones.
-// A sentence with no meaningful word and no anchor ("Yes.", "No.") is dropped
-// from the claims when unlabelled; it never inherits a label, so it cannot
-// become a trivially supported claim.
-const isTermlessClaimText = (rawText = "") => {
+// Verdicts without a proposition stay in the claim list but cannot borrow
+// a label. Chinese verdicts need an explicit check because the tokenizer
+// retains individual characters, including 是 and 的.
+const BARE_CHINESE_VERDICT = /^(?:是的?|不是|否|对|不对|有|没有|可以|不可以|能|不能)$/u;
+export const isUncheckableClaimText = (rawText = "") => {
   const text = stripSourceLabels(rawText);
 
-  return extractMeaningfulTokens(text).length === 0 && getClaimAnchors(text).length === 0;
+  return (
+    (extractMeaningfulTokens(text).length === 0 && getClaimAnchors(text).length === 0) ||
+    BARE_CHINESE_VERDICT.test(normalizeSearchText(text))
+  );
 };
 
 const inheritLineSourceRanks = (lineNodes = []) => {
   for (const [index, node] of lineNodes.entries()) {
-    if (node.sourceRanks.length > 0 || isTermlessClaimText(node.rawText)) {
+    if (node.sourceRanks.length > 0 || isUncheckableClaimText(node.rawText)) {
       continue;
     }
 
@@ -266,14 +270,9 @@ export const splitAnswerStructure = (
       sourceRanks: node.sourceRanks,
       ...(node.sourceRanksInherited ? { sourceRanksInherited: true } : {}),
     };
-    const meaningfulTermCount = extractMeaningfulTokens(claim.text).length;
-
-    if (
-      !claim.text ||
-      (meaningfulTermCount < 1 &&
-        getClaimAnchors(claim.text).length === 0 &&
-        claim.sourceRanks.length === 0)
-    ) {
+    // Skip formatting fragments, not words removed by the retrieval stop
+    // list. Otherwise "It is not." survives verbatim beside a supported fact.
+    if (!claim.text || (!claim.sourceRanks.length && !/[\p{L}\p{N}]/u.test(claim.text))) {
       continue;
     }
 

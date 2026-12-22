@@ -223,6 +223,7 @@ const toRegisteredOfficeMimeType = (mimeType) => {
 export const embedDocumentChunks = async ({
   documents,
   embedInSpace = embedDocumentTextsForIndex,
+  validateSpaces = null,
 }) => {
   await ensureVectorStoreReady();
 
@@ -232,6 +233,7 @@ export const embedDocumentChunks = async ({
   return embedTextsForIndexWrite({
     embedInSpace,
     texts: documents.map((document) => document.pageContent),
+    validateSpaces,
   });
 };
 
@@ -1552,7 +1554,9 @@ export const recordConversationTurn = async ({
   });
 };
 
-const chat = async (docIds, query, options = {}) => {
+const chat = async (docIds, prompt, options = {}) => {
+  const { skillRequest } = options;
+  const query = skillRequest?.question ?? prompt;
   const {
     sessionId = null,
     userId = null,
@@ -1714,8 +1718,11 @@ const chat = async (docIds, query, options = {}) => {
       accessScope,
       agentRetrievalPlan,
       docIds: normalizedDocIds,
+      evidenceOnly: options.evidenceOnly === true && memoryWrites === false && includeRetrievedContexts,
       includeRetrievedContexts,
       preferenceBlock: longMemoryContext.answerBlock,
+      skillPrompt: skillRequest ? prompt : null,
+      forceComparison: skillRequest?.forceComparison,
       query,
       queryTranslations,
       resolvedQuery,

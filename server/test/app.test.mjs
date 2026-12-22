@@ -1800,7 +1800,7 @@ test("chat endpoint returns unified agent answer and trace while preserving lega
           text:
             chatCalls.length === 1
               ? "The archive says annual leave is 15 days. [Source 1]"
-              : "Retried archive says annual leave is 15 days. [Source 1]",
+              : "Annual leave is 15 days. [Source 1]",
           citations: [
             {
               rank: 1,
@@ -1946,7 +1946,7 @@ test("chat endpoint returns unified agent answer and trace while preserving lega
     assert.equal(retryBody.response.agentMode, "document");
     assert.equal(
       retryBody.response.agentAnswer,
-      "Retried archive says annual leave is 15 days. [Source 1]"
+      "Annual leave is 15 days. [Source 1]"
     );
     assert.equal(retryBody.response.ragSources.length, 1);
     assert.equal(retryBody.response.agentRunStatus, "completed");
@@ -2397,7 +2397,10 @@ test("agent run recovery API retries a failed document step after restart", asyn
       calls[0].options.accessScope.workspaceId,
       recoveryAccessScope.workspaceId
     );
-    assert.equal(body.response.agentAnswer, "Retried after restart.");
+    // The tool recovered, but a retry without evidence has no answer to publish.
+    assert.equal(body.response.ragAbstained, true);
+    assert.equal(body.response.ragAbstainReason, "document_evidence_unverified");
+    assert.doesNotMatch(JSON.stringify(body), /Retried after restart/);
     assert.equal(body.run.status, AGENT_RUN_STATUSES.completed);
     assert.equal(retryStep.status, AGENT_RUN_STEP_STATUSES.completed);
     assert.equal(retryStep.input.question, "Retry after failure?");

@@ -146,7 +146,7 @@ test("trajectory eval passes default deterministic agent trajectories", async (t
     graphCase("skill_graph_bounded_replan").response.observed.replans.map(
       (replan) => replan.reasonCode
     ),
-    [null, "replan_limit_reached"]
+    [null, "replan_not_triggered"]
   );
   assert.deepEqual(
     graphCase("skill_graph_bounded_replan").response.observed.nodeRuns.map(

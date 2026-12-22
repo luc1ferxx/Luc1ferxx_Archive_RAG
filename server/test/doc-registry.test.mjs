@@ -15,6 +15,7 @@ import {
   listDocuments,
   normalizeDocIds,
   registerDocument,
+  refreshDocumentRegistry,
   resetDocumentRegistryStore,
 } from "../rag/doc-registry.js";
 
@@ -644,4 +645,68 @@ test("PostgreSQL document registry store applies migrations, legacy import, and 
     () => invalidStore.list(),
     /DOCUMENTS_POSTGRES_TABLE.*simple PostgreSQL identifier/
   );
+});
+
+test("scoped registry listing and refresh inspect only exact and shared scope entries", async (t) => {
+  const alice = { userId: "alice", workspaceId: "team" };
+  const rows = [
+    ["shared", "", "team"],
+    ["other", "bob", "team"],
+    ["owned", "alice", ""],
+    ["exact", "alice", "team"],
+    ["unscoped", "", ""],
+    ["private", "alice", "other"],
+  ].map(([docId, ownerUserId, workspaceId]) => ({
+    docId, ownerUserId, workspaceId, fileName: docId + ".pdf", uploadedAt: "2024-01-01",
+  }));
+  const visible = (scope) => listDocuments(scope).map(({ docId }) => docId);
+  configureDocumentRegistryStore({
+    list: async (scope = {}) => rows.filter((row) => documentMatchesScope(row, scope)),
+  });
+  t.after(resetDocumentRegistryStore);
+  await initializeDocumentRegistry();
+  const unrelated = getStoredDocument("other");
+  let inspected = 0;
+  Object.defineProperty(unrelated, "ownerUserId", {
+    get() {
+      inspected += 1;
+      return "bob";
+    },
+  });
+  assert.deepEqual(visible(alice), ["shared", "owned", "exact"]);
+  assert.deepEqual(visible({ userId: "alice" }), ["owned"]);
+  assert.deepEqual(visible({ workspaceId: "team" }), ["shared"]);
+  rows.splice(0, 1);
+  await refreshDocumentRegistry(alice);
+  assert.deepEqual(visible(alice), ["owned", "exact"]);
+  assert.equal(inspected, 0);
+  assert.deepEqual(visible({ userId: "bob", workspaceId: "team" }), ["other"]);
+  assert.equal(visible({}).length, 5);
+});
+
+test("an older scoped listing cannot overwrite a concurrent write to another scope", async (t) => {
+  const alice = { userId: "alice", workspaceId: "team" };
+  const bob = { userId: "bob", workspaceId: "team" };
+  const row = { docId: "moving", workspaceId: "team", ownerUserId: "bob", fileName: "old.pdf" };
+  const held = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  configureDocumentRegistryStore({
+    list: async (scope) => {
+      if (!scope) return [row];
+      started.resolve();
+      return held.promise;
+    },
+  });
+  t.after(resetDocumentRegistryStore);
+  await initializeDocumentRegistry();
+  const refresh = refreshDocumentRegistry(alice);
+  await started.promise;
+  await registerDocument({ ...row, fileName: "latest.pdf" });
+  held.resolve([{ ...row, ownerUserId: "alice" }]);
+  await refresh;
+  assert.equal(listDocuments(bob)[0].fileName, "latest.pdf");
+  assert.deepEqual(listDocuments(alice), []);
+  await refreshDocumentRegistry(alice);
+  assert.equal(listDocuments(alice)[0].fileName, "old.pdf");
+  assert.deepEqual(listDocuments(bob), []);
 });

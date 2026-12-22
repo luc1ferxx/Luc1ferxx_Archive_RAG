@@ -3245,7 +3245,8 @@ test("agent rag runs follow-up retrieval when claim support check finds unsuppor
   );
   assert.equal(gapAnalysis.status, "completed");
   assert.equal(gapAnalysis.detail.gaps[0].type, "unsupported_claim");
-  assert.match(gapAnalysis.detail.gaps[0].claim, /satellite stipend/i);
+  assert.equal(gapAnalysis.detail.gaps[0].redacted, true);
+  assert.doesNotMatch(JSON.stringify(response.body), /satellite stipend/i);
 
   const followUpRetrieval = response.body.agentTrace.find(
     (step) => step.type === "follow_up_retrieval"
@@ -3349,10 +3350,8 @@ test("agent rag asks for clarification when follow-up is unavailable", async () 
   assert.equal(response.body.ragAnswer, response.body.agentAnswer);
   assert.equal(response.body.agentWorkingMemory.checkedQueries.length, 2);
   assert.equal(response.body.agentWorkingMemory.unresolvedGaps[0].type, "unsupported_claim");
-  assert.match(
-    response.body.agentWorkingMemory.unsupportedClaims[0].text,
-    /satellite stipend/i
-  );
+  assert.equal(response.body.agentWorkingMemory.unsupportedClaims[0].redacted, true);
+  assert.doesNotMatch(JSON.stringify(response.body), /satellite stipend/i);
 
   const clarificationStep = response.body.agentTrace.find(
     (step) => step.type === "clarification_gate"

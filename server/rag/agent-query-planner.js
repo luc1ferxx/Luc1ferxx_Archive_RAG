@@ -1,11 +1,7 @@
+import { routeQuery } from "./query-router.js";
+import { clauseExpansion } from "./agent-clause-fact.js";
 import { buildAgentRetrievalQueries } from "./agent-retrieval-queries.js";
 import { CUSTOM_SKILL_IDS } from "./skills/registry.js";
-
-// The compar-, differ-, similar-, contrast- and conflict- words in their
-// inflections ("differs", "compared", "similarities"), but not "compartment"
-// or the technical terms "differential", "contrastive" and "similarity" (相似度).
-const COMPARISON_SIGNAL_PATTERN =
-  /\b(compar(?:e[ds]?|ing|isons?|ative|able)|differ(?:s|ed|ing|ences?|ent(?:ly)?)?|similar(?:ly|ities)?|contrast(?:s|ed|ing)?|conflict(?:s|ed|ing)?|versus|vs|same|between|across)\b|区别|差别|差异|不同|不一样|异同|对比|比较|相比|相较|比起|冲突|一致|相同|相似(?!度)|类似|共同点/i;
 
 const ANALYSIS_SIGNAL_PATTERN =
   /\b(analy[sz]e|analysis|risk|risks|gaps?|exceptions?|uncertaint(?:y|ies)|obligations?|findings?)\b|分析|风险|缺口|例外|不确定|义务|发现/i;
@@ -40,7 +36,7 @@ export const classifyAgentQueryIntent = ({ question = "", plan = {}, docIds = []
   if (
     plan.wantsCompareDocuments ||
     plan.mode === CUSTOM_SKILL_IDS.compareDocuments ||
-    (docIds.length > 1 && COMPARISON_SIGNAL_PATTERN.test(question))
+    routeQuery({ query: question, docIds }).mode === "compare"
   ) {
     return "comparison";
   }
@@ -78,6 +74,11 @@ export const buildAgentRetrievalPlan = ({
     phase,
     focus,
   });
+  const expansion = docIds.length === 1 && intent === "fact" && phase === "primary" && !plan.wantsWeb
+    ? clauseExpansion(question) : null;
+  if (expansion && retrievalQueries[1]?.id === "fact-citation") {
+    retrievalQueries[1] = { id: "clause-evidence", label: "Clause wording and unit", query: expansion, primary: false };
+  }
 
   return {
     source: "agent-query-planner",

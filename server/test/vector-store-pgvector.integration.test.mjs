@@ -503,6 +503,58 @@ if (!databaseUrl) {
     assert.ok(await chunkCount(["it-alpha"]) > 0, "other scopes are untouched by a scoped clear");
   });
 
+  test("the agent compares two pgvector documents without requiring template terms in the evidence", async (t) => {
+    const { runAgentRag } = await import("../rag/agent.js");
+    const docIds = ["it-annual-a", "it-annual-b"];
+    const workspaceId = "it-skill";
+    const prompts = [];
+    const provider = {
+      completeText: answerFromPrompt,
+      embedQuery: async (query) => embed(query),
+      embedTexts: async (texts) => texts.map(embed),
+    };
+    const judge = process.env.RAG_CLAIM_JUDGE;
+    process.env.RAG_CLAIM_JUDGE = "off";
+    t.after(async () => {
+      if (judge === undefined) delete process.env.RAG_CLAIM_JUDGE;
+      else process.env.RAG_CLAIM_JUDGE = judge;
+      configureOpenAIProvider(provider);
+      await clearDocuments({ accessScope: { workspaceId } });
+    });
+    for (const [index, docId] of docIds.entries()) {
+      await ingest({
+        docId, workspaceId,
+        fileName: `annual-leave-${2024 + index}.pdf`,
+        pages: [`The annual paid leave duration is ${index ? 30 : 10} days for employees under the policy.`],
+      });
+    }
+    configureOpenAIProvider({
+      ...provider,
+      completeText: async (prompt) => {
+        prompts.push(prompt);
+        return "The annual paid leave duration is 10 days [Source 1]. The annual paid leave duration is 30 days [Source 2].";
+      },
+    });
+
+    const ask = (question) => runAgentRag({
+      accessScope: { workspaceId }, docIds, question,
+      ragService: { chat, getDocument: ragModule.getDocument, listDocuments },
+      webChatService: async () => assert.fail("unexpected web call"),
+    });
+    const result = await ask("Compare the annual paid leave duration.");
+    assert.equal(result.status, 200);
+    const prompt = prompts.find((text) => text.includes("citation-backed document comparison"));
+    assert.ok(prompt);
+    assert.match(prompt, /10 days/);
+    assert.match(prompt, /30 days/);
+    assert.deepEqual(new Set(result.body.ragSources.map(({ docId }) => docId)), new Set(docIds));
+    assert.equal(result.body.ragAbstained, false);
+    prompts.length = 0;
+    const refused = await ask("Compare the annual paid leave duration in PR-204.");
+    assert.equal(refused.body.ragAbstained, true);
+    assert.equal(prompts.filter((text) => text.includes("Original request:")).length, 0);
+  });
+
   test("a changed embedding width fails explicitly and asks for a reindex", async () => {
     configureEmbeddingDimensions(9);
     pgvector.resetPgvectorVectorStore();

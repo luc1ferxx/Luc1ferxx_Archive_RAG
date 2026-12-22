@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import axios from "axios";
 import { message } from "antd";
@@ -216,9 +217,9 @@ describe("uploadToBackend", () => {
   const document = { docId: "doc-1", fileName: "notes.pdf", chunkCount: 3 };
 
   const mockChunkedUpload = (completeResponse) => {
-    axios.post.mockImplementation(async (url) => {
+    axios.post.mockImplementation(async (url, body) => {
       if (url.endsWith("/upload/init")) {
-        return { status: 201, data: { sessionId: "doc-1", totalChunks: 1, uploadedChunks: [] } };
+        return { status: 201, data: { sessionId: "doc-1", fileSha256: body.fileSha256, totalChunks: 1, uploadedChunks: [] } };
       }
 
       if (url.endsWith("/upload/chunk")) {
@@ -239,6 +240,69 @@ describe("uploadToBackend", () => {
 
     await expect(uploadToBackend(file)).resolves.toEqual(document);
     expect(axios.get).not.toHaveBeenCalled();
+  });
+
+  it("only resumes identical content, even if the files first differ in the last chunk", async () => {
+    const bytes = new Uint8Array(2 * 1024 * 1024 + 1);
+    const makeFile = () => new File([bytes], "notes.pdf", { lastModified: 123 });
+    const first = makeFile();
+    const firstDigest = createHash("sha256").update(bytes).digest("hex");
+    bytes[bytes.length - 1] = 1;
+    const second = makeFile();
+    const secondDigest = createHash("sha256").update(bytes).digest("hex");
+    const sessions = new Map();
+    const requests = [];
+    const chunks = [];
+    axios.post.mockImplementation(async (url, body) => {
+      if (url.endsWith("/upload/init")) {
+        requests.push(body);
+        const previous = sessions.get(body.fileId);
+        sessions.set(body.fileId, body);
+        return { data: { ...(previous ?? body), uploadedChunks: previous ? [0] : [] } };
+      }
+      if (url.endsWith("/upload/chunk")) chunks.push(body.get("chunkIndex"));
+      return { status: 201, data: document };
+    });
+
+    await uploadToBackend(first);
+    await uploadToBackend(second);
+    await uploadToBackend(first);
+    expect(requests.map((body) => body.fileSha256)).toEqual([firstDigest, secondDigest, firstDigest]);
+    expect(requests[0].fileId).not.toEqual(requests[1].fileId);
+    expect(requests[0].fileId).toEqual(requests[2].fileId);
+    expect(chunks).toEqual(["0", "1", "0", "1", "1"]);
+  });
+
+  it.each([undefined, "0".repeat(64)])(
+    "refuses to skip chunks without a matching server digest (%s)",
+    async (fileSha256) => {
+      axios.post.mockResolvedValue({ data: { fileSha256, uploadedChunks: [0] } });
+      await expect(uploadToBackend(file)).rejects.toThrow(/SHA-256/);
+      expect(axios.post).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it("limits concurrent file hashing to one worker and releases it after each digest", async () => {
+    const digest = createHash("sha256").update("%PDF-1.4 small").digest("hex");
+    let workers = 0;
+    let peak = 0;
+    let starts = 0;
+    vi.stubGlobal("Worker", class {
+      postMessage() {
+        starts += 1;
+        workers += 1;
+        peak = Math.max(peak, workers);
+        queueMicrotask(() => this.onmessage({ data: { digest } }));
+      }
+      terminate() { workers -= 1; }
+    });
+    try {
+      mockChunkedUpload({ status: 201, data: document });
+      await Promise.all([uploadToBackend(file), uploadToBackend(file)]);
+      expect({ starts, peak, workers }).toEqual({ starts: 2, peak: 1, workers: 0 });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("polls a 202 ingest job until it succeeds and returns its document", async () => {

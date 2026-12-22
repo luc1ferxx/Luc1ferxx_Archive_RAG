@@ -116,8 +116,10 @@ export const CODE_PATTERN = /\b[A-Z0-9]{2,}(?:-[A-Z0-9]{1,})+\b/g;
 export const CLAIM_SPLIT_PATTERN = /(?<=[.!?。！？])\s+|[;；]+/gi;
 export const SOURCE_AFTER_PUNCTUATION_PATTERN =
   /([.!?。！？])\s*((?:\[(?:source|来源)\s*\d+\]\s*)+)/gi;
+// Protect the abbreviation in "No. 12" or "No. A-25", not a standalone
+// "No." followed by another sentence that has a citation of its own.
 export const DOTTED_ABBREVIATION_PATTERN =
-  /\b(?:(?:[A-Za-z]\.){2,}|(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|No)\.)/g;
+  /\b(?:(?:[A-Za-z]\.){2,}|(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St)\.|No\.(?=\s*(?:[A-Za-z]+[-/]?)?\d))/g;
 export const PROTECTED_PERIOD = "";
 export const CLAIM_PREDICATE_PATTERN =
   /\b(?:is|are|was|were|be|been|being|may|must|can|cannot|can't|will|shall|should|has|have|had|allow(?:ed|s|ing)?|permit(?:s|ted|ting)?|prohibit(?:ed|s|ing)?|require(?:d|s|ing)?|include(?:d|s|ing)?|provide(?:d|s|ing)?|limit(?:ed|s|ing)?|specif(?:y|ies|ied)|state(?:d|s|ing)?|use(?:d|s|ing)?|refer(?:red|s|ring)?|receive(?:d|s|ing)?|exist(?:ed|s|ing)?|complete(?:d|s|ing)?|differ(?:s|ed|ent)?)\b/i;

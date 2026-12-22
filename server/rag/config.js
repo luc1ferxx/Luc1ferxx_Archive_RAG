@@ -433,6 +433,9 @@ export const isEmbeddingIdentityCurrent = (storedIdentity) =>
     : getEmbeddingIndexIdentity() === getEmbeddingModel();
 
 export const getChatModel = () => process.env.OPENAI_CHAT_MODEL || "gpt-5";
+export const getPlannerModel = () => String(process.env.OPENAI_PLANNER_MODEL ?? "").trim();
+export const getSemanticRoutingEnabled = () => toBoolean(process.env.AGENT_SEMANTIC_ROUTING, false);
+export const getAgentFactFastPath = () => toBoolean(process.env.AGENT_FACT_FAST_PATH, true);
 
 // A second chat model the chat and planner routes fail over to when the primary
 // keeps failing with a retriable error. Unset means no failover.

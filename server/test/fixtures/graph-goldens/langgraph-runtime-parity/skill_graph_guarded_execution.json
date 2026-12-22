@@ -443,6 +443,20 @@
                 "summarize_contract",
                 "risk_review"
               ],
+              "nodes": [
+                {
+                  "dependsOn": [],
+                  "nodeId": "summarize_contract",
+                  "skillId": "summarize_contract"
+                },
+                {
+                  "dependsOn": [
+                    "summarize_contract"
+                  ],
+                  "nodeId": "risk_review",
+                  "skillId": "risk_review"
+                }
+              ],
               "version": "v1"
             },
             "mode": "guarded",
@@ -868,6 +882,40 @@
         },
         "agentMode": "skill_chain",
         "answer": "Risk Review\n- Risk: Late notice creates renewal risk. [Source 1]\n\nRisk Review\n- Risk: Late notice creates renewal risk. [Source 2]",
+        "budget": {
+          "limits": {
+            "maxArxivPaperFetches": 1,
+            "maxCustomSkillCalls": 2,
+            "maxDocumentRagCalls": 2,
+            "maxResearchQuestions": 3,
+            "maxTraceSteps": 16,
+            "maxWebSearchCalls": 1
+          },
+          "run": {
+            "exhausted": null,
+            "limits": {
+              "maxCostUsd": 0.5,
+              "maxDurationMs": 300000,
+              "maxTokens": 100000
+            },
+            "used": {
+              "costUsd": 0,
+              "durationMs": "<elapsed>",
+              "modelCalls": 0,
+              "tokens": 0,
+              "unpricedModelCalls": 0
+            }
+          },
+          "traceTruncated": false,
+          "used": {
+            "arxivPaperFetches": 0,
+            "customSkillCalls": 2,
+            "documentRagCalls": 0,
+            "researchQuestions": 0,
+            "traceSteps": 8,
+            "webSearchCalls": 0
+          }
+        },
         "citationCount": 2,
         "ragAbstained": false,
         "status": 200

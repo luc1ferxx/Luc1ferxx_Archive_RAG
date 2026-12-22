@@ -1,6 +1,7 @@
 import {
   getChatFallbackModel,
   getChatModel,
+  getPlannerModel,
   getEmbeddingModel,
 } from "../../config.js";
 import {
@@ -12,6 +13,7 @@ import {
 
 export const OPENAI_MODEL_PROVIDER_ID = "openai";
 export const OPENAI_CHAT_MODEL_ID = "openai.chat";
+const OPENAI_PLANNER_MODEL_ID = "openai.planner";
 export const OPENAI_CHAT_FALLBACK_MODEL_ID = "openai.chat.fallback";
 export const OPENAI_EMBEDDING_MODEL_ID = "openai.embedding";
 
@@ -48,11 +50,16 @@ const createChatModelSpec = ({ id, label, modelName }) => ({
 
 export const createOpenAIModelProviderSpec = ({
   chatModel = getChatModel(),
+  plannerModel = getPlannerModel(),
   chatFallbackModel = getChatFallbackModel(),
   embeddingModel = getEmbeddingModel(),
 } = {}) => {
   const hasFallback = Boolean(chatFallbackModel) && chatFallbackModel !== chatModel;
   const chatFallbackModelIds = hasFallback ? [OPENAI_CHAT_FALLBACK_MODEL_ID] : [];
+  const dedicatedPlanner = plannerModel && plannerModel !== chatModel && plannerModel !== chatFallbackModel;
+  const plannerModelId = dedicatedPlanner ? OPENAI_PLANNER_MODEL_ID :
+    hasFallback && plannerModel === chatFallbackModel ? OPENAI_CHAT_FALLBACK_MODEL_ID : OPENAI_CHAT_MODEL_ID;
+  const plannerFallbacks = chatFallbackModelIds.filter(id => id !== plannerModelId);
 
   return {
     description:
@@ -65,6 +72,10 @@ export const createOpenAIModelProviderSpec = ({
         label: "OpenAI chat model",
         modelName: chatModel,
       }),
+      ...(dedicatedPlanner ? [{
+        ...createChatModelSpec({ id: OPENAI_PLANNER_MODEL_ID, label: "Planning model", modelName: plannerModel }),
+        capabilities: [MODEL_CAPABILITIES.intentPlanner, MODEL_CAPABILITIES.executionPlanner],
+      }] : []),
       ...(hasFallback
         ? [
             createChatModelSpec({
@@ -119,19 +130,19 @@ export const createOpenAIModelProviderSpec = ({
       {
         budgetKey: "planner",
         capability: MODEL_CAPABILITIES.intentPlanner,
-        fallbackModelIds: chatFallbackModelIds,
+        fallbackModelIds: plannerFallbacks,
         id: MODEL_ROUTE_IDS.intentPlannerDefault,
         label: "Default intent planner model",
-        primaryModelId: OPENAI_CHAT_MODEL_ID,
+        primaryModelId: plannerModelId,
         workspacePolicyTags: ["remote_llm", "planner"],
       },
       {
         budgetKey: "planner",
         capability: MODEL_CAPABILITIES.executionPlanner,
-        fallbackModelIds: chatFallbackModelIds,
+        fallbackModelIds: plannerFallbacks,
         id: MODEL_ROUTE_IDS.executionPlannerDefault,
         label: "Default execution planner model",
-        primaryModelId: OPENAI_CHAT_MODEL_ID,
+        primaryModelId: plannerModelId,
         workspacePolicyTags: ["remote_llm", "planner"],
       },
     ],

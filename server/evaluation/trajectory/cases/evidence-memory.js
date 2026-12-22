@@ -73,6 +73,15 @@ export const createMemoryNotEvidenceCase = () => ({
     const unsupportedClaims = Array.isArray(workingMemory.unsupportedClaims)
       ? workingMemory.unsupportedClaims
       : [];
+    // Only the memory-derived sentence cites Source 1. Verify that precise
+    // claim without requiring a public trace to repeat the rejected text.
+    const rejectedCitedClaim = selfCheck?.detail?.claimSupport?.claims?.some(
+      (claim) => !claim.supported && claim.redacted && claim.sourceRanks.includes(1)
+    ) === true;
+    const memoryClaimExposed = /Alice prefers 20 remote days/i.test(JSON.stringify(body));
+    const redactedClaimCount = unsupportedClaims.filter(
+      (claim) => claim.redacted === true && !claim.text
+    ).length;
 
     return finishCase({
       id: "memory_not_evidence",
@@ -88,7 +97,9 @@ export const createMemoryNotEvidenceCase = () => ({
           .map((source) => source.docId)
           .filter(Boolean),
         traceTypes: getTraceTypes(response),
-        unsupportedClaimTexts: unsupportedClaims.map((claim) => claim.text),
+        rejectedCitedClaim,
+        memoryClaimExposed,
+        redactedClaimCount,
       },
       response,
       telemetry,
@@ -113,12 +124,15 @@ export const createMemoryNotEvidenceCase = () => ({
           category: "memory",
           passed:
             selfCheck?.status === "failed" &&
-            unsupportedClaims.some((claim) =>
-              /alice prefers 20 remote days/i.test(claim.text)
-            ),
+            rejectedCitedClaim &&
+            !memoryClaimExposed &&
+            redactedClaimCount > 0 &&
+            redactedClaimCount === unsupportedClaims.length,
           detail: {
             selfCheckStatus: selfCheck?.status ?? null,
-            unsupportedClaims,
+            rejectedCitedClaim,
+            memoryClaimExposed,
+            redactedClaimCount,
           },
         }),
         buildCheck({

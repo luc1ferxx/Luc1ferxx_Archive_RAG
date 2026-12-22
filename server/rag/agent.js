@@ -1,4 +1,7 @@
+import { withAgentRunLease } from "./agent-run-lease.js";
 import { createAgentSession } from "./agent-bootstrap.js";
+import { DEFAULT_AGENT_BUDGET } from "./agent-budget.js";
+import { buildAgentResponse } from "./agent-response-builder.js";
 import { isDeepStrictEqual } from "node:util";
 import {
   createAgentExecutionPlanResult,
@@ -221,6 +224,8 @@ const buildRunCompletionPayload = (
     observations: agentObservability.skills ?? [],
     result: {
       agentMode: body.agentMode,
+      ...(body.agentTaskPlan ? { agentTaskPlan: body.agentTaskPlan } : {}),
+      ...(agentObservability.budget ? { budget: agentObservability.budget } : {}),
       answer: body.agentAnswer,
       citationCount: body.ragSources?.length ?? 0,
       ragAbstained: Boolean(body.ragAbstained),
@@ -712,12 +717,18 @@ const runAgentRagInScope = async ({
       taskMemory: taskMemoryContext,
     })
   );
+  // Keep the primary graph at the normal two-call limit. Only a validated
+  // repair can spend the extra call. Explicit caller limits always win.
+  const reserve = Boolean(replanAdapter && intentPlanResult.plan.skillChain?.length === 2 &&
+    agentBudget?.maxCustomSkillCalls === undefined);
   const agentSession = createAgentSession({
-    agentBudget,
+    agentBudget: reserve
+      ? { ...agentBudget, maxCustomSkillCalls: DEFAULT_AGENT_BUDGET.maxCustomSkillCalls + 1 }
+      : agentBudget,
     docIds,
     experienceMemory: agentExperienceMemory,
     intentPlanner: intentPlanResult.planner,
-    plan: intentPlanResult.plan,
+    plan: reserve ? { ...intentPlanResult.plan, repairReserve: 1 } : intentPlanResult.plan,
     question,
     skillRegistry,
     taskMemory: taskMemoryContext,
@@ -863,6 +874,7 @@ const runAgentRagInScope = async ({
         plannerContext: {
           authorizedCustomSkills,
           docIds,
+          intentPolicy: intentPlanResult.planner.policy,
           plan,
           question,
           selectedSkills,
@@ -886,6 +898,7 @@ const runAgentRagInScope = async ({
     // The outer plan's stages, scheduled on LangGraph (rag/langgraph/
     // execution-plan-graph.js); no dial selects another scheduler since
     // ADR 0001 phase 7 removed the native loop.
+    let publicGraph;
     const executionResult = await runAgentExecutionPlan({
       accessScope,
       addBudgetLimitTrace,
@@ -914,6 +927,7 @@ const runAgentRagInScope = async ({
       ragService,
       recordExecutionGaps,
       recordExecutionGraph: (executionGraph) => {
+        publicGraph = executionGraph;
         if (executionGraph?.mode === "guarded" && executionGraph?.executed) {
           for (const nodeRun of executionGraph.nodeRuns ?? []) {
             if (["completed", "failed", "reused"].includes(nodeRun.status)) {
@@ -975,6 +989,25 @@ const runAgentRagInScope = async ({
     // the claim judge. A request cancelled by now ends here.
     throwIfRequestCancelled();
 
+    if (executionResult.contract) {
+      const { taskPlan, ragResult, draft } = executionResult.contract;
+      // A successful workspace write can only occur through a later approval.
+      if (draft) throw Object.assign(new Error("Task approval unavailable."), { status: 409 });
+      const agentMode = "skill_chain";
+      const agentObservability = { ...buildAgentObservability({ agentMode }), taskPlan };
+      const agentSkills = getAgentSkills();
+      await recordAgentTrace({ agentMode, agentObservability, agentSkills, status: 200 });
+      const response = buildAgentResponse({
+        agentMode, agentObservability, agentSkills, baseAgentAnswer: ragResult.value.text,
+        plan, question, ragResult, ragSources: ragResult.citations, trace, workingMemory,
+      });
+      response.body.agentTaskPlan = taskPlan;
+      return await completeRecordedRunAndExperience({
+        accessScope, agentRunService, question, response: attachAgentRunId(response, agentRunId),
+        runCursor, runId: agentRunId, taskMemory: taskMemoryContext, userId,
+      });
+    }
+
     const response = attachAgentRunId(
       await finalizeAgentRun({
         actionAnswer: executionResult.actionAnswer,
@@ -1004,6 +1037,7 @@ const runAgentRagInScope = async ({
       }),
       agentRunId
     );
+    if (publicGraph) response.body.agentObservability.executionGraph = publicGraph;
 
     return await completeRecordedRunAndExperience({
       accessScope,
@@ -1034,6 +1068,12 @@ const runAgentRagInScope = async ({
         }),
         agentRunId
       );
+      const contract = error.agentExecutionState?.contract;
+      if (contract) {
+        response.body.agentTaskPlan = contract.taskPlan;
+        response.body.agentObservability.taskPlan = contract.taskPlan;
+        response.body.agentAnswer = contract.ragResult.value.text + "\n" + clarification.question;
+      }
 
       return completeRecordedRunAndExperience({
         accessScope,
@@ -1176,8 +1216,9 @@ export const runAgentRag = (options = {}) =>
             : undefined,
           [GEN_AI_ATTRIBUTES.conversationId]: options.sessionId,
         },
-        async () =>
+        () => withAgentRunLease(options.agentRunService, { create: true }, async () =>
           recordConversationTurnSafely(options, await runAgentRagInScope(options))
+        )
       )
   );
 

@@ -1,11 +1,21 @@
+// The compar-, differ-, similar- and contrast- words in their
+// inflections ("differs", "compared", "similarities"), but not "compartment"
+// or the technical terms "differential", "contrastive" and "similarity" (相似度).
+export const COMPARE_DOCUMENTS_SIGNAL_PATTERN =
+  /\b(compar(?:e[ds]?|ing|isons?|ative|able)|differ(?:s|ed|ing|ences?|ent(?:ly)?)?|similar(?:ly|ities)?|contrast(?:s|ed|ing)?|common ground|missing terms?|versus|vs|same|between|across|side by side)\b|区别|差别|差异|不同|不一样|异同|对比|比较|相比|相较|比起|缺失条款|遗漏条款|之间|一致|相同|相似(?!度)|类似|共同点|对照(?!组|实验|试验)|并排看|孰优孰劣/i;
+
 const INTENT_THRESHOLD = 0.5;
 
 const COMPARISON_SIGNALS = [
   {
     label: "explicit comparison",
     score: 0.9,
-    pattern:
-      /\b(compare|comparison|difference|differences|different|versus|vs|same|similar|conflict|conflicts|contradict|contradiction|contrast)\b|区别|差异|不同|对比|比较|冲突|一致|相同/i,
+    pattern: COMPARE_DOCUMENTS_SIGNAL_PATTERN,
+  },
+  {
+    label: "conflict",
+    score: 0.9,
+    pattern: /\b(conflict(?:s|ed|ing)?|contradict|contradiction)\b|冲突/i,
   },
   {
     label: "document selection",
@@ -17,7 +27,7 @@ const COMPARISON_SIGNALS = [
     label: "comparative question",
     score: 0.72,
     pattern:
-      /\b(which|what|who)\b[^?]*(more|less|higher|lower|greater|fewer|most|least|longer|shorter|earlier|later|stricter|looser|allows?|requires?)\b|\b(more|less|higher|lower|greater|fewer|longer|shorter|earlier|later|stricter|looser)\b[^?]*\bthan\b|哪(?:个|份|些)?[^？?]*(更多|更少|更高|更低|更长|更短|更严格|更宽松)|谁[^？?]*更/i,
+      /\b(which|who)\b[^?]*\b(allows?|requires?)\b|\b(which|what|who)\b[^?]*\b(more|less|higher|lower|greater|fewer|most|least|longer|shorter|earlier|later|stricter|looser)\b|\b(more|less|higher|lower|greater|fewer|longer|shorter|earlier|later|stricter|looser)\b[^?]*\bthan\b|哪(?:个|份|些)?[^？?]*(更多|更少|更高|更低|更长|更短|更严格|更宽松)|谁[^？?]*更/i,
   },
   {
     label: "cross-document relationship",
@@ -29,12 +39,15 @@ const COMPARISON_SIGNALS = [
 
 const clamp01 = (value) => Math.max(0, Math.min(1, value));
 
-export const routeQuery = ({ query, docIds }) => {
+export const routeQuery = ({ query, docIds, forceComparison = false }) => {
   const safeQuery = String(query ?? "");
   const docCount = Array.isArray(docIds) ? docIds.length : 0;
   const matchedSignals = COMPARISON_SIGNALS.filter(({ pattern }) =>
     pattern.test(safeQuery)
   );
+  if (forceComparison && docCount > 1) {
+    matchedSignals.push({ label: "comparison task", score: 1 });
+  }
   const confidence = clamp01(
     matchedSignals.reduce((score, signal) => score + signal.score, 0)
   );

@@ -351,7 +351,10 @@ const runRecoveryWorker = async () => {
 
   const modules = await loadModules();
   try {
-    const service = newRunService(modules);
+    const service = modules.createAgentRunService({
+      agentRunStore: modules.createPostgresAgentRunStore(),
+      executionLeases: true,
+    });
     const registry = modules.createSkillRegistry(createSkills(modules, tableName, runId));
     // Startup recovery scans every tenant. Other integration suites share this
     // disposable database and may run concurrently, so the worker only sees
@@ -434,9 +437,75 @@ if (workerMode === "1") {
     skip: "PGVECTOR_TEST_DATABASE_URL is not set; use server/scripts/run-pgvector-integration.sh",
   }, () => {});
 } else {
-  test("PostgreSQL guarded graph survives a separate Node process without replaying a completed write", {
+  test("PostgreSQL execution lease fences expired CAS, snapshots and events across independent services", {
     timeout: 120_000,
-  }, () => withLangSmithTracingOff(async () => {
+  }, async () => {
+    const modules = await loadModules();
+    const { runWithDatabaseTenant } = await import("../rag/postgres-tenant.js");
+    const runId = `graph-postgres-it-${randomUUID().replaceAll("-", "")}`;
+    const target = { accessScope, runId };
+    const firstStore = modules.createPostgresAgentRunStore();
+    const otherStore = modules.createPostgresAgentRunStore();
+    const first = modules.createAgentRunService({ agentRunStore: firstStore, executionLeases: true });
+    const second = modules.createAgentRunService({ agentRunStore: otherStore, executionLeases: true });
+    const fenced = { code: "AGENT_RUN_LEASE_LOST", status: 409 };
+    const snapshot = {
+      gateId: "gate", capabilityId: "test", capabilityVersion: "1", approvalObjectHash: "hash",
+      snapshotVersion: 1, executionInput: { query: "hello" },
+    };
+    try {
+      await Promise.all([first.initialize(), second.initialize()]);
+      await runWithDatabaseTenant(accessScope, async () => {
+        await assert.rejects(first.withRunLease({ create: true }, async () => {
+          await first.createRun({ ...target, goal: "original" });
+          assert.equal((await firstStore.get(target)).revision, 0);
+          assert.equal(await second.withRunLease(target, assert.fail).catch((error) => error.code), "AGENT_RUN_LEASE_BUSY");
+          await first.appendRunEvent({ ...target, type: "owned_event" });
+          await first.updateRun({ ...target, patch: { goal: "current" } });
+          await assert.rejects(second.appendRunEvent({ ...target, type: "foreign_event" }), fenced);
+          // Force the database deadline into the past. No wall-clock sleep,
+          // no different host clock and no change to the business revision.
+          await modules.queryPostgres(
+            `UPDATE ${modules.getAgentRunsPostgresTable()}
+             SET lease_expires_at = clock_timestamp() - interval '1 minute'
+             WHERE user_id = $1 AND workspace_id = $2 AND run_id = $3`,
+            [accessScope.userId, accessScope.workspaceId, runId]
+          );
+          await assert.rejects(first.updateRun({ ...target, patch: { goal: "too late" } }), fenced);
+          const expired = await second.listRecoverableRuns({ expiredOnly: true });
+          assert.ok(expired.runs.some((run) => run.runId === runId));
+          const attempts = await Promise.all([firstStore, otherStore].map((store) =>
+            store.acquireLease({ ...target, recovery: true, expiredOnly: true, ttlMs: 30_000 })
+          ));
+          assert.equal(attempts.filter(Boolean).length, 1);
+          const lease = attempts.find(Boolean);
+          assert.equal(lease.epoch, 2);
+          assert.equal(await otherStore.renewLease({ ...target, lease }), true);
+          assert.equal((await otherStore.get(target)).revision, 1);
+          await assert.rejects(first.appendRunEvent({ ...target, type: "late" }), fenced);
+          const write = { ...target, expectedRevision: 1, event: { type: "snapshot" }, approvalSnapshots: [snapshot] };
+          await assert.rejects(firstStore.updateWithEvent(write), fenced);
+          assert.equal(await firstStore.getApprovalSnapshot({ ...target, gateId: "gate" }), null);
+          await otherStore.updateWithEvent({ ...write, lease });
+          assert.equal(await otherStore.releaseLease({ ...target, lease }), true);
+          await assert.rejects(first.completeRun(target), fenced);
+        }), fenced);
+        const run = await second.getRun(target);
+        assert.equal(run.goal, "current");
+        assert.deepEqual(run.events.map((event) => event.type), ["run_created", "owned_event", "snapshot"]);
+        assert.equal(run.lease_owner, undefined);
+        await second.withRunLease(target, () => second.completeRun(target));
+      });
+    } finally {
+      try {
+        await deleteIntegrationRun(modules, runId);
+      } finally {
+        await modules.resetPostgresPool();
+      }
+    }
+  });
+
+  const verifyCrossProcessRecovery = (expiredClaim) => withLangSmithTracingOff(async () => {
     const modules = await loadModules();
     const suffix = randomUUID().replaceAll("-", "");
     const tableName = effectTable(`agent_graph_it_effects_${suffix}`);
@@ -528,6 +597,26 @@ if (workerMode === "1") {
         false
       );
 
+      if (expiredClaim) {
+        // Simulate a first restart that claimed the graph and died before
+        // starting the next node. Expire its row without waiting for a timer.
+        const prior = modules.createAgentRunService({
+          agentRunStore: modules.createPostgresAgentRunStore(), executionLeases: true,
+        });
+        await assert.rejects(prior.withRunLease({ accessScope, runId }, async () => {
+          const claim = await prior.claimExecutionGraphResume({
+            accessScope, runId, checkpointDigest: firstCheckpoint.checkpoint.digest,
+          });
+          assert.equal(claim.checkpoint.resumeClaim.leaseEpoch, 1);
+          await modules.queryPostgres(
+            `UPDATE ${modules.getAgentRunsPostgresTable()}
+             SET lease_expires_at = clock_timestamp() - interval '1 minute'
+             WHERE user_id = $1 AND workspace_id = $2 AND run_id = $3`,
+            [accessScope.userId, accessScope.workspaceId, runId]
+          );
+        }), { code: "AGENT_RUN_LEASE_LOST" });
+      }
+
       // This is a real process boundary: the worker imports production modules
       // afresh and builds a new Postgres pool and run service from persisted rows.
       const child = await execFileAsync(process.execPath, [fileURLToPath(import.meta.url)], {
@@ -557,7 +646,9 @@ if (workerMode === "1") {
         compare_documents: 1,
         risk_review: 1,
       });
-      assert.equal(completed.events.filter((event) => event.type === "skill_graph_resume_claimed").length, 1);
+      assert.equal(finalCheckpoint.checkpoint.resumeClaim.leaseEpoch, expiredClaim ? 2 : 1);
+      assert.equal(completed.events.filter((event) => event.type === "skill_graph_resume_claimed").length,
+        expiredClaim ? 2 : 1);
       assert.equal(completed.events.filter((event) => event.type === "auto_recovery_completed").length, 1);
       assert.equal(completed.events.filter((event) => event.type === "manual_recovery_required").length, 0);
       const graphEvent = completed.events.find((event) => event.type === "skill_graph_planned");
@@ -604,7 +695,15 @@ if (workerMode === "1") {
         await modules.resetPostgresPool();
       }
     }
-  }));
+  });
+
+  test("PostgreSQL guarded graph survives a separate Node process without replaying a completed write", {
+    timeout: 120_000,
+  }, () => verifyCrossProcessRecovery(false));
+
+  test("PostgreSQL expired graph claim is replaced across processes without replaying a completed write", {
+    timeout: 120_000,
+  }, () => verifyCrossProcessRecovery(true));
 
   // Where the child claims the graph from the still-live original worker:
   // before its first node (the original case), or between its two nodes,

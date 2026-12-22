@@ -101,6 +101,9 @@ export const buildDagPlanningContext = ({
     documentCount: scopedDocIds.length,
     goal: clamp(question, MAX_GOAL_LENGTH),
     intentPlan: {
+      ...(plan.skillChain?.length ? {
+        requiredSkillIds: plan.skillChain.filter(id => selectedSkills.some(skill => skill.id === id)),
+      } : {}),
       mode: plan.mode ?? null,
       needsClarification: Boolean(plan.needsClarification),
       wantsArxivImport: Boolean(plan.wantsArxivImport),
@@ -630,6 +633,18 @@ export const createAgentExecutionGraphResult = async ({
 
     if (!validation.ok) {
       throw new ExecutionGraphValidationError(validation.errors);
+    }
+
+    // The model may compose additional work, but cannot silently drop a
+    // goal from the explicit chain the intent committed to the user.
+    const missing = (redactedContext.intentPlan.requiredSkillIds ?? []).filter(id =>
+      !validation.graph.nodes.some(node => node.skillId === id && !node.when)
+    );
+    if (missing.length) {
+      throw new ExecutionGraphValidationError(missing.map(id => ({
+        code: "missing_required_skill",
+        message: `Plan omitted required Skill ${id}.`,
+      })));
     }
 
     return {

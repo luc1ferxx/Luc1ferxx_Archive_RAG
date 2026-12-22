@@ -1,3 +1,5 @@
+import { throwIfRequestCancelled } from "./request-deadline.js";
+import { withAgentRunLease } from "./agent-run-lease.js";
 import { AGENT_RUN_STEP_KINDS } from "./agent-run-steps.js";
 import { EXECUTION_GRAPH_CHECKPOINT_RESULT_KEY } from "./agent-execution-graph-checkpoint.js";
 import { assertStandaloneGraphReplayAllowed } from "./agent-run-graph-replay-guard.js";
@@ -81,6 +83,7 @@ export const createAgentRunStepExecutor = ({
   capabilityRegistry,
   executeDocumentRagStep,
   executeResearchQuestionStep,
+  ragService,
   now = () => new Date().toISOString(),
   recordStepReplayTrace = recordRagTrace,
   stepHandlerRegistry = createDefaultAgentRunStepHandlerRegistry({
@@ -151,12 +154,13 @@ export const createAgentRunStepExecutor = ({
       agentRunService,
       capabilityRegistry,
       gate,
+      ragService,
       run,
       step,
     });
   };
 
-  return {
+  const handlers = {
     async applyApprovalAction({
       accessScope = {},
       action,
@@ -189,11 +193,13 @@ export const createAgentRunStepExecutor = ({
         runId,
       });
 
+      throwIfRequestCancelled();
       const run = await agentRunService.applyApprovalAction({
         accessScope,
         action: normalizedAction,
         gateId: normalizedGateId,
         payload,
+        ragService,
         runId,
       });
 
@@ -255,6 +261,7 @@ export const createAgentRunStepExecutor = ({
           step: originalStep,
         })) ?? {};
 
+      throwIfRequestCancelled();
       const queuedRun = await agentRunService.retryStep({
         accessScope,
         runId,
@@ -290,5 +297,17 @@ export const createAgentRunStepExecutor = ({
         throw error;
       }
     },
+  };
+
+  // Hold ownership from reading the approval binding through publishing the
+  // result. An operator retry must contend with startup on the same row.
+  const leased = (execute) => (options = {}) => withAgentRunLease(
+    agentRunService,
+    { accessScope: options.accessScope, runId: options.runId },
+    () => execute(options)
+  );
+  return {
+    applyApprovalAction: leased(handlers.applyApprovalAction),
+    retryStep: leased(handlers.retryStep),
   };
 };

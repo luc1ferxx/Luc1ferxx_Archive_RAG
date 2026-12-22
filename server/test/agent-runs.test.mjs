@@ -1833,12 +1833,20 @@ test("agent run service queues a retry for a single persisted step", async () =>
     accessScope,
     runId: "run-retry",
     status: AGENT_RUN_STATUSES.failed,
+    approvalGates: [{
+      id: "gate-web",
+      capabilityId: "web.search",
+      approvalObjectHash: "hash-web",
+      status: "approved",
+    }],
     steps: [
       {
         id: "capability:web.search:approval:web.search:1.0.0",
         type: "capability_call",
         kind: "capability_call",
         label: "Web Search",
+        approvalGateId: "gate-web",
+        detail: { approvalObjectHash: "hash-web" },
         status: "failed",
       },
     ],

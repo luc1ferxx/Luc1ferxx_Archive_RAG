@@ -1,0 +1,301 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test, { afterEach, beforeEach } from "node:test";
+import { buildAgentRetrievalQueries } from "../rag/agent-retrieval-queries.js";
+import { configureEmbeddingDimensions } from "../rag/config.js";
+import {
+  executeDocumentRag,
+  mergeRetrievedResults,
+  retrievePerDocumentContextForQueriesInProcess,
+} from "../rag/document-rag-execution.js";
+import { resetEmbeddingCache } from "../rag/embedding-cache.js";
+import { configureOpenAIProvider, resetOpenAIProvider } from "../rag/openai.js";
+import { createRunUsage, runWithRunUsage } from "../rag/run-usage.js";
+import { configureRagDataDirectory, getRagDataDirectory } from "../rag/storage.js";
+import { addDocumentsToIndex, resetVectorStore } from "../rag/vector-store.js";
+import { configurePgvectorRuntime, resetPgvectorRuntime } from "../rag/vector-store-pgvector.js";
+import { createFakeVersionDatabase } from "./pgvector-version-fake-database.mjs";
+
+const env = {
+  POSTGRES_POOL_MAX: "4",
+  RAG_HYBRID_ENABLED: "false",
+  RAG_MAX_COMPARISON_SOURCES: "8",
+  RAG_PGVECTOR_ITERATIVE_SCAN: "off",
+  RAG_QUERY_DECOMPOSITION_ENABLED: "true",
+  RAG_RERANK_ENABLED: "false",
+  RETRIEVAL_SERVICE_MAX_QUERIES: "32",
+  VECTOR_STORE_PROVIDER: "local",
+};
+const originalDirectory = getRagDataDirectory();
+let saved;
+let tempRoot;
+let queries;
+const embed = (text) => /^(?:payment terms|employee benefits)/i.test(text) ? [0, 1, 0, 0] : [1, 0, 0, 0];
+const chunk = (docId, chunkIndex, pageContent, documentVersion) => ({
+  id: `${docId}:${chunkIndex}`,
+  metadata: { docId, chunkIndex, documentVersion, fileName: `${docId}.pdf`, pageNumber: chunkIndex + 1 },
+  pageContent,
+});
+const question = "Compare notice period and payment terms.";
+const compare = (docIds, query = question, phase = "primary", retrievalQueries = [{ id: "primary", query, primary: true }]) =>
+  executeDocumentRag({
+    query,
+    resolvedQuery: query,
+    docIds,
+    selectedDocuments: docIds.map((docId) => ({ docId, fileName: `${docId}.pdf` })),
+    agentRetrievalPlan: phase && {
+      phase,
+      intent: "comparison",
+      retrievalQueries,
+      retrievalOptions: { topKPerDoc: 1 },
+    },
+  });
+const splitDocuments = [
+  chunk("a", 0, "Notice period is 10 days. Payment terms are 30 days."),
+  chunk("b", 0, "Notice period is 30 days."),
+  chunk("b", 1, "Payment terms are 60 days."),
+];
+beforeEach(async () => {
+  saved = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  tempRoot = await mkdtemp(path.join(os.tmpdir(), "compare-coverage-"));
+  configureRagDataDirectory(tempRoot);
+  configureEmbeddingDimensions(4);
+  resetEmbeddingCache();
+  resetVectorStore();
+  queries = [];
+  configureOpenAIProvider({
+    embedQuery: async (query) => {
+      queries.push(query);
+      return embed(query);
+    },
+    embedTexts: async (texts) => texts.map(embed),
+    completeText: async () => "Compare the supplied evidence [Source 1].",
+  });
+});
+afterEach(async () => {
+  resetPgvectorRuntime();
+  resetOpenAIProvider();
+  resetEmbeddingCache();
+  resetVectorStore();
+  configureEmbeddingDimensions(null);
+  configureRagDataDirectory(originalDirectory);
+  for (const [key, value] of Object.entries(saved)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  await rm(tempRoot, { force: true, recursive: true });
+});
+
+test("a replacement between queries drops all earlier chunks and provenance for just that document", () => {
+  const result = (document, score, queryId) => ({ document, score, provenance: { queries: [{ queryId }] } });
+  const previous = [
+    result(chunk("a", 0, "Old"), 1, "first"),
+    result(chunk("a", 1, "Deleted", 1), 1, "first"),
+    result(chunk("b", 0, "Same"), 0.7, "first"),
+  ];
+  const next = [
+    result(chunk("a", 0, "Replacement", 2), 0.6, "second"),
+    result(chunk("b", 0, "Same", 1), 0.8, "second"),
+  ];
+  for (const groups of [[previous, next], [next, previous]]) {
+    const merged = mergeRetrievedResults(...groups).sort((a, b) => a.document.id.localeCompare(b.document.id));
+    assert.deepEqual(merged.map(({ document }) => document.pageContent), ["Replacement", "Same"]);
+    assert.deepEqual(merged[0].provenance.queries, [{ queryId: "second" }]);
+    assert.equal(merged[1].provenance.queries.length, 2);
+  }
+});
+
+test("nine documents cannot yield a silently partial comparison in either order", async () => {
+  const ids = Array.from({ length: 9 }, (_, i) => `d${i}`);
+  await addDocumentsToIndex({
+    documents: ids.map((id, i) => chunk(id, 0, `The notice period is ${i === 8 ? 30 : 10} days. All employees submit written notice to human resources before termination.`)),
+  });
+  const run = (selection) => compare(selection, "Compare the notice period.");
+  for (const selection of [ids, ids.toReversed()]) {
+    const { response } = await run(selection);
+    assert.equal(response.abstained, true);
+    assert.match(response.abstainReason, /source.*8/i);
+    assert.equal(response.citations.length, 0);
+    assert.equal(response.evidenceSummary.sourceBudget.exceeded, true);
+  }
+  assert.deepEqual(queries, []);
+  process.env.RAG_MAX_COMPARISON_SOURCES = "9";
+  for (const selection of [ids, ids.toReversed()]) {
+    const { response } = await run(selection);
+    assert.deepEqual(response.retrievedContexts.map((entry) => entry.docId), selection);
+    assert.equal(response.comparisonAnalysisSummary.explicitConflictPairs.length, 8);
+  }
+});
+
+test("internal evidence reads preserve document scope and bypass both answer writers", async () => {
+  await addDocumentsToIndex({ documents: splitDocuments });
+  let completions = 0;
+  configureOpenAIProvider({
+    embedQuery: async (q) => embed(q),
+    embedTexts: async texts => texts.map(embed),
+    completeText: async () => { completions++; throw new Error("unexpected writer"); },
+  });
+  for (const docIds of [["a"], ["a", "b"]]) {
+    const query = docIds.length === 1 ? "Notice period" : "Compare notice period.";
+    const result = await executeDocumentRag({
+      docIds, selectedDocuments: docIds.map(docId => ({ docId })), query, resolvedQuery: query,
+      evidenceOnly: true, includeRetrievedContexts: true,
+    });
+    assert.equal(result.traceFields.evidenceOnly, true);
+    assert.equal(result.response.text, "");
+    assert.deepEqual(new Set(result.response.retrievedContexts.map(c => c.docId)), new Set(docIds));
+  }
+  assert.equal(completions, 0);
+});
+
+test("only a missing document/requirement pair is searched, preserving the first comparison evidence", async () => {
+  await addDocumentsToIndex({ documents: splitDocuments });
+  const { response, traceFields } = await compare(["a", "b"]);
+  assert.deepEqual(queries, [question, "payment terms"]);
+  assert.equal(response.retrieval.queryCount, 2);
+  assert.deepEqual(traceFields.comparisonSearches, [{ requirementId: "requirement-2", docIds: ["b"] }]);
+  assert.deepEqual(response.retrievedContexts.map(({ docId, chunkIndex }) => docId + chunkIndex).sort(), ["a0", "b0", "b1"]);
+  assert.deepEqual(response.evidenceSummary.requirementCoverage.map((row) => row.coveredDocIds), [["a", "b"], ["a", "b"]]);
+});
+
+test("fully covered comparisons and follow-ups incur no additional query", async () => {
+  await addDocumentsToIndex({ documents: [...splitDocuments, chunk("c", 0, "Notice period is 15 days. Payment terms are 20 days.")] });
+  const full = await compare(["a", "c"]);
+  assert.equal(full.response.retrieval.queryCount, 1);
+  const followUp = await compare(["a", "b"], question, "follow_up");
+  assert.equal(followUp.response.retrieval.queryCount, 1);
+  const direct = await compare(["a", "b"], question, null);
+  assert.equal(direct.response.retrieval.queryCount, 3);
+});
+
+test("supplemental searches share the primary plan's query ceiling and route counters", async () => {
+  const plan = buildAgentRetrievalQueries({ question, intent: "comparison", phase: "primary" });
+  await addDocumentsToIndex({ documents: splitDocuments });
+  process.env.RETRIEVAL_SERVICE_MAX_QUERIES = "3";
+  const capped = await compare(["a", "b"], question, "primary", plan);
+  assert.equal(capped.response.retrieval.queryCount, 3);
+  process.env.RETRIEVAL_SERVICE_MAX_QUERIES = "4";
+  const { response, traceFields } = await compare(["a", "b"], question, "primary", plan);
+  assert.equal(response.retrieval.queryCount, 4);
+  assert.equal(response.retrieval.routes.dense.queryCount, 4);
+  assert.equal(traceFields.retrievalQueries.length, 4);
+  assert.deepEqual(traceFields.comparisonSearches, [{ requirementId: "requirement-2", docIds: ["b"] }]);
+});
+
+test("evidence omitted by the source cap is reported separately from a retrieval miss", async () => {
+  process.env.RAG_MAX_COMPARISON_SOURCES = "2";
+  await addDocumentsToIndex({ documents: splitDocuments });
+  const { response } = await compare(["a", "b"]);
+  assert.deepEqual(response.retrievedContexts.map(({ docId }) => docId), ["a", "b"]);
+  assert.deepEqual(response.evidenceSummary.requirementCoverage[1].missingDocIds, []);
+  assert.deepEqual(response.evidenceSummary.requirementCoverage[1].omittedDocIds, ["b"]);
+});
+
+test("three distinct items get space ahead of optional chunks under the shared cap", async () => {
+  await addDocumentsToIndex({
+    documents: ["a", "b"].flatMap((docId) => [
+      chunk(docId, 0, "Notice period is 5 days."),
+      chunk(docId, 1, "Payment terms are 10 days."),
+      chunk(docId, 2, "Service credit is available."),
+      chunk(docId, 3, "Unrelated text with numbers 30, 50 and 400."),
+    ]),
+  });
+  process.env.RAG_MAX_COMPARISON_SOURCES = "6";
+  const { response } = await compare(["a", "b"], "Compare notice period and payment terms and service credit.", null);
+  assert.deepEqual(response.evidenceSummary.requirementCoverage.map((row) => row.coveredDocIds),
+    [["a", "b"], ["a", "b"], ["a", "b"]]);
+  assert.equal(response.retrievedContexts.length, 6);
+  assert.ok(response.retrievedContexts.every(({ chunkIndex }) => chunkIndex < 3));
+});
+
+test("a missing comparison item never triggers repeated queries or a no-difference shortcut", async () => {
+  await addDocumentsToIndex({ documents: ["a", "b"].map((id) => chunk(id, 0, "Notice period is 10 days.")) });
+  const { response } = await compare(["a", "b"]);
+  assert.equal(response.retrieval.queryCount, 2);
+  assert.deepEqual(response.evidenceSummary.requirementCoverage[1].missingDocIds, ["a", "b"]);
+  assert.equal(response.comparisonAnalysisSummary.shouldShortCircuitNoMaterialDifference, false);
+});
+
+test("an unrelated hit on a targeted search cannot replace or dilute earlier evidence", async () => {
+  await addDocumentsToIndex({
+    documents: [splitDocuments[0], splitDocuments[1], chunk("b", 1, "Employee benefits begin after 90 days.")],
+  });
+  const { response } = await compare(["a", "b"]);
+  assert.deepEqual(response.evidenceSummary.requirementCoverage[1].missingDocIds, ["b"]);
+  assert.deepEqual(response.retrievedContexts.map(({ text }) => text), splitDocuments.slice(0, 2).map((doc) => doc.pageContent));
+});
+
+test("an exhausted run budget skips supplemental comparison searches", async () => {
+  await addDocumentsToIndex({ documents: splitDocuments });
+  const usage = createRunUsage({ limits: { maxTokens: 1 } });
+  usage.used.tokens = 1;
+  const { response } = await runWithRunUsage(usage, () => compare(["a", "b"]));
+  assert.equal(response.retrieval.queryCount, 1);
+  assert.deepEqual(response.evidenceSummary.requirementCoverage[1].missingDocIds, ["b"]);
+});
+
+test("only the stale subquery/document is retried once when a replacement races the first pass", async () => {
+  process.env.VECTOR_STORE_PROVIDER = "pgvector";
+  const { runtime } = createFakeVersionDatabase();
+  const reads = [];
+  configurePgvectorRuntime({
+    ...runtime,
+    query: async (sql, values) => {
+      if (!/AS vector_score/.test(sql)) return runtime.query(sql, values);
+      const [docId] = values[1];
+      const chunkIndex = JSON.parse(values[0])[1];
+      const documentVersion = docId === "a" ? 1 : reads.some((read) => read.docId === "b") ? 2 : 1;
+      reads.push({ docId, chunkIndex, documentVersion });
+      return { rows: [{
+        chunk_id: docId + ":" + chunkIndex,
+        chunk_index: chunkIndex,
+        content: chunkIndex ? "Payment terms are 15 days." : "Notice period is 30 days.",
+        doc_id: docId,
+        metadata: { docId, documentVersion },
+        vector_score: 1,
+      }] };
+    },
+  });
+  const { resultsByDocument, retrieval } = await retrievePerDocumentContextForQueriesInProcess({
+    docIds: ["a", "b"],
+    retrievalQueries: ["notice period", "payment terms"].map((query) => ({ query, id: query })),
+    retrievalOptions: { topKPerDoc: 1 },
+  });
+  assert.equal(reads.length, 5);
+  assert.equal(reads[4].docId, "b");
+  assert.equal(reads[4].chunkIndex, reads.find((read) => read.docId === "b").chunkIndex);
+  assert.equal(retrieval.queryCount, 3);
+  assert.deepEqual(resultsByDocument.get("b").map(({ document }) => document.metadata.documentVersion), [2, 2]);
+  assert.equal(resultsByDocument.get("a").length, 2);
+});
+
+test("comparison search concurrency is shared across subqueries and preserves result order", async () => {
+  process.env.VECTOR_STORE_PROVIDER = "pgvector";
+  process.env.RAG_HYBRID_ENABLED = "true";
+  const { runtime } = createFakeVersionDatabase();
+  let active = 0;
+  let peak = 0;
+  let count = 0;
+  configurePgvectorRuntime({
+    ...runtime,
+    query: async (sql, values) => {
+      if (!/AS vector_score|_sparse_search\(|AS sparse_score/.test(sql)) return runtime.query(sql, values);
+      count++;
+      peak = Math.max(peak, ++active);
+      await new Promise((resolve) => setImmediate(resolve));
+      active--;
+      return runtime.query(sql, values);
+    },
+  });
+  const docIds = ["c", "d", "a", "e", "b"];
+  const { resultsByDocument } = await retrievePerDocumentContextForQueriesInProcess({
+    docIds,
+    retrievalQueries: ["fees", "terms", "interest"].map((query) => ({ query, id: query })),
+  });
+  assert.equal(count, 30);
+  assert.ok(peak >= 2 && peak <= 4, `peak was ${peak}`);
+  assert.deepEqual([...resultsByDocument.keys()], docIds);
+});

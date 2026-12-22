@@ -170,6 +170,26 @@ describe("useAgentRunActions capability approval binding", () => {
     expect(messageInfo).toHaveBeenCalledWith("app.approvalDenied");
   });
 
+  it("replaces both plan snapshots on a run-only denial", async () => {
+    const pending = { goals: [{ id: "task", status: "waiting_for_user" }] };
+    const skipped = { goals: [{ id: "task", status: "skipped" }] };
+    const gate = { approvalObjectHash: APPROVAL_OBJECT_HASH, id: "task-gate" };
+    requestAgentRunActionMock.mockResolvedValue({
+      run: { result: { agentTaskPlan: skipped }, status: "completed", steps: [] },
+    });
+    const { result } = renderWithSession({
+      agentRunId: "run-1",
+      agentTaskPlan: pending,
+      agentObservability: { taskPlan: pending, budget: { used: {} } },
+    });
+    await act(async () => {
+      await result.current.actions.handleAgentApprovalAction({ action: "deny", gate, turnIndex: 0 });
+    });
+    const answer = result.current.session.currentTurn.answer;
+    expect(answer.agentTaskPlan).toEqual(skipped);
+    expect(answer.agentObservability).toEqual({ taskPlan: skipped, budget: { used: {} } });
+  });
+
   it.each(["approve", "deny"])(
     "does not send a %s request when the approval object hash is missing",
     async (action) => {

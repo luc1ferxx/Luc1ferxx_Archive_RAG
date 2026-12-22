@@ -79,9 +79,10 @@
           "detail": {
             "gaps": [
               {
-                "claim": "Remote work requires manager approval",
+                "claim": "[Unverified claim 1]",
                 "message": "Answer claim lacks citation support.",
                 "missingAnchors": [],
+                "redacted": true,
                 "severity": "repairable",
                 "skillId": "document_rag",
                 "skillVersion": "1.0.0",
@@ -89,16 +90,10 @@
                 "type": "unsupported_claim"
               },
               {
-                "claim": "The satellite stipend is 500 dollars",
+                "claim": "[Unverified claim 2]",
                 "message": "Answer claim lacks citation support.",
-                "missingAnchors": [
-                  "500",
-                  "subject:satellite",
-                  "subject:stipend",
-                  "term:satellite",
-                  "term:stipend",
-                  "term:dollars"
-                ],
+                "missingAnchors": [],
+                "redacted": true,
                 "severity": "repairable",
                 "skillId": "document_rag",
                 "skillVersion": "1.0.0",
@@ -207,9 +202,10 @@
         "detail": {
           "gaps": [
             {
-              "claim": "Remote work requires manager approval",
+              "claim": "[Unverified claim 1]",
               "message": "Answer claim lacks citation support.",
               "missingAnchors": [],
+              "redacted": true,
               "severity": "repairable",
               "skillId": "document_rag",
               "skillVersion": "1.0.0",
@@ -217,16 +213,10 @@
               "type": "unsupported_claim"
             },
             {
-              "claim": "The satellite stipend is 500 dollars",
+              "claim": "[Unverified claim 2]",
               "message": "Answer claim lacks citation support.",
-              "missingAnchors": [
-                "500",
-                "subject:satellite",
-                "subject:stipend",
-                "term:satellite",
-                "term:stipend",
-                "term:dollars"
-              ],
+              "missingAnchors": [],
+              "redacted": true,
               "severity": "repairable",
               "skillId": "document_rag",
               "skillVersion": "1.0.0",
@@ -247,9 +237,10 @@
         "followUpsRun": 0,
         "gaps": [
           {
-            "claim": "Remote work requires manager approval",
+            "claim": "[Unverified claim 1]",
             "message": "Answer claim lacks citation support.",
             "missingAnchors": [],
+            "redacted": true,
             "severity": "repairable",
             "skillId": "document_rag",
             "skillVersion": "1.0.0",
@@ -257,16 +248,10 @@
             "type": "unsupported_claim"
           },
           {
-            "claim": "The satellite stipend is 500 dollars",
+            "claim": "[Unverified claim 2]",
             "message": "Answer claim lacks citation support.",
-            "missingAnchors": [
-              "500",
-              "subject:satellite",
-              "subject:stipend",
-              "term:satellite",
-              "term:stipend",
-              "term:dollars"
-            ],
+            "missingAnchors": [],
+            "redacted": true,
             "severity": "repairable",
             "skillId": "document_rag",
             "skillVersion": "1.0.0",

@@ -2,6 +2,7 @@ import { normalizeTrimmedText as normalizeText } from "../../../lib/normalize-te
 import {
   CUSTOM_RAG_SKILL_CONTRACT,
   buildPriorFindingsSection,
+  executeCustomRag,
 } from "./custom-skill-contract.js";
 
 export const SUMMARIZE_CONTRACT_SKILL_ID = "summarize_contract";
@@ -74,12 +75,11 @@ export const createSummarizeContractSkill = () => ({
       documents: selectedDocuments,
       priorFindings,
     });
-    const value = await ragService.chat(docIds, summaryQuestion, {
-      sessionId: null,
-      userId: null,
-      // A composed Skill prompt, not the user's message: never memory.
-      memoryWrites: false,
-      includeRetrievedContexts: true,
+    const value = await executeCustomRag({
+      ragService,
+      docIds,
+      question,
+      prompt: summaryQuestion,
       accessScope,
       retrievalPlan,
     });

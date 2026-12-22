@@ -394,18 +394,18 @@ export const createTasksRouter = (services) => {
       const { runId, action } = parsed;
 
       try {
-        const result = await agentRunRecoveryActionService.applyRecoveryAction({
-          accessScope: getRequestAccessScope(req),
-          action,
-          payload: req.body,
-          runId,
-        });
+        const result = await runAgentRequestWithCancellation(req, res, () =>
+          agentRunRecoveryActionService.applyRecoveryAction({
+            accessScope: getRequestAccessScope(req),
+            action,
+            payload: req.body,
+            runId,
+          })
+        );
 
         return res.json(result);
       } catch (error) {
-        return res.status(toErrorStatus(error)).json({
-          error: serializeError(error, "Failed to recover agent run."),
-        });
+        return sendAgentRouteError(res, error, "Failed to recover agent run.");
       }
     }
   );
@@ -441,17 +441,17 @@ export const createTasksRouter = (services) => {
     const { runId, stepId } = parsed;
 
     try {
-      const result = await agentRunStepExecutor.retryStep({
-        accessScope: getRequestAccessScope(req),
-        runId,
-        stepId,
-      });
+      const result = await runAgentRequestWithCancellation(req, res, () =>
+        agentRunStepExecutor.retryStep({
+          accessScope: getRequestAccessScope(req),
+          runId,
+          stepId,
+        })
+      );
 
       return res.json(result);
     } catch (error) {
-      return res.status(toErrorStatus(error)).json({
-        error: serializeError(error, "Failed to retry agent run step."),
-      });
+      return sendAgentRouteError(res, error, "Failed to retry agent run step.");
     }
   });
 

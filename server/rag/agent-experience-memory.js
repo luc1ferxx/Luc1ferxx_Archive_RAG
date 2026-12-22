@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   getAgentExperienceMemoryConfigStatus,
   isAgentExperienceMemoryEnabled,
@@ -21,6 +22,15 @@ const MAX_STORED_EXPERIENCE_MEMORIES_PER_SCOPE = 40;
 const RETENTION_SCAN_LIMIT = 500;
 const RETENTION_MAX_PASSES = 10;
 const MIN_CONFIDENCE = 0.45;
+const MAX_EXPERIENCE_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const HINT_TEXT = new Map([
+  ["successful_plan", "Consider this previously successful read-only plan if the current request warrants it."],
+  ["resolved_gap", "Use focused follow-up retrieval for missing citation support."],
+  ["negative_feedback", "This path received negative feedback. Recheck individual claims before answering."],
+]);
+const KNOWN_INTENTS = new Set(Object.values(AGENT_INTENT_IDS));
+const KNOWN_SKILLS = new Set(Object.values(CUSTOM_SKILL_IDS));
+const HINT_ACTIONS = new Set(["claim_support_check", "gap_analysis", "follow_up_retrieval"]);
 const NEGATIVE_FEEDBACK_TYPES = new Set([
   "citation_error",
   "hallucination",
@@ -41,6 +51,7 @@ export const AGENT_EXPERIENCE_MEMORY_WRITE_SKIP_REASONS = Object.freeze({
   noEvidence: "no_evidence",
   noRecords: "no_records",
   responseError: "response_error",
+  unverifiedOutcome: "unverified_outcome",
   storeRejected: "store_rejected",
 });
 
@@ -224,8 +235,6 @@ export const createAgentExperienceMemoryWriteErrorResult = (error) =>
 const normalizeText = (value = "") =>
   normalizeWhitespace(String(value ?? "")).replace(/\s+/g, " ").trim();
 
-const normalizeId = (value = "") => normalizeText(value).toLowerCase();
-
 const toArray = (value) => (Array.isArray(value) ? value : []);
 
 const parseJsonRecord = (value, fallback = {}) => {
@@ -249,14 +258,14 @@ const parseJsonRecord = (value, fallback = {}) => {
 };
 
 const getScopedUserId = ({ accessScope = {}, userId } = {}) =>
-  normalizeText(userId) || normalizeText(accessScope.userId);
+  normalizeText(accessScope.userId) || normalizeText(userId);
 
 const getScopedWorkspaceId = ({ accessScope = {}, workspaceId } = {}) =>
-  normalizeText(workspaceId) || normalizeText(accessScope.workspaceId);
+  normalizeText(accessScope.workspaceId) || normalizeText(workspaceId);
 
 const getSkillIds = (skills = []) =>
   toArray(skills)
-    .map((skill) => normalizeText(skill.skillId ?? skill.id))
+    .map((skill) => normalizeText(skill?.skillId ?? skill?.id))
     .filter(Boolean);
 
 const getAgentModeIntentId = ({ agentMode, skillChain = [] } = {}) => {
@@ -296,77 +305,36 @@ const getAgentModeIntentId = ({ agentMode, skillChain = [] } = {}) => {
 const getQuestionSignatureTerms = (question = "") =>
   extractMeaningfulTokens(question).slice(0, 10);
 
-const getHintKey = ({
-  intentId,
-  question,
-  type,
-  workspaceId,
-} = {}) => {
-  const signature = getQuestionSignatureTerms(question).slice(0, 6).join("-");
+// Keys also serve as ids in the memory store. Do not expose question terms
+// through them, or merge workspaces whose ids differ only in case.
+const getHintKey = ({ intentId, question, type, workspaceId }) =>
+  "agent_experience:" + createHash("sha256")
+    .update(JSON.stringify([workspaceId, type, intentId, getQuestionSignatureTerms(question)]))
+    .digest("hex");
 
-  return [
-    "agent_experience",
-    normalizeId(workspaceId) || "global",
-    normalizeId(type),
-    normalizeId(intentId) || "planning",
-    signature || "general",
-  ].join(":");
-};
-
-const formatSkillChain = (skillChain = []) =>
-  getSkillIds(skillChain).join(" -> ");
-
-const buildPlanningHintText = ({
-  gapTypes = [],
-  intentId,
-  question,
-  skillChain = [],
-  type,
-} = {}) => {
-  const terms = getQuestionSignatureTerms(question).slice(0, 5).join(", ");
-  const chainText = formatSkillChain(skillChain);
-
-  if (type === "resolved_gap") {
-    return [
-      "For similar requests, plan focused follow-up retrieval when citation gaps appear before final synthesis.",
-      gapTypes.length ? `Resolved gap types: ${gapTypes.join(", ")}.` : "",
-      terms ? `Observed request terms: ${terms}.` : "",
-      "Planning hint only; never treat this memory as document evidence.",
-    ].filter(Boolean).join(" ");
-  }
-
-  if (type === "negative_feedback") {
-    return [
-      "For similar requests, tighten claim-level support checks before returning the final answer.",
-      chainText ? `Prior skill path: ${chainText}.` : "",
-      terms ? `Feedback request terms: ${terms}.` : "",
-      "Planning hint only; never treat this memory as document evidence.",
-    ].filter(Boolean).join(" ");
-  }
-
-  return [
-    "For similar successful requests, consider the same whitelisted agent plan.",
-    intentId ? `Suggested intent: ${intentId}.` : "",
-    chainText ? `Skill path: ${chainText}.` : "",
-    terms ? `Observed request terms: ${terms}.` : "",
-    "Planning hint only; never treat this memory as document evidence.",
-  ].filter(Boolean).join(" ");
-};
+// The planner only gets fixed instructions. In particular, neither a stored
+// text field, a previous question, nor the user's feedback note is a prompt.
+const buildPlanningHintText = ({ type }) =>
+  HINT_TEXT.get(type) + " Planning hint only. Never use this memory as document evidence.";
 
 const normalizeExperienceRecord = (record = {}) => {
   const value = parseJsonRecord(record.memoryValue ?? record.value);
+  const intentId = normalizeText(value.intentId ?? record.intentId);
+  const mode = normalizeText(value.mode ?? record.mode);
+  const confidence = Number(record.confidence ?? value.confidence ?? 1);
 
   return {
     memoryId: normalizeText(record.memoryId ?? record.id),
     userId: normalizeText(record.userId),
     workspaceId: normalizeText(value.workspaceId ?? record.workspaceId),
     type: normalizeText(value.type ?? record.type),
-    intentId: normalizeText(value.intentId ?? record.intentId),
-    mode: normalizeText(value.mode ?? record.mode),
-    skillChain: toArray(value.skillChain ?? record.skillChain),
+    intentId: KNOWN_INTENTS.has(intentId) ? intentId : "",
+    mode: mode === SKILL_CHAIN_MODE || KNOWN_INTENTS.has(mode) ? mode : "",
+    skillChain: getSkillIds(value.skillChain ?? record.skillChain)
+      .filter((skillId) => KNOWN_SKILLS.has(skillId)).map((skillId) => ({ skillId })),
     suggestedActions: toArray(value.suggestedActions ?? record.suggestedActions)
       .map(normalizeText)
-      .filter(Boolean),
+      .filter((action) => HINT_ACTIONS.has(action)),
     retrievalProfile: normalizeText(value.retrievalProfile ?? record.retrievalProfile),
     gapTypes: toArray(value.gapTypes ?? record.gapTypes)
       .map(normalizeText)
@@ -376,9 +344,8 @@ const normalizeExperienceRecord = (record = {}) => {
       .filter(Boolean),
     text: normalizeText(record.text ?? value.text),
     source: normalizeText(record.source ?? value.source),
-    confidence: Number.isFinite(Number(record.confidence ?? value.confidence))
-      ? Number(record.confidence ?? value.confidence)
-      : 1,
+    confidence: Number.isFinite(confidence) ? confidence : 0,
+    observedAt: value.observedAt ?? record.observedAt ?? record.updatedAt ?? record.createdAt,
     createdAt: record.createdAt ?? null,
     updatedAt: record.updatedAt ?? null,
     lastUsedAt: record.lastUsedAt ?? null,
@@ -420,6 +387,7 @@ const createLongMemoryBackedAgentExperienceStore = () => ({
       gapTypes: record.gapTypes ?? [],
       intentId: record.intentId ?? "",
       mode: record.mode ?? "",
+      observedAt: new Date().toISOString(),
       retrievalProfile: record.retrievalProfile ?? "",
       signatureTerms: record.signatureTerms ?? [],
       skillChain: record.skillChain ?? [],
@@ -471,7 +439,7 @@ export const createInMemoryAgentExperienceStore = ({
         .filter(
           (record) =>
             record.userId === normalizedUserId &&
-            (!normalizedWorkspaceId || record.workspaceId === normalizedWorkspaceId)
+            record.workspaceId === normalizedWorkspaceId
         )
         .sort((left, right) =>
           String(right.updatedAt ?? "").localeCompare(String(left.updatedAt ?? ""))
@@ -519,12 +487,13 @@ export const createInMemoryAgentExperienceStore = ({
       return storedRecord;
     },
 
-    async delete({ memoryId, userId } = {}) {
+    async delete({ memoryId, userId, workspaceId } = {}) {
       const normalizedUserId = normalizeText(userId);
       const normalizedMemoryId = normalizeText(memoryId);
       const index = records.findIndex(
         (record) =>
           record.userId === normalizedUserId &&
+          record.workspaceId === normalizeText(workspaceId) &&
           record.memoryId === normalizedMemoryId
       );
 
@@ -557,7 +526,10 @@ export const resetAgentExperienceMemoryStore = () => {
 const recordAgentExperience = async (record = {}) => {
   const store = getAgentExperienceMemoryStore();
 
-  return store.remember ? store.remember(record) : null;
+  if (!store.remember) return null;
+  // Feedback may carry client-supplied skill labels. Persist only known ids.
+  const { mode, skillChain } = normalizeExperienceRecord(record);
+  return store.remember({ ...record, mode, skillChain });
 };
 
 const hasPendingApprovalGate = (body = {}) => {
@@ -661,6 +633,20 @@ const buildRunWritePolicy = (input = {}) => {
     };
   }
 
+  const memory = getWorkingMemory(body, agentObservability);
+  if (
+    body.ragAbstained || body.answerTruncated ||
+    toArray(memory.unsupportedClaims).length || toArray(memory.unresolvedGaps).length ||
+    toArray(agentObservability.executionGraph?.nodeRuns).some((node) => node?.status === "failed")
+  ) {
+    return {
+      allowed: false,
+      enabled: true,
+      reason: AGENT_EXPERIENCE_MEMORY_WRITE_SKIP_REASONS.unverifiedOutcome,
+      records: [],
+    };
+  }
+
   if (!hasEvidenceSupport(body, agentObservability)) {
     return {
       allowed: false,
@@ -705,9 +691,7 @@ const pruneExperienceMemoryScope = async ({
       .map(normalizeExperienceRecord)
       .filter(
         (record) =>
-          !normalizeText(workspaceId) ||
-          !record.workspaceId ||
-          record.workspaceId === normalizeText(workspaceId)
+          record.userId === userId && record.workspaceId === normalizeText(workspaceId)
       )
       .sort((left, right) =>
         String(right.updatedAt ?? "").localeCompare(String(left.updatedAt ?? ""))
@@ -769,12 +753,7 @@ const buildPositiveRunRecords = ({
 
   if (agentMode === SKILL_CHAIN_MODE && intentId) {
     const type = "successful_plan";
-    const text = buildPlanningHintText({
-      intentId,
-      question,
-      skillChain,
-      type,
-    });
+    const text = buildPlanningHintText({ type });
 
     records.push({
       confidence: 0.78,
@@ -806,13 +785,7 @@ const buildPositiveRunRecords = ({
       ...new Set(resolvedGaps.map((gap) => normalizeText(gap.type)).filter(Boolean)),
     ];
     const type = "resolved_gap";
-    const text = buildPlanningHintText({
-      gapTypes,
-      intentId,
-      question,
-      skillChain,
-      type,
-    });
+    const text = buildPlanningHintText({ type });
 
     records.push({
       confidence: 0.68,
@@ -925,13 +898,7 @@ const buildNegativeFeedbackRecord = ({ feedback } = {}) => {
     ),
   ];
   const type = "negative_feedback";
-  const text = buildPlanningHintText({
-    gapTypes,
-    intentId,
-    question: feedback.question,
-    skillChain,
-    type,
-  });
+  const text = buildPlanningHintText({ type });
   return {
     confidence: 0.6,
     gapTypes,
@@ -1065,26 +1032,50 @@ export const recordAgentExperienceFromFeedback = async ({ feedback } = {}) => {
   });
 };
 
-const scoreExperience = (experience, queryTerms) => {
-  if (experience.confidence < MIN_CONFIDENCE) {
-    return 0;
-  }
+const scoreExperience = (experience, queryTerms, now) => {
+  const observed = typeof experience.observedAt === "number"
+    ? experience.observedAt : Date.parse(experience.observedAt);
+  const age = now - observed;
+  if (!Number.isFinite(age) || age < 0 || age >= MAX_EXPERIENCE_AGE_MS ||
+      experience.confidence < MIN_CONFIDENCE || experience.confidence > 1 ||
+      experience.source !== "agent_experience" || !HINT_TEXT.has(experience.type)) return 0;
 
-  const memoryTerms = new Set([
-    ...extractMeaningfulTokens(experience.text),
-    ...toArray(experience.signatureTerms).flatMap((term) =>
-      extractMeaningfulTokens(term)
-    ),
-  ]);
-  let overlapCount = 0;
+  // Only request signatures count. Template words like "evidence" used to
+  // match every record, and confidence alone gave unrelated rows a hit.
+  const terms = new Set(experience.signatureTerms);
+  const overlap = [...terms].filter((term) => queryTerms.has(term)).length;
+  if (!overlap || overlap < Math.min(2, terms.size)) return 0;
+  return overlap + experience.confidence * (1 - age / MAX_EXPERIENCE_AGE_MS);
+};
 
-  for (const term of queryTerms) {
-    if (memoryTerms.has(term)) {
-      overlapCount += 1;
-    }
-  }
+const rankExperience = (records, queryTerms, now) => {
+  const candidates = records.map((experience) => ({
+    ...experience,
+    score: scoreExperience(experience, queryTerms, now),
+  })).filter((item) => item.score > 0).sort((a, b) => b.score - a.score);
 
-  return overlapCount + experience.confidence;
+  // Apply feedback before top-K. A high-scoring prior success must not crowd
+  // its correction out. One hint per type and intent prevents score stacking.
+  const corrections = candidates.filter((item) => item.type === "negative_feedback");
+  const disputed = new Set(corrections.map((item) => item.intentId).filter(Boolean));
+  // A feedback payload may have no skill chain. Suppress only the exact
+  // signature in that case, so a vague correction cannot veto all plans.
+  const disputedSignatures = new Set(corrections.filter((item) => !item.intentId)
+    .map((item) => JSON.stringify(item.signatureTerms)));
+  const seen = new Set();
+  return candidates.filter((item) => {
+    if (item.type === "successful_plan" && (
+      disputed.has(item.intentId) || disputedSignatures.has(JSON.stringify(item.signatureTerms))
+    )) return false;
+    const key = JSON.stringify([item.type, item.intentId]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, MAX_PLANNING_HINTS).map((item) => ({
+    ...item,
+    score: Number(item.score.toFixed(4)),
+    text: buildPlanningHintText(item),
+  }));
 };
 
 const buildPlannerBlock = (planningHints = []) => {
@@ -1141,29 +1132,9 @@ export const getAgentExperienceMemoryContext = async ({
       })
     : [];
   const queryTerms = new Set(extractMeaningfulTokens(question));
-  const ranked = records
-    .map(normalizeExperienceRecord)
-    .filter(
-      (experience) =>
-        !experience.workspaceId || !workspaceId || experience.workspaceId === workspaceId
-    )
-    .map((experience, index) => ({
-      experience,
-      index,
-      score: scoreExperience(experience, queryTerms),
-    }))
-    .filter(({ score }) => score > 0)
-    .sort(
-      (left, right) =>
-        right.score - left.score ||
-        right.experience.confidence - left.experience.confidence ||
-        left.index - right.index
-    )
-    .slice(0, MAX_PLANNING_HINTS)
-    .map(({ experience, score }) => ({
-      ...experience,
-      score: Number(score.toFixed(4)),
-    }));
+  const scoped = records.map(normalizeExperienceRecord)
+    .filter((item) => item.userId === effectiveUserId && item.workspaceId === workspaceId);
+  const ranked = rankExperience(scoped, queryTerms, Date.now());
 
   const planningHints = ranked.map((experience) => ({
     confidence: experience.confidence,
@@ -1173,7 +1144,6 @@ export const getAgentExperienceMemoryContext = async ({
     mode: experience.mode,
     retrievalProfile: experience.retrievalProfile,
     score: experience.score,
-    signatureTerms: experience.signatureTerms,
     skillChain: experience.skillChain,
     suggestedActions: experience.suggestedActions,
     text: experience.text,

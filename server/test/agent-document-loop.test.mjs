@@ -28,6 +28,7 @@ const createLoopHarness = ({
   const trace = [];
   const recordedBudgetLimits = [];
   const askedQuestions = [];
+  const lookupPlans = [];
   const {
     executionLoop,
     recordExecutionGaps,
@@ -54,6 +55,7 @@ const createLoopHarness = ({
     ...documentRagSkill,
     execute: async (args) => {
       askedQuestions.push(args.question);
+      lookupPlans.push(args.retrievalPlan);
       const value = ragResponses[responseIndex++];
 
       return {
@@ -100,6 +102,7 @@ const createLoopHarness = ({
       userId: "alice",
     },
     askedQuestions,
+    lookupPlans,
     executionLoop,
     recordedBudgetLimits,
     trace,
@@ -185,7 +188,8 @@ test("document loop returns clarification when follow-up budget is exhausted", a
     result.documentEvidenceClarification.reason,
     "document_follow_up_budget_exhausted"
   );
-  assert.match(result.ragResult.value.text, /satellite stipend/i);
+  assert.equal(result.ragResult.value.abstained, true);
+  assert.doesNotMatch(result.ragResult.value.text, /satellite stipend/i);
   assert.equal(harness.askedQuestions.length, 1);
   assert.equal(harness.executionLoop.stoppedReason, "budget_exhausted");
   assert.equal(harness.recordedBudgetLimits[0].tool, "Document follow-up");
@@ -224,7 +228,8 @@ test("the follow-up asks the resolved question and puts the gaps only in retriev
 
   const result = await runDocumentRagLoop(harness.args);
   const followUpStep = harness.trace.find((step) => step.type === "follow_up_retrieval");
-  const queries = followUpStep.detail.retrievalPlan.retrievalQueries;
+  const queries = harness.lookupPlans[1].retrievalQueries;
+  assert.doesNotMatch(JSON.stringify(followUpStep), /satellite stipend/i);
 
   assert.equal(result.documentEvidenceClarification, null);
   assert.equal(harness.askedQuestions.length, 2);

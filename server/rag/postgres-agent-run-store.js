@@ -3,6 +3,7 @@ import {
   getAgentRunsPostgresTable,
 } from "./config.js";
 import { runPostgresMigrations } from "./db-migrations.js";
+import { leaseLost, newRunLease } from "./agent-run-lease.js";
 import { queryPostgres } from "./postgres.js";
 import { createExportEventOrdinalMapper, createPostgresTenantRecordMethods } from "./tenant-records.js";
 import {
@@ -124,6 +125,18 @@ const toIsoText = (value) => {
 
   return Number.isNaN(date.getTime()) ? normalizeText(value) : date.toISOString();
 };
+
+// Called only after taking the row lock (lockRunRowFirst). clock_timestamp()
+// is the database wall clock at the check, even after waiting on that lock.
+// A token-less caller can never mutate an outstanding, even expired, lease.
+const leasePredicate = (lease, firstParam) => lease
+  ? `lease_owner = $${firstParam}::uuid
+     AND lease_epoch = $${firstParam + 1}::bigint
+     AND lease_expires_at > clock_timestamp()`
+  : "lease_owner IS NULL";
+
+const leaseParams = (lease) => lease ? [lease.owner, lease.epoch] : [];
+const leaseDeadline = (param) => `clock_timestamp() + $${param}::integer * interval '1 millisecond'`;
 
 const agentRunSelectColumns = `
   user_id,
@@ -421,25 +434,49 @@ export const createPostgresAgentRunStore = ({
     ],
   });
 
-  const getRun = async ({ accessScope = {}, runId } = {}) => {
+  const extendOrReleaseLease = async ({ accessScope = {}, runId, lease, keepIfRunning }, release) => {
+    await initialize();
+    const scope = normalizeTaskAccessScope(accessScope);
+    if (!lease) throw leaseLost();
+    const result = await query(
+      `UPDATE ${runsTable}
+       SET ${release
+         ? "lease_owner = NULL, lease_expires_at = NULL"
+         : `lease_expires_at = ${leaseDeadline(6)}`}
+       WHERE user_id = $1 AND workspace_id = $2 AND run_id = $3
+         AND ${leasePredicate(lease, 4)}
+         ${release && keepIfRunning ? "AND status <> 'running'" : ""}
+       RETURNING 1`,
+      [scope.userId, scope.workspaceId, normalizeText(runId), ...leaseParams(lease),
+        ...(release ? [] : [lease.ttlMs])],
+      lockRunRowFirst({ runId, scope })
+    );
+    return Boolean(result.rows[0]);
+  };
+
+  const getRun = async ({ accessScope = {}, runId, checkLease = false, lease = null } = {}) => {
     await initialize();
 
     const scope = normalizeTaskAccessScope(accessScope);
     const result = await query(
       `
         SELECT ${agentRunSelectColumns}
+          ${checkLease ? `, COALESCE((${leasePredicate(lease, 4)}), FALSE) AS lease_valid` : ""}
         FROM ${runsTable}
         WHERE user_id = $1
           AND workspace_id = $2
           AND run_id = $3
         LIMIT 1
       `,
-      [scope.userId, scope.workspaceId, normalizeText(runId)]
+      [scope.userId, scope.workspaceId, normalizeText(runId), ...(checkLease ? leaseParams(lease) : [])]
     );
 
     if (!result.rows[0]) {
       return null;
     }
+    // A failed CAS already needs this fresh read. Classify a lost lease on
+    // that read so ordinary revision conflicts still cost one round trip.
+    if (checkLease && result.rows[0].lease_valid === false) throw leaseLost();
 
     return mapRowToAgentRun(
       result.rows[0],
@@ -453,6 +490,7 @@ export const createPostgresAgentRunStore = ({
   const insertRun = async ({
     accessScope = {},
     event = null,
+    lease = null,
     run,
   } = {}) => {
     await initialize();
@@ -492,6 +530,10 @@ export const createPostgresAgentRunStore = ({
       normalizedRun.updatedAt,
       timestamp,
     ];
+    // Install the first lease in the run + creation-event transaction.
+    // No startup scan can observe an unowned running row between the two.
+    const leaseParam = normalizedEvent ? 19 : 17;
+    const initialLease = lease ? [lease.owner, lease.ttlMs] : [];
     const insertStatement = `
       INSERT INTO ${runsTable} (
         user_id,
@@ -509,6 +551,7 @@ export const createPostgresAgentRunStore = ({
         error,
         created_at,
         updated_at
+        ${lease ? ", lease_owner, lease_epoch, lease_expires_at" : ""}
       )
       VALUES (
         $1,
@@ -526,6 +569,7 @@ export const createPostgresAgentRunStore = ({
         $13::jsonb,
         COALESCE(NULLIF($14::text, '')::timestamptz, $16::timestamptz),
         COALESCE(NULLIF($15::text, '')::timestamptz, $16::timestamptz)
+        ${lease ? `, $${leaseParam}::uuid, 1, ${leaseDeadline(leaseParam + 1)}` : ""}
       )
       ON CONFLICT (user_id, workspace_id, run_id)
       DO NOTHING
@@ -559,9 +603,10 @@ export const createPostgresAgentRunStore = ({
             ...insertParameters,
             normalizedEvent.type,
             JSON.stringify(normalizedEvent.payload ?? {}),
+            ...initialLease,
           ]
         )
-      : await query(insertStatement, insertParameters);
+      : await query(insertStatement, [...insertParameters, ...initialLease]);
 
     if (!result.rows[0]) {
       throw createAgentRunAlreadyExistsError({
@@ -584,6 +629,7 @@ export const createPostgresAgentRunStore = ({
     baseRun = null,
     event = null,
     expectedRevision,
+    lease = null,
     patch = {},
     reuseBaseEvents = false,
     runId,
@@ -717,6 +763,7 @@ export const createPostgresAgentRunStore = ({
                   AND workspace_id = $2
                   AND run_id = $3
                   AND revision = $4
+                  AND ${leasePredicate(lease, 19)}
                   AND NOT EXISTS (
                     SELECT 1 FROM approval_snapshot_conflicts
                   )
@@ -823,6 +870,7 @@ export const createPostgresAgentRunStore = ({
             normalizedEvent.type,
             JSON.stringify(normalizedEvent.payload ?? {}),
             JSON.stringify(normalizedApprovalSnapshots),
+            ...leaseParams(lease),
           ],
           lockRunRowFirst({ runId, scope })
         );
@@ -848,6 +896,7 @@ export const createPostgresAgentRunStore = ({
                 AND workspace_id = $2
                 AND run_id = $3
                 AND revision = $4
+                AND ${leasePredicate(lease, 18)}
               RETURNING ${agentRunSelectColumns}
             ),
             recorded_event AS (
@@ -872,6 +921,7 @@ export const createPostgresAgentRunStore = ({
             ...updateParameters,
             normalizedEvent.type,
             JSON.stringify(normalizedEvent.payload ?? {}),
+            ...leaseParams(lease),
           ],
           lockRunRowFirst({ runId, scope })
         );
@@ -896,9 +946,11 @@ export const createPostgresAgentRunStore = ({
               AND workspace_id = $2
               AND run_id = $3
               AND revision = $4
+              AND ${leasePredicate(lease, 16)}
             RETURNING ${agentRunSelectColumns}
           `,
-          updateParameters
+          [...updateParameters, ...leaseParams(lease)],
+          lockRunRowFirst({ runId, scope })
         );
       }
     } catch (error) {
@@ -921,10 +973,13 @@ export const createPostgresAgentRunStore = ({
     if (!result.rows[0]) {
       const currentRun = await getRun({
         accessScope: scope,
+        checkLease: true,
+        lease,
         runId,
       });
 
       if (!currentRun) {
+        if (lease) throw leaseLost();
         return null;
       }
 
@@ -972,6 +1027,27 @@ export const createPostgresAgentRunStore = ({
       return initialize();
     },
 
+    async acquireLease({ accessScope = {}, runId, ttlMs, recovery = false, expiredOnly = false }) {
+      await initialize();
+      const scope = normalizeTaskAccessScope(accessScope);
+      const lease = newRunLease(ttlMs);
+      const result = await query(
+        `UPDATE ${runsTable}
+         SET lease_owner = $4::uuid, lease_epoch = lease_epoch + 1,
+             lease_expires_at = ${leaseDeadline(5)}
+         WHERE user_id = $1 AND workspace_id = $2 AND run_id = $3
+           AND (lease_owner IS NULL OR lease_expires_at <= clock_timestamp())
+           ${expiredOnly ? "AND lease_owner IS NOT NULL" : ""}
+           ${recovery ? "AND status IN ('running', 'waiting_for_user')" : ""}
+         RETURNING lease_epoch`,
+        [scope.userId, scope.workspaceId, normalizeText(runId), lease.owner, ttlMs],
+        lockRunRowFirst({ runId, scope })
+      );
+      return result.rows[0] ? { ...lease, epoch: Number(result.rows[0].lease_epoch) } : null;
+    },
+    renewLease: (options) => extendOrReleaseLease(options, false),
+    releaseLease: (options) => extendOrReleaseLease(options, true),
+
     // The tenant erase and export (rag/tenant-records.js). The approval
     // snapshots cascade with their run; they and the events (no foreign key)
     // are deleted before the runs and swept again after them, so an event a
@@ -999,6 +1075,7 @@ export const createPostgresAgentRunStore = ({
         {
           keyColumns: ["user_id", "workspace_id", "run_id"],
           name: "agent_runs",
+          mapRow: ({ lease_owner, lease_epoch, lease_expires_at, ...row }) => row,
           pageSize: 50,
           table: runsTable,
           userColumn: "user_id",
@@ -1006,7 +1083,7 @@ export const createPostgresAgentRunStore = ({
       ],
     }),
 
-    async appendEvent({ accessScope = {}, event = {}, runId } = {}) {
+    async appendEvent({ accessScope = {}, event = {}, lease = null, runId } = {}) {
       await initialize();
 
       const scope = normalizeTaskAccessScope(accessScope);
@@ -1024,6 +1101,7 @@ export const createPostgresAgentRunStore = ({
             WHERE user_id = $1
               AND workspace_id = $2
               AND run_id = $3
+              AND ${leasePredicate(lease, 6)}
             RETURNING run_id
           ),
           recorded_event AS (
@@ -1047,15 +1125,19 @@ export const createPostgresAgentRunStore = ({
           normalizeText(runId),
           normalizedEvent.type,
           JSON.stringify(normalizedEvent.payload ?? {}),
-        ]
+          ...leaseParams(lease),
+        ],
+        lockRunRowFirst({ runId, scope })
       );
 
+      if (!result.rows[0] && (lease || await getRun({ accessScope, runId }))) throw leaseLost();
       return result.rows[0] ? mapEventRowToAgentRunEvent(result.rows[0]) : null;
     },
 
-    async create({ accessScope = {}, run } = {}) {
+    async create({ accessScope = {}, lease = null, run } = {}) {
       return insertRun({
         accessScope,
+        lease,
         run,
       });
     },
@@ -1063,11 +1145,13 @@ export const createPostgresAgentRunStore = ({
     async createWithEvent({
       accessScope = {},
       event = {},
+      lease = null,
       run,
     } = {}) {
       return insertRun({
         accessScope,
         event,
+        lease,
         run,
       });
     },
@@ -1204,6 +1288,7 @@ export const createPostgresAgentRunStore = ({
     },
 
     async listRecoverable({
+      expiredOnly = false,
       statuses = [
         AGENT_RUN_STATUSES.running,
         AGENT_RUN_STATUSES.waitingForUser,
@@ -1224,6 +1309,7 @@ export const createPostgresAgentRunStore = ({
           SELECT ${agentRunSelectColumns}
           FROM ${runsTable}
           WHERE status = ANY($1::text[])
+          ${expiredOnly ? "AND lease_owner IS NOT NULL AND lease_expires_at <= statement_timestamp()" : ""}
           ORDER BY updated_at ASC, run_id ASC
         `,
         [normalizedStatuses]
@@ -1308,6 +1394,7 @@ export const createPostgresAgentRunStore = ({
       accessScope = {},
       baseRun = null,
       expectedRevision,
+      lease = null,
       patch = {},
       reuseBaseEvents = false,
       runId,
@@ -1316,6 +1403,7 @@ export const createPostgresAgentRunStore = ({
         accessScope,
         baseRun,
         expectedRevision,
+        lease,
         patch,
         reuseBaseEvents: reuseBaseEvents === true,
         runId,
@@ -1328,6 +1416,7 @@ export const createPostgresAgentRunStore = ({
       baseRun = null,
       event = {},
       expectedRevision,
+      lease = null,
       patch = {},
       runId,
     } = {}) {
@@ -1337,6 +1426,7 @@ export const createPostgresAgentRunStore = ({
         baseRun,
         event,
         expectedRevision,
+        lease,
         patch,
         runId,
       });
