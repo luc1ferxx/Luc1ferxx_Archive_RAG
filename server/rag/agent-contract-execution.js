@@ -93,8 +93,10 @@ export const executeContractRead = async ({
   for (const goal of taskPlan.goals.filter(goal => goal.id !== "task")) {
     addTraceStep({ type: "self_check", label: goal.label, summary: goal.summary, detail: { goalId: goal.id, status: goal.status } });
   }
+  // Citations also carry the quotes of a conflict, so they are not a count of verified values.
+  const verifiedCount = taskPlan.evidence.filter(row => row.status === "verified").length;
   const value = { text, citations, abstained: citations.length === 0, evidenceSummary: {
-    verifiedCount: citations.length, requiredCount: taskPlan.evidence.length,
+    verifiedCount, requiredCount: taskPlan.evidence.length,
   } };
   // The condition goes first: the approval card shows only the start of this text.
   const draft = taskPlan.status === "waiting_for_user"

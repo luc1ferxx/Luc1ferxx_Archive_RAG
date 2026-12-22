@@ -86,6 +86,13 @@ test("conflicting evidence, unknown conditions, duplicate docs or out-of-scope r
   assert.ok(conflict.plan.evidence.some(c => c.status === "conflict"));
   assert.equal(conflict.plan.condition.met, null);
   assert.equal(conflict.approvalGates?.length ?? 0, 0);
+  // The answer cites both quotes, and a quote of a conflict is not a verified value.
+  const [notice] = conflict.plan.evidence.filter(c => c.status === "conflict");
+  assert.deepEqual(notice.conflictRanks.map(rank => conflict.ragSources[rank - 1].excerpt),
+    ["terminate this agreement on thirty (30) days written notice", "Termination notice period: 15 days"]);
+  assert.match(conflict.agentAnswer, /^解约通知期 — vendor-a\.pdf 原文存在冲突 \[Source 1\] \[Source 2\]，vendor-b\.pdf 90 天 \[Source 5\]。\n/);
+  assert.equal(conflict.ragEvidenceSummary.verifiedCount, 5);
+  assert.equal(conflict.ragSources.length, 7);
   const extra = await run({}, () => [contexts[0], { ...contexts[1], docId: "unselected" }]);
   assert.equal(extra.approvalGates?.length ?? 0, 0);
   assert.doesNotMatch(JSON.stringify(extra.plan), /unselected/);

@@ -1,5 +1,17 @@
 import { screenUntrustedText } from "./prompt-injection-screen.js";
 
+// Building blocks of the `extract` patterns. Group 1 is always the figure. Any
+// later group is a unit the row cannot carry (30 business days are not 30
+// days): such a clause is seen, never read, so no other clause can stand in for it.
+const enDays = String.raw`(?:(?:calendar\s+)?days?|((?:business|working)\s+days?|weeks?|months?))`;
+const zhDays = String.raw`(?:个?(?:自然)?[天日]|(个?工作日|周|个?月))`;
+// "30", "(30)" or "thirty (30)". A figure in words alone is not converted.
+const figure = String.raw`(?:[a-z-]+\s+(?=\())?\(?(\d{1,4})\)?`;
+const zhNumeral = "[一二三四五六七八九十百两]";
+const zhFigure = String.raw`(?:${zhNumeral}*\(?(\d{1,4})\)?|${zhNumeral}+)`;
+const termination = String.raw`(?:\bterminat(?:e|ion)|解约|解除|终止)[^。.;；\d]{0,120}`;
+const pattern = source => new RegExp(source, "gi");
+
 // A bounded vocabulary for comparable *units*. An amount in dollars is not a
 // fee lookback in months. Unknown predicates must never degrade to task.create.
 const clauses = {
@@ -9,9 +21,11 @@ const clauses = {
     query: "termination notice written days terminate",
     focus: "written notice days to terminate the agreement",
     extract: [
-      /(?:terminat(?:e|ion)|解约|终止)[^。.;；\d]{0,70}\(?(\d{1,4})\)?\s*(?:days?['’]?\s+(?:prior\s+)?(?:written\s+)?notice|天(?:前)?(?:书面)?通知)/gi,
-      /(?:termination notice(?: period)?|解约通知期|终止通知期|通知期限?)\s*(?:is|为|[:：]|of)?\s*\(?(\d{1,4})\)?\s*(?:days?\b|天)/gi,
-      /提前\s*(\d{1,4})\s*天(?:书面)?通知[^。；]{0,18}(?:解约|终止)/g,
+      // The figure is optional here: "upon twenty days' written notice" is seen.
+      pattern(String.raw`${termination}(?:\(?(\d{1,4})\)?\s*)?${enDays}(?:['’]s?)?\s+(?:(?:prior|advance|written)\s+)*notice`),
+      pattern(String.raw`${termination}${zhFigure}\s*${zhDays}(?:前)?(?:以?书面(?:形式)?)?通知`),
+      pattern(String.raw`(?:termination notice(?: period)?|解约通知期|终止通知期|通知期限?)\s*(?:is|shall be|为|[:：]|of)?\s*${figure}\s*(?:${enDays}\b|${zhDays})`),
+      pattern(String.raw`提前\s*${zhFigure}\s*${zhDays}(?:以?书面(?:形式)?)?通知[^。；]{0,18}(?:解约|解除|终止)`),
     ],
     review: "核对最早通知截止日，避免错过解约窗口",
   },
@@ -21,8 +35,9 @@ const clauses = {
     query: "limitation of liability fees paid months preceding claim",
     focus: "total liability shall not exceed fees paid months",
     extract: [
-      /liability[^.;\d]{0,75}(?:fees|capped|limited|cap)[^.;\d]{0,45}\(?(\d{1,3})\)?\s*months?\b/gi,
-      /(?:责任上限|赔偿上限|最多赔)[^。；\d]{0,20}(\d{1,3})\s*个?月(?:的)?(?:服务)?费/g,
+      /liability[^.;\d]{0,75}(?:fees|amounts?|capped|limited|cap)[^.;\d]{0,45}\(?(\d{1,3})\)?\s*(?:months?|(years?))\b/gi,
+      /(?:责任上限|赔偿上限|最多赔)[^。；\d]{0,30}\(?(\d{1,3})\)?\s*(?:个?月|(年))[^。；\d]{0,20}?费/g,
+      /责任[^。；\d]{0,30}\(?(\d{1,3})\)?\s*(?:个?月|(年))[^。；\d]{0,20}?为上?限/g,
     ],
     review: "核对赔偿责任覆盖的费用周期和例外条款",
   },
@@ -32,9 +47,11 @@ const clauses = {
     query: "payment terms due invoice days",
     focus: "invoice payment due within days",
     extract: [
-      /(?:payment (?:is )?due|payable|pay (?:the )?invoice|payment terms?[: ]+net)\s*(?:within|in)?\s*\(?(\d{1,4})\)?\s*days?\b/gi,
-      /(?:付款期限?|账期)\s*(?:为|[:：])?\s*(\d{1,4})\s*天/g,
-      /(?:发票|收票)[^。；\d]{0,20}(\d{1,4})\s*天内(?:完成)?付款/g,
+      pattern(String.raw`(?:payment (?:is )?due|payable|pay (?:the |each |all |an? )?invoices?)\s*(?:within|in)?\s*${figure}\s*${enDays}\b`),
+      // "net 45" is a count of days by trade usage.
+      pattern(String.raw`(?:payment terms?[: ]+|\b(?:due|payable)\s+)net\s*${figure}(?:\s*${enDays})?\b`),
+      pattern(String.raw`(?:付款期限?|账期)\s*(?:为|[:：])?\s*\(?(\d{1,4})\)?\s*${zhDays}`),
+      pattern(String.raw`(?:发票|收票)[^。；\d]{0,20}\(?(\d{1,4})\)?\s*${zhDays}内(?:完成)?(?:付款|支付)`),
     ],
     review: "核对账期起算点及逾期付款责任",
   },
@@ -135,32 +152,40 @@ export const bindContractEvidence = (plan, contexts, sources) => {
   // A later page can contradict an earlier value, even if it was retrieved
   // for another field. Rebuild from the union, including citation ranks.
   sources.length = 0;
+  const cite = (row, { context, excerpt }) => {
+    const rank = sources.length + 1;
+    sources.push({ rank, docId: row.docId, fileName: row.fileName, pageNumber: context.pageNumber,
+      chunkIndex: context.chunkIndex ?? null, excerpt });
+    return rank;
+  };
   for (const row of plan.evidence) {
     Object.assign(row, { status: "missing", value: null, sourceRank: null, pageNumber: null });
+    delete row.conflictRanks;
     const matches = new Map();
     for (const context of contexts) {
       if (context.docId !== row.docId || !Number.isSafeInteger(context.pageNumber) || context.pageNumber < 1) continue;
       const text = screenUntrustedText(context.text).text.normalize("NFKC").replace(/\s+/g, " ");
-      for (const pattern of clauses[row.field].extract) {
-        for (const match of text.matchAll(pattern)) {
-          matches.set(Number(match[1]), { context, excerpt: match[0] });
+      for (const expression of clauses[row.field].extract) {
+        for (const [excerpt, digits, ...otherUnits] of text.matchAll(expression)) {
+          // NaN stands for a clause that is seen but not read as a value.
+          matches.set(digits && !otherUnits.some(Boolean) ? Number(digits) : NaN, { context, excerpt });
         }
       }
     }
     if (matches.size > 1) {
+      // The reader cannot tell which clause governs: it shows every quote and decides nothing.
       row.status = "conflict";
-    } else if (matches.size === 1) {
-      const [value, { context, excerpt }] = matches.entries().next().value;
-      const rank = sources.length + 1;
-      Object.assign(row, { value, status: "verified", pageNumber: context.pageNumber, sourceRank: rank });
-      sources.push({ rank, docId: row.docId, fileName: row.fileName, pageNumber: context.pageNumber,
-        chunkIndex: context.chunkIndex ?? null, excerpt });
+      row.conflictRanks = [...matches.values()].map(match => cite(row, match));
+    } else if (matches.size === 1 && !matches.has(NaN)) {
+      const [value, match] = matches.entries().next().value;
+      Object.assign(row, { value, status: "verified", pageNumber: match.context.pageNumber, sourceRank: cite(row, match) });
     }
   }
 };
 
 const describeItem = (row) => row.status === "verified"
-  ? `${row.value} ${row.unit === "days" ? "天" : "个月"} [Source ${row.sourceRank}]` : row.status === "conflict" ? "原文存在冲突" : "缺少可核对的原文";
+  ? `${row.value} ${row.unit === "days" ? "天" : "个月"} [Source ${row.sourceRank}]`
+  : row.status === "conflict" ? "原文存在冲突" + row.conflictRanks.map(rank => ` [Source ${rank}]`).join("") : "缺少可核对的原文";
 
 // What the approver reads first: the condition that was applied, or that none was.
 export const describeCondition = condition => !condition ? "条件：无，按无条件创建。"
