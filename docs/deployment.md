@@ -512,7 +512,7 @@ prometheus --config.file=/etc/prometheus/prometheus.example.yml
 - 四步评测：
   1. `verify:quality`：18 项端到端检查，任何一项阻断失败，整个 job 就失败；
   2. QASPER dev 抽样 200 题，测证据能否进入问答候选；召回低于 0.6 就失败（设定下限时实测为 0.655）；
-  3. 答题之前检查 Ollama 认不认输出上限：`npm run probe:output-limit` 发一个上限 8 token 的请求，回复必须在 8 个 token 内因长度停下，否则 job 在这一步失败。条件和答题那步相同，题数为 0 时一起跳过。答题那步的上限只有在 Ollama 认 `max_tokens` 时才管用。本机 0.34.4 认 `max_tokens`、不认 `max_completion_tokens`；CI 固定的版本从此在每次答题的运行里都查一遍。不认的话，这一步要等探测的回复自己写完才失败（本机用 `max_completion_tokens` 时写了 723 个 token；CPU 上估计一两分钟，没测过），最多等一个请求超时。没有这一步，答题时遇到停不下来的回复，每次尝试都要等满请求超时，还要重试。检查通过后卸载对话模型（`ollama stop`），让答题和加这一步之前一样，从新加载的模型开始。否则在快的 runner 上，答题第一次调模型时还在 Ollama 默认 5 分钟的 keep-alive 之内，会接着用检查加载的模型进程和它的提示缓存；
+  3. 答题之前检查 Ollama 认不认输出上限：`npm run probe:output-limit` 发一个上限 8 token 的请求，回复必须在 8 个 token 内因长度停下，否则 job 在这一步失败。条件和答题那步相同，题数为 0 时一起跳过。答题那步的上限只有在 Ollama 认 `max_tokens` 时才管用。本机 0.34.4 认 `max_tokens`、不认 `max_completion_tokens`；CI 固定的版本从此在每次答题的运行里都查一遍。不认的话，这一步要等探测的回复自己写完才失败（本机用 `max_completion_tokens` 时写了 723 个 token；CPU 上估计一两分钟，没测过），最多等一个请求超时。没有这一步，答题时遇到停不下来的回复，要等满一次请求超时；一次调用用满 60 秒后不再重发。检查通过后卸载对话模型（`ollama stop`），让答题和加这一步之前一样，从新加载的模型开始。否则在快的 runner 上，答题第一次调模型时还在 Ollama 默认 5 分钟的 keep-alive 之内，会接着用检查加载的模型进程和它的提示缓存；
   4. QASPER dev 答题，默认 40 题，只出报告，不设门槛。CPU 上 7B 模型大约一分钟答一题。2026-11-10 起这一步按答案侧评测口径跑：`RAG_ANSWER_TEMPERATURE=0`、`RAG_ANSWER_MAX_TOKENS=1024`，只设在这一步上，前面的步骤仍用端点默认（见 evaluation.md“答案温度 0 重测：带输出上限”）。没有上限时，温度 0 下曾有一道题生成到每次重试都超时。温度 0 在本机（Ollama 0.34.4）的两次运行里答案逐字相同；2026-11-10 的两次 CI 运行（0.40.3，只用 CPU）没有做到（见下）。所以这一步的指标有小的变化，不能当成效果。
 - 报告作为 `real-model-eval` artifact 上传；前面的步骤失败也会上传。
 - 首次运行（2026-09-26）约 63 分钟通过：`verify:quality` 18/18，召回 0.655，和本机结果一致。
