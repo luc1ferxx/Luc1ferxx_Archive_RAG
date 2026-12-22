@@ -233,7 +233,7 @@
         "passed": true
       }
     ],
-    "description": "When a node settles without evidence the runtime applies at most one replan patch, re-runs only the added node, reuses the rest, and then abstains at the replan limit.",
+    "description": "After an empty read the runtime reserves a repair, reuses finished nodes and closes the evidence gap with one focused search.",
     "failedCheckCount": 0,
     "id": "skill_graph_bounded_replan",
     "label": "Skill graph bounded replan",

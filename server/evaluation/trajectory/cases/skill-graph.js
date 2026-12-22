@@ -185,7 +185,6 @@ const createContractRagService = ({ abstainOnCall = null, telemetry }) => {
 };
 
 const runContractReview = ({
-  agentBudget = null,
   agentRunService,
   plannerAdapter = null,
   ragService,
@@ -193,7 +192,6 @@ const runContractReview = ({
 }) =>
   runAgentRag({
     accessScope: DEFAULT_ACCESS_SCOPE,
-    ...(agentBudget ? { agentBudget } : {}),
     agentRunService,
     ...(plannerAdapter ? { dagPlannerAdapter: plannerAdapter } : {}),
     docIds: [DOC_ID],
@@ -649,7 +647,7 @@ export const createSkillGraphBoundedReplanCase = () => ({
       id: "skill_graph_bounded_replan",
       label: "Skill graph bounded replan",
       description:
-        "When a node settles without evidence the runtime applies at most one replan patch, re-runs only the added node, reuses the rest, and then abstains at the replan limit.",
+        "After an empty read the runtime reserves a repair, reuses finished nodes and closes the evidence gap with one focused search.",
       observed: {
         budgetUsed,
         eventCount: record.eventCount,
