@@ -192,7 +192,12 @@ test("a plain compare-then-create request proceeds, and its card says that no co
     "Please compare the liability caps of the two contracts, list the risks, then create a review task.",
     // The confirmation phrase belongs to the action; 并 may introduce it.
     "对比两份合同的解约通知期，再创建一条复核待办，创建前先让我确认。",
+    "对比两份合同的解约通知期，再创建一条复核待办。创建前先让我确认。",
     "比较两份合同的解约通知期，并创建一条复核待办。",
+    // 合同中的, "these two" and "for both" say no more than 合同的, 这两份 and "of both".
+    "比较两份合同中的解约通知期，再创建一条复核待办。",
+    "Compare the termination notice periods in these two contracts and create a review task.",
+    "Compare the termination notice periods for both vendors and create a review task.",
   ]) {
     const result = await run({ question });
     assert.equal(result.plan?.condition, null, question);
@@ -206,6 +211,9 @@ test("a recognised condition is still parsed, and the card states it before anyt
     ["比较两份合同的责任上限和解约通知期，找出风险。如果解约通知期相差超过 30 天，就生成一条法务复核待办。",
       { field: "notice_days", operator: "gt", threshold: 30, actual: 60, met: true }, "条件：解约通知期相差超过 30 天。 "],
     ["如果两份合同的解约通知期相差超过 30 天，就生成一条法务复核待办，创建前先让我确认。",
+      { field: "notice_days", operator: "gt", threshold: 30, actual: 60, met: true }, "条件：解约通知期相差超过 30 天。 "],
+    // The confirmation phrase as a sentence of its own.
+    ["如果两份合同的解约通知期相差超过 30 天，就生成一条法务复核待办。创建前先让我确认。",
       { field: "notice_days", operator: "gt", threshold: 30, actual: 60, met: true }, "条件：解约通知期相差超过 30 天。 "],
     ["比较两份合同的解约通知期，如果通知期不一致，就创建一条复核待办。",
       { field: "notice_days", operator: "ne", threshold: null, actual: 60, met: true }, "条件：解约通知期不一致。 "],
