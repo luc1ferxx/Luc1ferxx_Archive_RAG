@@ -781,6 +781,32 @@ test("task creation reuses the execution idempotency key when replay input has n
   ]);
 });
 
+test("the task sentence names the task by its title, not by its idempotency key", async () => {
+  const registry = createDefaultCapabilityRegistry({
+    actionTaskService: createInMemoryActionTaskService(),
+  });
+  // The shape an approved run passes (capabilities/artifacts.js), which becomes the task id.
+  const idempotencyKey = `capability-artifact:run-1:capability:task.create:approval:task.create:1.0.0:${"a".repeat(40)}`;
+
+  const result = await executeApproved(registry, CAPABILITY_IDS.taskCreate, {
+    accessScope: {
+      userId: "alice",
+      workspaceId: "workspace-a",
+    },
+    input: {
+      title: "合同条款复核",
+    },
+    services: {
+      artifactExecution: {
+        idempotencyKey,
+      },
+    },
+  });
+
+  assert.equal(result.task.id, idempotencyKey);
+  assert.equal(result.text, "Task recorded: 合同条款复核.");
+});
+
 test("artifact-producing capability reports missing storage as a typed write failure", async () => {
   const registry = createDefaultCapabilityRegistry();
 

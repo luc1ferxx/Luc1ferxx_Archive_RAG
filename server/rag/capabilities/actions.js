@@ -118,8 +118,10 @@ const persistActionTask = async ({
   });
 };
 
+// Names the task by its label (the title): this sentence ends the answer after
+// an approval, and there the id is an idempotency key of up to 180 characters.
 const buildTaskText = ({ action, label, task } = {}) =>
-  `${label || action} recorded as task ${task?.id ?? "unknown"}.`;
+  `${label || action} recorded: ${task?.label || task?.id || "unknown"}.`;
 
 export const createTaskCreateCapability = ({ actionTaskService } = {}) => ({
   id: CAPABILITY_IDS.taskCreate,
