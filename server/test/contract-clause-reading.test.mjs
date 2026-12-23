@@ -176,13 +176,26 @@ test("the same value twice is one value, the same unread clause twice is missing
   assert.deepEqual([row.status, row.value, row.sourceRank, "conflictRanks" in row], ["verified", 30, 1, false]);
 });
 
-test("a page of numerals or of termination words does not hold the event loop", () => {
-  // Tens of milliseconds each; more than 5 s with unbounded numeral runs, or with a lookbehind tried at every character.
-  for (const page of ["终止".repeat(60) + "十".repeat(400_000), "终止".repeat(100_000)]) {
-    const startedAt = performance.now();
-    assert.equal(read("notice_days", page), "missing");
-    assert.ok(performance.now() - startedAt < 2000, page.slice(0, 4));
-  }
+test("a page that is one long run of numerals does not hold the event loop", () => {
+  const page = "终止".repeat(60) + "十".repeat(400_000);
+  const startedAt = performance.now();
+  assert.equal(read("notice_days", page), "missing");
+  // Milliseconds; more than 5 s when the runs were unbounded.
+  assert.ok(performance.now() - startedAt < 2000);
+});
+
+test("a page of termination words costs a few times what ordinary clause text costs", () => {
+  const cost = (words) => {
+    const page = words.repeat(Math.ceil(5000 / words.length));
+    return Math.min(...Array.from({ length: 5 }, () => {
+      const startedAt = performance.now();
+      assert.equal(read("notice_days", page), "missing");
+      return performance.now() - startedAt;
+    }));
+  };
+  // A ratio, so a slow machine changes nothing: about 7, and 30 when a lookbehind ran at every character.
+  const ratio = cost("终止") / cost("甲方有权终止本合同并解除相关附件，乙方应在解约后配合办理交接手续、退还全部资料及设备，");
+  assert.ok(ratio < 15, `ratio ${ratio}`);
 });
 
 test("a contract that lists figure after figure is a conflict with five quotes, not a source per figure", () => {
