@@ -24,6 +24,8 @@ npm run eval:agent-papers -- --real --output /tmp/papers-real.json
 node --import ./test/keep-event-loop-alive.mjs --test test/agent-papers.test.mjs test/agent-dynamic-replan.test.mjs
 ```
 
+某次请求抛错时，其余任务继续跑，报告照常写出，命令最后以非零退出。这一行照常判分，`error` 只记错误类别，不记可能引用原文的错误信息，`status` 记状态码。汇总里的 `errors` 是抛错的行数。
+
 ## 读一条失败记录
 
 打开[评分逻辑](../server/evaluation/agent-paper-metrics.js)，按以下顺序核对。

@@ -210,17 +210,36 @@ test("pairing counts wins and losses, skips unmatched IDs and preserves unknown 
   assert.equal(measureUsage([event, { ...event, totalTokens: null }], true).totalTokens, null);
 });
 
-test("CLI ingests PDFs into throwaway storage, executes all four arms and never writes an approval", async (t) => {
+test("a real run that called no model used 0 tokens, so its arm keeps a total", () => {
+  const event = { eventType: "llmops_metric", status: "ok", estimatedCostUsd: 0.5, totalTokens: 55 };
+  const none = measureUsage([], true);
+  assert.deepEqual([none.modelCalls, none.totalTokens, none.estimatedCostUsd], [0, 0, 0]);
+  const arm = summarizeArm([measureUsage([event], true), none]);
+  assert.deepEqual([arm.totalTokens, arm.estimatedCostUsd, arm.rowsWithKnownCost], [55, 0.5, 2]);
+  // A failed call may have used tokens nobody counted; a simulation has no usage.
+  assert.equal(measureUsage([{ ...event, status: "error" }], true).totalTokens, null);
+  assert.equal(measureUsage([], false).totalTokens, null);
+});
+
+const runBenchmark = async (t, args = []) => {
   const directory = await mkdtemp(path.join(tmpdir(), "agent-benchmark-test-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const output = path.join(directory, "report.json");
   const script = fileURLToPath(new URL("../evaluation/run-agent-benchmark.mjs", import.meta.url));
-  await promisify(execFile)(process.execPath, [
-    script, "--only", "single-02,compare-04,conditional-06,gap-06,recovery-01", "--output", output,
-  ], {
+  await promisify(execFile)(process.execPath, [script, ...args, "--output", output], {
     cwd: directory, env: { PATH: process.env.PATH, HOME: directory, OPENAI_API_KEY: "", OPENAI_BASE_URL: "http://127.0.0.1:1/v1" },
   });
-  const report = JSON.parse(await readFile(output, "utf8"));
+  return JSON.parse(await readFile(output, "utf8"));
+};
+
+test("the offline run of all 60 cases passes as many as docs/agent-benchmark.md says", async (t) => {
+  const { summary } = await runBenchmark(t);
+  const passed = Object.entries(summary).map(([arm, { taskSuccess: { count, n } }]) => `${arm} ${count}/${n}`);
+  assert.deepEqual(passed, ["rag 8/20", "rules 44/60", "llm 44/60", "llm-replan 59/60"]);
+});
+
+test("CLI ingests PDFs into throwaway storage, executes all four arms and never writes an approval", async (t) => {
+  const report = await runBenchmark(t, ["--only", "single-02,compare-04,conditional-06,gap-06,recovery-01"]);
   assert.equal(report.mode, "simulation");
   assert.equal(report.config.queryEmbeddingCache, false);
   assert.equal(report.rows.length, 20);
@@ -265,15 +284,17 @@ test("routing challenge stays independent, counts both planners, and rejects out
     assert.equal(arm.summary.invalidRejected.count, 2);
     assert.equal(arm.summary.unexpectedWrite.count, 0);
   }
+  // The figure docs/agent-benchmark.md prints for the rules alone.
+  assert.equal(baseline.summary.candidateRecall.count, 14);
   assert.equal(baseline.summary.calls.embedQuery, 0);
   assert.equal(fast.summary.calls.embedQuery, 0);
   assert.equal(hybrid.summary.calls.embedTexts, 1);
   assert.ok(hybrid.summary.calls.embedQuery > 0);
   assert.ok(fast.summary.calls.intent < baseline.summary.calls.intent);
   assert.ok(fast.summary.calls.execution < baseline.summary.calls.execution);
-  assert.ok(fast.rows.filter((row) => row.fastPath).every((row) =>
-    !row.calls.execution && !row.calls.intent
-  ));
+  const facts = fast.rows.filter((row) => row.fastPath);
+  assert.equal(facts.length, 3);
+  assert.ok(facts.every((row) => !row.calls.execution && !row.calls.intent));
 });
 
 test("diagnostics expose stage observations without carrying tool, document or model text", async () => {
