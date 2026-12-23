@@ -3,6 +3,7 @@ import { buildContractAuthorization } from "./contract-task-authorization.js";
 import {
   bindContractEvidence,
   contractQuery,
+  contractTexts,
   createContractTaskPlan,
   describeCondition,
   evaluateContractTask,
@@ -119,12 +120,13 @@ export const executeContractRead = async ({
     confident: verifiedCount === taskPlan.evidence.length,
     docCoverage: { selectedDocIds: docIds, coveredDocIds: unique(citations.map(c => c.docId)) },
   } };
+  const { name, title } = contractTexts(taskPlan);
   // The condition goes first: the approval card shows only the start of this text.
   const draft = taskPlan.status === "waiting_for_user"
-    ? { title: "合同条款复核", contractAuthorization: authorization,
-        description: describeCondition(taskPlan.condition) + "\n"
+    ? { title, contractAuthorization: authorization,
+        description: describeCondition(taskPlan) + "\n"
         + taskPlan.goals.filter(g => g.id !== "task").map(g => g.summary).join("\n")
-        + "\n" + citations.map(c => `[Source ${c.rank}] ${c.fileName} p.${c.pageNumber}`).join(" / ") }
+        + "\n" + citations.map(c => `[Source ${c.rank}] ${name(c.fileName)} p.${c.pageNumber}`).join(" / ") }
     : null;
   return { taskPlan, draft, ragResult: { ok: true, citations, value } };
 };
