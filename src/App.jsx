@@ -754,6 +754,7 @@ const App = () => {
         <AgentRunCenter
           key={sessionId}
           isLoading={isTaskLogLoading || isRecoveryLoading}
+          locale={locale}
           onTaskAction={handleTaskAction}
           t={t}
           tasks={visibleTasks}

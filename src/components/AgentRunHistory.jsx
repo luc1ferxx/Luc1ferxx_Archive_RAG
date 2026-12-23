@@ -3,10 +3,10 @@ import { fetchAgentRun, fetchAgentRuns } from "../archiveApi";
 import { formatStatusLabel } from "./workbenchFormatters";
 import AgentExecutionReplay from "./AgentExecutionReplay";
 
-const formatTime = (value) => {
+const formatTime = (value, locale) => {
   const timestamp = Date.parse(value);
 
-  return Number.isNaN(timestamp) ? "" : new Date(timestamp).toLocaleString();
+  return Number.isNaN(timestamp) ? "" : new Date(timestamp).toLocaleString(locale === "zh" ? "zh-CN" : "en-US");
 };
 
 // The list holds a summary of each run. Only the selected run is loaded whole,
@@ -36,7 +36,7 @@ const SelectedRun = ({ runId, t }) => {
   return <AgentExecutionReplay run={run} t={t} />;
 };
 
-const HistoryReader = ({ t }) => {
+const HistoryReader = ({ locale, t }) => {
   const [runs, setRuns] = useState(null);
   const [selectedId, setSelectedId] = useState("");
   const [failed, setFailed] = useState(false);
@@ -75,7 +75,7 @@ const HistoryReader = ({ t }) => {
               <option key={run.runId} value={run.runId}>
                 {[
                   formatStatusLabel(run.status, t),
-                  formatTime(run.updatedAt),
+                  formatTime(run.updatedAt, locale),
                   run.runId.slice(-8),
                   run.goal,
                 ]
@@ -105,12 +105,12 @@ const HistoryReader = ({ t }) => {
   );
 };
 
-export default function AgentRunHistory({ t }) {
+export default function AgentRunHistory({ locale, t }) {
   const [open, setOpen] = useState(false);
   return (
     <details className="archive-replay" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>{t("replay.history")}</summary>
-      {open && <HistoryReader t={t} />}
+      {open && <HistoryReader locale={locale} t={t} />}
     </details>
   );
 }

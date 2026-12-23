@@ -228,7 +228,7 @@ test("the run picker tells two runs of one question apart by time, and shows non
     ],
   });
   fetchAgentRun.mockResolvedValueOnce({ ...run, runId: "run-00000001" });
-  render(<AgentRunCenter />);
+  const { rerender } = render(<AgentRunCenter />);
   fireEvent.click(screen.getByText("Run history"));
   const picker = await screen.findByRole("combobox");
   expect(
@@ -236,10 +236,15 @@ test("the run picker tells two runs of one question apart by time, and shows non
       .getAllByRole("option")
       .map((option) => option.textContent)
   ).toEqual([
-    `Completed · ${new Date(updatedAt).toLocaleString()} · 00000001 · Review the contract`,
+    `Completed · ${new Date(updatedAt).toLocaleString("en-US")} · 00000001 · Review the contract`,
     "Completed · 00000002 · Review the contract",
     "Completed · 00000003 · Review the contract",
   ]);
+  // The app's language decides, not the browser's.
+  rerender(<AgentRunCenter locale="zh" />);
+  expect(within(picker).getAllByRole("option")[0]).toHaveTextContent(
+    new Date(updatedAt).toLocaleString("zh-CN")
+  );
 });
 
 test("a late response for a prior selection cannot replace the selected snapshot", async () => {

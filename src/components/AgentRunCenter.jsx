@@ -370,6 +370,7 @@ const AgentTaskCard = ({ onTaskAction, t, task }) => {
 
 const AgentRunCenter = ({
   isLoading = false,
+  locale = "en",
   onTaskAction,
   t = defaultT,
   tasks = [],
@@ -400,7 +401,7 @@ const AgentRunCenter = ({
               })}
         </strong>
       </div>
-      <AgentRunHistory t={t} />
+      <AgentRunHistory locale={locale} t={t} />
       <div className="archive-agent-task-list">
         {shownTasks.map((task, index) => (
           <AgentTaskCard
