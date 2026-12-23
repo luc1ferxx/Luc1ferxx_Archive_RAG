@@ -1,9 +1,9 @@
 import { estimateTokenCountFromCharacters } from "./llmops-usage.js";
 
 // These limits control optional data only. Never truncate the current
-// question, citation labels, evidence, or diagnostics to make memory fit.
-const ANSWER_DATA = { chars: 24_000, tokens: 8_000 };
-const REWRITE_DATA = { chars: 3_200, tokens: 1_200 };
+// question to make memory fit. One Chinese turn of the largest size memory.js
+// stores is about 1,620 tokens; the rest is for the question and file names.
+const REWRITE_DATA = { chars: 3_200, tokens: 2_400 };
 const MAX_MEMORY = { chars: 1_200, tokens: 400 };
 
 // Same ASCII/non-ASCII convention as the embedding batcher. No embedding
@@ -47,15 +47,10 @@ const fitMemory = (block, remaining) => {
   return kept === header ? "" : kept;
 };
 
-export const fitAnswerPreferences = ({
-  preferenceBlock,
-  questionBlock = "",
-  context = "",
-  diagnostics = "",
-}) => {
-  const remaining = [questionBlock, context, diagnostics].reduce(reserve, ANSWER_DATA);
-  return fitMemory(preferenceBlock, remaining) || "Long-term memory: none.";
-};
+// The length of the evidence does not matter: dropping at most 400 tokens
+// cannot make an oversized prompt fit, and nothing would tell the user.
+export const fitAnswerPreferences = (preferenceBlock) =>
+  fitMemory(preferenceBlock, MAX_MEMORY) || "Long-term memory: none.";
 
 // Read backwards so a repeated question keeps its latest answer. A turn is
 // indivisible. Do not skip an intervening task or oversized turn and silently

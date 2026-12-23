@@ -277,14 +277,11 @@ const buildQuestionBlock = ({ query, resolvedQuery, skillPrompt }) =>
       ].join("\n\n")
     : `User Question:\n${skillPrompt || query}`;
 
-const buildAnswerBlocks = ({ query, skillPrompt, resolvedQuery, context, preferenceBlock, diagnostics }) => {
-  const questionBlock = buildQuestionBlock({ query, skillPrompt, resolvedQuery });
-  return {
-    questionBlock,
-    context,
-    preferenceBlock: fitAnswerPreferences({ preferenceBlock, questionBlock, context, diagnostics }),
-  };
-};
+const buildAnswerBlocks = ({ query, skillPrompt, resolvedQuery, context, preferenceBlock }) => ({
+  questionBlock: buildQuestionBlock({ query, skillPrompt, resolvedQuery }),
+  context,
+  preferenceBlock: fitAnswerPreferences(preferenceBlock),
+});
 
 // RAG_PROMPT_VERSION=v1 selects the plain-text templates; v2 and v3 both use
 // the chat templates (v3 only changes the memory rewrite prompt). `versions`
@@ -1270,7 +1267,7 @@ export const writeComparisonAnswer = async ({
   const comparisonPrompt = selectComparisonPrompt();
   const selectedPrompt = comparisonPrompt.render({
     ...buildAnswerBlocks({
-      query, skillPrompt, resolvedQuery, preferenceBlock, context: bundle.context, diagnostics,
+      query, skillPrompt, resolvedQuery, preferenceBlock, context: bundle.context,
     }),
     diagnostics,
   });
