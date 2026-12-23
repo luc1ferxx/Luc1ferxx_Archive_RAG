@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -24,6 +24,22 @@ test("quality gate workflow cancels superseded runs on the same ref", async () =
     /concurrency:\s*\n\s*group:\s*\$\{\{\s*github\.workflow\s*\}\}-\$\{\{\s*github\.ref\s*\}\}\s*\n\s*cancel-in-progress:\s*true/,
     `${path.basename(workflowPath)} must cancel an older run for the same workflow and ref`
   );
+});
+
+test("every workflow gives its token read access only and every job a time limit", async () => {
+  const workflowDirectory = path.dirname(workflowPath);
+
+  for (const name of await readdir(workflowDirectory)) {
+    const content = await readFile(path.join(workflowDirectory, name), "utf8");
+    const jobs = content.slice(content.indexOf("\njobs:\n")).split(/\n(?=  [a-zA-Z0-9_-]+:\n)/).slice(1);
+
+    assert.match(content, /\npermissions:\n  contents: read\n\n/, `${name} limits its GitHub token`);
+    assert.equal(content.match(/permissions:/g).length, 1, `${name} gives no job more`);
+    assert.ok(jobs.length > 0, `${name} has jobs`);
+    for (const job of jobs) {
+      assert.match(job, /\n    timeout-minutes: \d+\n/, `${name}: ${job.split(":")[0].trim()} has a time limit`);
+    }
+  }
 });
 
 test("root current quality alias forwards command-line arguments", async () => {
