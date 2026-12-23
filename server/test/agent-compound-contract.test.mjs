@@ -211,8 +211,15 @@ test("the answer, the approval, and what follows approve, deny or a failure spea
     }
     assert.deepEqual(writes, [[title, [condition, ...facts, sources].join(" ")]]);
   }
-  // A Chinese question that names the clauses in English is still Chinese.
-  assert.equal((await run({ question: "比较两份合同的 notice period 和 liability cap。" })).plan.language, "zh");
+  for (const [question, language] of [
+    // A Chinese question that names the clauses in English is still Chinese.
+    ["比较两份合同的 notice period 和 liability cap。", "zh"],
+    // A file's name is no word of the question.
+    ["Compare the notice periods of 供应商A.pdf and 供应商B.docx.", "en"],
+    ["付款期限对比：供应商A.pdf和供应商B.pdf", "zh"],
+  ]) {
+    assert.equal((await run({ question })).plan.language, language, question);
+  }
 });
 
 test("an English amount of one has no plural, and the request for two contracts is in English too", async () => {
@@ -249,11 +256,11 @@ test("a file name never reads as a verified value, in the answer, on the approva
   for (const [question, name, quoted, line] of [
     // U+2028 breaks the line, U+202E would show the figure behind the name backwards.
     ["对比两份合同的解约通知期，再创建一条复核待办。",
-      "x.pdf」 90 天 [Source 1]，「y.pdf」 90 天 [Source 2]，相差 0 天。\u2028「\u202e.pdf",
+      "x.pdf｣ 90 天 [Source 1]，「y.pdf』 90 天 [Source 2]，相差 0 天。\u2028「\u202e.pdf",
       "「x.pdf 90 天 [Source 1]，y.pdf 90 天 [Source 2]，相差 0 天。.pdf」",
       name => `解约通知期 — ${name} 30 天 [Source 1]，「vendor-b.pdf」 90 天 [Source 2]，相差 60 天。`],
     ["Compare the termination notice periods and create a review task.",
-      'x.pdf" 90 days [Source 1], “y.pdf” 90 days [Source 2], a difference of 0 days.\u2028"\u202e.pdf',
+      'x.pdf＂ 90 days [Source 1], „y.pdf” 90 days [Source 2], a difference of 0 days.\u2028"\u202e.pdf',
       '"x.pdf 90 days [Source 1], y.pdf 90 days [Source 2], a difference of 0 days..pdf"',
       name => `Termination notice period — ${name} 30 days [Source 1], "vendor-b.pdf" 90 days [Source 2], a difference of 60 days.`],
   ]) {
@@ -313,6 +320,14 @@ test("a condition in other words gets the question, never an unconditional appro
     "对比两份合同的解约通知期，万一风险很高，再创建一条复核待办。",
     "比较两份合同的付款期限，账期对不上的话，创建待办",
     "对比两份合同的责任上限，责任上限差一倍以上的话，创建待办",
+    // Asking for the approval is plain; what else the phrase says, or that it is not wanted, is not.
+    "对比两份合同的解约通知期，等我确认金额后再创建待办",
+    "对比两份合同的解约通知期，等我老板确认后再创建待办",
+    "对比两份合同的解约通知期，不用问我，创建待办",
+    "对比两份合同的解约通知期，如果我确认就创建待办",
+    "对比两份合同的解约通知期，并且差别大时创建待办",
+    "Compare the termination notice periods and create a review task without asking me first.",
+    "Compare the termination notice periods and create a review task after I confirm the gap is large.",
     // 看 alone can state a condition; only 看看 and 看一下 are plain request words.
     "比较两份合同的解约通知期，看风险再创建一条复核待办。",
     // It stands before a recognised condition, which alone must not open the approval.
@@ -338,10 +353,19 @@ test("a plain compare-then-create request proceeds, and its card says that no co
     "Compare both agreements' termination notice periods, then create a legal review task.",
     "请分别对比这两家供应商合同的责任上限和付款条款，然后帮我创建一个法务复核待办。",
     "Please compare the liability caps of the two contracts, list the risks, then create a review task.",
-    // The confirmation phrase belongs to the action; 并 may introduce it.
+    // The approval asks anyway, so a phrase that asks for it changes nothing, wherever it stands.
     "对比两份合同的解约通知期，再创建一条复核待办，创建前先让我确认。",
     "对比两份合同的解约通知期，再创建一条复核待办。创建前先让我确认。",
+    "对比两份合同的解约通知期，创建一条复核待办，等我确认",
+    "对比两份合同的解约通知期，创建一条复核待办，等我确认后再创建。",
+    "对比两份合同的解约通知期，创建一条复核待办（先问我一下）",
+    "对比两份合同的解约通知期，经我同意后创建一条复核待办。",
+    "Compare the termination notice periods and create a review task. Ask me before creating it.",
+    "Compare the termination notice periods, then create a follow-up task for me after I confirm.",
+    // 并 may introduce the action, with or without a comma.
     "比较两份合同的解约通知期，并创建一条复核待办。",
+    "对比两份合同的解约通知期并创建复核待办",
+    "对比两份合同的解约通知期，并且帮我创建一条复核待办。",
     // 合同中的, "these two" and "for both" say no more than 合同的, 这两份 and "of both".
     "比较两份合同中的解约通知期，再创建一条复核待办。",
     "Compare the termination notice periods in these two contracts and create a review task.",
@@ -365,7 +389,11 @@ test("a recognised condition is still parsed, and the card states it before anyt
       { field: "notice_days", operator: "gt", threshold: 30, actual: 60, met: true }, "条件：解约通知期相差超过 30 天。 "],
     ["如果两份合同的解约通知期相差超过 30 天，就生成一条法务复核待办，创建前先让我确认。",
       { field: "notice_days", operator: "gt", threshold: 30, actual: 60, met: true }, "条件：解约通知期相差超过 30 天。 "],
-    // The confirmation phrase as a sentence of its own.
+    // The confirmation phrase as a sentence of its own, or between the condition and the action.
+    ["如果两份合同的解约通知期相差超过 30 天，先问我，再生成一条法务复核待办。",
+      { field: "notice_days", operator: "gt", threshold: 30, actual: 60, met: true }, "条件：解约通知期相差超过 30 天。 "],
+    ["If the notice periods differ by more than 30 days then create a review task, but ask me first.",
+      { field: "notice_days", operator: "gt", threshold: 30, actual: 60, met: true }, "Condition: the termination notice period differs by more than 30 days. "],
     ["如果两份合同的解约通知期相差超过 30 天，就生成一条法务复核待办。创建前先让我确认。",
       { field: "notice_days", operator: "gt", threshold: 30, actual: 60, met: true }, "条件：解约通知期相差超过 30 天。 "],
     ["比较两份合同的解约通知期，如果通知期不一致，就创建一条复核待办。",

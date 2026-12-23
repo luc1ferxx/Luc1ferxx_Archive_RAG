@@ -76,7 +76,7 @@ const clauses = {
 };
 
 // What a person reads, in the language of the question. Whoever uploads a file chooses its name, so `name` drops what
-// would end the quote or the line, or reverse the figure behind it: a name never passes for a verified value.
+// would end the quote or the line, or reverse the figure behind it: a name does not easily pass for a verified value.
 const texts = {
   zh: {
     fields: {
@@ -91,7 +91,7 @@ const texts = {
     },
     comma: "，",
     stop: "。",
-    name: name => `「${name.replace(/[「」\p{Bidi_C}\r\n\u2028\u2029]/gu, "")}」`,
+    name: name => `「${name.replace(/[「」『』｢｣\p{Bidi_C}\r\n\u2028\u2029]/gu, "")}」`,
     amount: (count, unit) => `${count} ${unit === "days" ? "天" : "个月"}`,
     difference: amount => `相差 ${amount}`,
     conflict: "原文存在冲突",
@@ -123,7 +123,7 @@ const texts = {
     },
     comma: ", ",
     stop: ".",
-    name: name => `"${name.replace(/["“”\p{Bidi_C}\r\n\u2028\u2029]/gu, "")}"`,
+    name: name => `"${name.replace(/["“”„‟″＂\p{Bidi_C}\r\n\u2028\u2029]/gu, "")}"`,
     amount: (count, unit) => `${count} ${unit === "days" ? "day" : "month"}${count === 1 ? "" : "s"}`,
     difference: amount => `a difference of ${amount}`,
     conflict: "conflicting source text",
@@ -151,15 +151,25 @@ const conditionalMarker = /如果|若|只要|一旦|只有|除非|当.{0,50}时|
 const taskVerb = /(?:建(?:立|一?个|一?条)|创建|添加|生成|新增|加个).{0,24}(?:待办|任务|事项)|(?:create|make|add|generate).{0,25}(?:task|to-?do)/i;
 const otherClause = /适用法律|管辖|保密|违约金|续约|生效|金额|币种|违约责任|付款方式|退款|定金|仲裁|governing law|renewal|privacy|confidential|currency|arbitration|effective date|amount|dollars?|caps? in (?:usd|eur)/i;
 const conditionHint = /(?:时|才|就|则)(?:帮我|请|给我)?(?:创|生|建|加|记|添)|相差|差值|差距|不一致|相同|不足|少于|超过|大于|小于|低于|高于|至少|至多|满足|[><=]|\b(?:only|matching|differ by|less|more|above|below|otherwise|except)\b/i;
-const negated = /不要|别(?:帮|再|给|建|创)|无需|不用|不必|不(?:要|应|创建|生成|建立)|除非|或|且|否则|\b(?:not|unless|or|and if)\b/i;
+const negated = /不要|别(?:帮|再|给|建|创)|无需|不用|不必|不(?:要|应|创建|生成|建立)|除非|或|(?<!并)且|否则|\b(?:not|unless|or|and if)\b/i;
 // Require the *entire* action suffix to be understood. Never take only the
 // first predicate in "if X, and also Y, create ...".
-const confirmation = "(?:创建前)?先?(?:让我确认|征得我的同意|问我)";
-const action = new RegExp(`^(?:就|则|再|然后|并)?(?:请)?(?:帮我|给我|为我)?(?:创建|生成|添加|新增|建|加)(?:一?[个条项])?(?:法务)?(?:合同)?(?:复核|审查|审核)?(?:待办|任务|事项)(?:事项)?(?:[,，。；;]${confirmation})?[。.!！]?$`);
-const englishAction = /^(?:then )?(?:please )?(?:create|add|make) (?:a )?(?:legal )?(?:review )?(?:task|to-?do)[.!]?$/i;
+const create = "(?:请)?(?:帮我|给我|为我)?(?:创建|生成|添加|新增|建|加)";
+const action = new RegExp(`^(?:就|则|再|然后|最后|并且?)*${create}(?:一?[个条项])?(?:法务)?(?:合同)?(?:复核|审查|审核)?(?:待办|任务|事项)(?:事项)?$`);
+const englishAction = /^(?:then )?(?:please )?(?:create|add|make) (?:a )?(?:(?:legal|review|follow-?up) )*(?:task|to-?do)(?: for me)?$/i;
 const supportedAction = text => action.test(text.replace(/\s/g, "")) || englishAction.test(text.trim());
-// A trailing confirmation stays with the action it belongs to.
-const partBoundary = new RegExp(`[,，。；;](?!\\s*${confirmation}$)|\\band\\b`, "i");
+const partBoundary = new RegExp(`[,，。；;]|\\.\\s|\\b(?:and|then)\\b|(?=(?:并且?|再|然后)${create})`, "i");
+// The approval always comes before the write, so "等我确认" and "ask me first" ask for nothing more:
+// they are taken out before the request is read. With more words in them ("等我确认金额") they stay,
+// and so does the 不 of "不用问我": both are asked about.
+const confirmation = new RegExp([
+  `(?:并|且)?(?:(?:在?${create})?(?:之|以)?前)?(?:请|需要?|必须|要)?先?` +
+    "(?:问(?:一下|一声)?我(?:一下|一声)?|(?:让|给|由|经|在|等|待|征得|需要?|要)?我的?先?(?:确认|同意|批准|审批)(?:一下)?)(?:(?:之|以)?后)?" +
+    `(?:(?:[再才]${create})?(?=\\s*(?:[,，。；;.!！)）]|$))|[再才就]?(?=${create}))`,
+  "(?:\\b(?:and|but)\\s+)?\\b(?:please\\s+)?(?:ask me(?: first| before (?:creating|adding|you create|you add)(?: it| the task| the to-?do)?)" +
+    "|let me (?:confirm|approve)(?: it)?(?: first)?|(?:after|once) i (?:confirm|approve)(?: it)?" +
+    "|(?:with|after|wait for|get) my (?:approval|confirmation)(?: first)?)(?=\\s*(?:[,;.!)]|$))",
+].join("|"), "gi");
 // What a plain "compare, then create" request may say before the action. Text
 // left after removing these may be a condition in other words, so it is asked
 // about. The `ask` patterns cannot do this: they leave pieces of names behind.
@@ -172,7 +182,7 @@ const conditionFor = question => {
   // The same list holds before the condition: an earlier condition in other words is asked about, not dropped.
   if (parts.length !== 2 || conditionHint.test(parts[0]) ||
       parts[0].replace(clauseNames, "").replace(requestWords, "").replace(/\p{P}/gu, "")) return null;
-  const match = parts[1].trim().match(/^([^,，;；。]+?)(?:[,，;；]|(?=就|则))\s*(.+)$/);
+  const match = parts[1].trim().match(/^([^,，;；。]+?)(?:[,，;；]|(?=就|则|\bthen\b))[,，;；\s]*(.+)$/);
   if (!match || !supportedAction(match[2])) return null;
   const clause = match[1].trim();
   const days = clause.match(/^(?:这?(?:两份|两家|双方|两份供应商)?(?:合同|协议)?的?)?(?:解约|终止)?通知期(?:的)?(?:相差|差值|差距|差异)\s*(?:超过|大于|>)\s*(\d{1,4})\s*天$/)
@@ -185,11 +195,13 @@ const conditionFor = question => {
 export const detectContractTask = ({ question, signals, docIds }) => {
   const fields = Object.keys(clauses).filter(key => clauses[key].ask.test(question));
   const write = signals.actionCapabilityId === "task.create" || taskVerb.test(question);
-  const conditional = conditionalMarker.test(question) || conditionHint.test(question);
+  // Up to the last letter or digit: a closing mark says nothing.
+  const [request] = question.replace(confirmation, "，").match(/^.*[\p{L}\p{N}]/su) ?? [""];
+  const conditional = conditionalMarker.test(request) || conditionHint.test(request);
   const compare = signals.wantsCompareDocuments || /比较|对比|对照|相差|两份|两家|compare/i.test(question);
   const risk = signals.wantsRiskReview || /\brisks?\b|有(?:什么|哪些)坑/i.test(question);
   const unsupported = otherClause.test(question);
-  const parts = question.trim().replace(/[。.!！]$/, "").split(partBoundary);
+  const parts = request.split(partBoundary);
   const directAction = parts.pop();
   // "if", "more", "两个" are everyday words: a to-do that names no clause and
   // no contract is an ordinary to-do, whatever else it says. Whole words only:
@@ -211,11 +223,14 @@ export const detectContractTask = ({ question, signals, docIds }) => {
         /双方|两边|之间|\b(?:both|across|between)\b/i.test(question))) {
     return null;
   }
-  const condition = write && conditional ? conditionFor(question) : null;
+  const condition = write && conditional ? conditionFor(request) : null;
   const unknown = parts.join(" ").replace(clauseNames, "").replace(requestWords, "");
   const ambiguous = write && (!fields.length || negated.test(question) || unsupported ||
     (conditional ? !condition : !(supportedAction(directAction) && !unknown)));
-  return { language: /\p{Script=Han}/u.test(question) ? "zh" : "en", fields, risk, write, condition, ambiguous };
+  // An English request may name a Chinese file. "对比甲.pdf和乙.pdf" without its names has no letter left: Chinese.
+  const words = question.replace(/(?<!\S)\S+\.(?:pdf|docx|pptx|xlsx)\b/gi, "");
+  const language = /\p{Script=Han}/u.test(words) || !/[a-z]/i.test(words) ? "zh" : "en";
+  return { language, fields, risk, write, condition, ambiguous };
 };
 
 export const contractTaskClarification = (spec, docIds) => {
