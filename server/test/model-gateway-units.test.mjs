@@ -17,6 +17,9 @@ import { createSharedRedisClient } from "../rag/shared-state.js";
 const ALICE = { userId: "alice", workspaceId: "ws-a" };
 const BOB = { userId: "bob", workspaceId: "ws-b" };
 const MINUTE = 60_000;
+// For calls that must fall into the same minute window: on the real clock a
+// minute can end between two of them.
+const fixedNow = () => 10 * MINUTE;
 
 test("quota keys follow the workspace, fall back to the user, and exempt system calls", () => {
   assert.equal(getQuotaTenantKey(ALICE), "workspace:ws-a");
@@ -108,7 +111,7 @@ test("quotas off admit everything, and a failing Redis falls back to this proces
       throw new Error("Connection is closed.");
     },
   };
-  const quotas = createModelGatewayQuotas({ limits: { requestsPerMinute: 1 }, redis: failing });
+  const quotas = createModelGatewayQuotas({ limits: { requestsPerMinute: 1 }, now: fixedNow, redis: failing });
 
   assert.equal((await quotas.admit(ALICE)).ok, true);
   assert.equal((await quotas.admit(ALICE)).quota, "requests_per_minute");
@@ -141,7 +144,7 @@ test(
     );
 
     const [first, second] = clients.map((redis) =>
-      createModelGatewayQuotas({ limits: { requestsPerMinute: 3, tokensPerMinute: 25 }, redis })
+      createModelGatewayQuotas({ limits: { requestsPerMinute: 3, tokensPerMinute: 25 }, now: fixedNow, redis })
     );
 
     assert.equal((await first.admit(ALICE)).ok, true);

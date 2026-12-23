@@ -313,7 +313,7 @@ test("quality gate workflow preserves diagnostics after an eval failure", async 
   assert.match(workflow, /if-no-files-found:\s*error/);
 });
 
-test("quality gate workflow backs the current profile and the integration suite with pgvector", async () => {
+test("quality gate workflow backs the current profile and the integration suites with pgvector and Redis", async () => {
   const workflow = await readFile(workflowPath, "utf8");
   const serverTestsJob = workflow.match(
     /\n  server-tests:\n([\s\S]*?)(?=\n  [a-zA-Z0-9_-]+:\n|$)/
@@ -334,6 +334,11 @@ test("quality gate workflow backs the current profile and the integration suite 
     /PGVECTOR_TEST_DATABASE_URL:\s*postgresql:\/\/postgres:postgres@127\.0\.0\.1:5432\/agentai_test/
   );
   assert.doesNotMatch(serverTestsJob, /\n\s*POSTGRES_DATABASE_URL:/);
+
+  // The shared-state tests are skipped without a real Redis, also passed under
+  // a name of its own.
+  assert.match(serverTestsJob, /\n      redis:\n        image: redis:7-alpine\n        ports:\n          - 6379:6379\n/);
+  assert.match(serverTestsJob, /\n      REDIS_TEST_URL: redis:\/\/127\.0\.0\.1:6379\n/);
 
   // The current quality profile is the PR-time proof that pgvector + hybrid +
   // RRF actually ran; quality:current rejects reports that say otherwise.
