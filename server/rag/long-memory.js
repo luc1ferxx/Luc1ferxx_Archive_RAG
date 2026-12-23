@@ -13,7 +13,7 @@ import {
   resetLongMemoryPostgresPool,
 } from "./postgres.js";
 import { createPostgresTenantRecordMethods } from "./tenant-records.js";
-import { extractMeaningfulTokens, normalizeWhitespace } from "./text-utils.js";
+import { extractMatchTerms, normalizeWhitespace } from "./text-utils.js";
 
 const TABLE_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const DEFAULT_LIST_LIMIT = 50;
@@ -802,7 +802,7 @@ const scoreMemory = (memory, queryTerms) => {
   }
 
   const memoryTerms = new Set(
-    extractMeaningfulTokens(`${memory.text} ${memory.memoryValue ?? ""}`)
+    extractMatchTerms(`${memory.text} ${memory.memoryValue ?? ""}`)
   );
   let overlapCount = 0;
 
@@ -960,7 +960,7 @@ export const getLongMemoryContext = async ({ accessScope = null, userId, query }
     userId: normalizedUserId,
     limit: DEFAULT_LIST_LIMIT,
   });
-  const queryTerms = new Set(extractMeaningfulTokens(query));
+  const queryTerms = new Set(extractMatchTerms(query));
   const rankedMemories = memories
     .map((memory, index) => ({
       memory,

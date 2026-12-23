@@ -802,7 +802,8 @@ export const completeTextWithMetadata = async (prompt, options = {}) => {
       ? { temperature: options.temperature }
       : {};
   // Likewise an output limit (RAG_ANSWER_MAX_TOKENS on the document answer
-  // calls): a positive whole number of tokens, else the request carries none.
+  // calls and the question rewrites): a positive whole number of tokens, else
+  // the request carries none.
   const maxTokensOption =
     Number.isSafeInteger(options.maxTokens) && options.maxTokens > 0 ? { maxTokens: options.maxTokens } : {};
   // `onFinishReason` hears the finish reason of the reply this call returns

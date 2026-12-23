@@ -12,7 +12,7 @@ import { serializeError } from "../lib/error-text.js";
 import { AGENT_INTENT_IDS } from "./agent-intent-planner.js";
 import { SKILL_CHAIN_MODE } from "./agent-planner.js";
 import { CUSTOM_SKILL_IDS } from "./skills/registry.js";
-import { extractMeaningfulTokens, normalizeWhitespace } from "./text-utils.js";
+import { extractMatchTerms, normalizeWhitespace } from "./text-utils.js";
 
 export const AGENT_EXPERIENCE_MEMORY_CATEGORY = "agent_experience";
 
@@ -302,16 +302,7 @@ const getAgentModeIntentId = ({ agentMode, skillChain = [] } = {}) => {
   return "";
 };
 
-// The tokenizer gives one token per Han character, so two unrelated Chinese
-// questions share two terms as soon as both say 这份. Overlapping pairs of
-// characters stand for words here.
-const getQuestionTerms = (question = "") =>
-  (question.match(/\p{Script=Han}+|\P{Script=Han}+/gu) ?? []).flatMap((run) => {
-    const pairs = [...run.matchAll(/(?=(\p{Script=Han}{2}))/gu)].map(([, pair]) => pair);
-    return pairs.length > 0 ? pairs : extractMeaningfulTokens(run);
-  });
-
-const getQuestionSignatureTerms = (question) => getQuestionTerms(question).slice(0, 10);
+const getQuestionSignatureTerms = (question) => extractMatchTerms(question).slice(0, 10);
 
 // Keys also serve as ids in the memory store. Do not expose question terms
 // through them, or merge workspaces whose ids differ only in case.
@@ -1139,7 +1130,7 @@ export const getAgentExperienceMemoryContext = async ({
         workspaceId,
       })
     : [];
-  const queryTerms = new Set(getQuestionTerms(question));
+  const queryTerms = new Set(extractMatchTerms(question));
   const scoped = records.map(normalizeExperienceRecord)
     .filter((item) => item.userId === effectiveUserId && item.workspaceId === workspaceId);
   const ranked = rankExperience(scoped, queryTerms, Date.now());
