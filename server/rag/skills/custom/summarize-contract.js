@@ -2,6 +2,7 @@ import { normalizeTrimmedText as normalizeText } from "../../../lib/normalize-te
 import {
   CUSTOM_RAG_SKILL_CONTRACT,
   buildPriorFindingsSection,
+  buildSelectedDocumentsSection,
   executeCustomRag,
 } from "./custom-skill-contract.js";
 
@@ -20,16 +21,12 @@ const getSelectedDocuments = ({ ragService, docIds = [], accessScope }) => {
 };
 
 const buildSummaryQuestion = ({ question, documents = [], priorFindings }) => {
-  const documentList = documents
-    .map((document) => `- ${document.fileName ?? document.docId}`)
-    .join("\n");
-
   return [
     "Create a concise citation-backed contract summary from the selected documents.",
     "Use only document evidence. Do not infer missing terms.",
     "Cover Parties, Key Terms, Obligations, Deadlines, Risks, and Unknowns when supported by citations.",
     "Every evidence-backed bullet must include source citations. If a section is not specified, say it is not specified.",
-    documentList ? `Selected documents:\n${documentList}` : "",
+    buildSelectedDocumentsSection(documents),
     buildPriorFindingsSection(priorFindings),
     `Original request: ${normalizeText(question)}`,
   ]
