@@ -17,13 +17,15 @@ const zhFigure = String.raw`${noDate}(?:${zhNumeral}{0,8}\(?(\d{1,4})\)?|${zhNum
 // The breach is a condition before the verb ("If Supplier fails to …, Customer may terminate", "the non-breaching
 // party", 逾期付款的), or stands between the verb and the figure, or follows the notice ("30 days' notice of a breach").
 // "Without prejudice to its other remedies" and a "Remedies" heading state no condition.
-const cause = String.raw`\b(?:breach|cure|remed|default|fail|violat|infring|delinquen|arrears|insolven|bankrupt|non-?(?:pay|compl)|(?:do(?:es)?|is|are|has|have) not (?:been )?(?:pay|paid|comply|perform)\b)`;
-const zhCause = "守约方|逾期|催告|拖欠|欠(?:款|费|付)(?:的|时|超过|达)|破产|不(?:履行|付款|符|支付(?!违约|赔|补))|(?<!不)违反|未(?:能|按|及时|履行|支付|改正|纠正)|违约(?:的|后|时|情形|行为)";
-const onCause = String.raw`(?:${zhCause}|\b(?:(?:non-?)?(?:breach|default)ing\b|(?:if|when|where|should|once|after|upon|following|(?<!except )in (?:the )?(?:event|case))\b[^。.;；]{0,80}${cause}))`;
-const boilerplate = String.raw`(?<!\bwithout (?:prejudice|limiting|affecting)\b[^,。.;；]{0,80})`;
+const cause = String.raw`\b(?:breach|cure|remed|default|fail|violat|infring(?!ing (?:cop(?:y|ies)|materials?|products?|items?|content|goods)\b)|delinquen|(?:is|are|falls?|remains?) in(?:to)? arrears|insolven|bankrupt|for (?:good |just )?cause\b|non-?(?:pay|compl)|(?:do(?:es)?|is|are|has|have) not (?:been )?(?:pay|paid|comply|perform)\b)`;
+const zhCause = "(?<!(?<![解扣免清删消])除[^，,。；]{0,40})(?:(?:下列|以下|如下)(?:任一|任何)?情[形况]|守约方|逾期|催告|拖欠|(?<!清|偿|还|付|部|无|没有|所有)欠(?:(?:款|费)(?:的|时|超过|达)|付)|破产|不(?:履行|付款(?!项)|符|(?:(?!支付(?:任何|额外|经济|利息|违约|赔|补))|(?=[^，,。；]{0,22}的[，,]))支付)|(?<!不)违反|未(?:能|按|及时|履行|支付|结清|付清|偿还|清偿|缴[纳付清]|改正|纠正)|违约(?:的|后|时|情形|行为))";
+const onCause = String.raw`(?:${zhCause}|\b(?:(?:non-?)?(?:breach|default)ing\b|(?:if|when|where|should|once|after|upon|following|(?<!except |than )in (?:the )?(?:event|case))\b[^。.;；]{0,80}${cause}))`;
+const boilerplate = String.raw`(?<!\b(?:without (?:prejudice|limiting|affecting)|other than)\b[^,。.;；]{0,80})`;
+// How far a condition reaches: to the end of its sentence, or to a right both sides also have ("…，双方也可提前60日…").
+const reach = "(?:(?!(?:任[何一意]一?方|双方)[也亦]可|除此之外)[^。.;；]){0,130}";
 // 120: "…, in whole or in part, for any reason or for no reason, at its sole discretion, upon" is 107.
 // The lookbehinds stand behind the word they depend on: tried at every character, they held the event loop for 0.5 s on a page of 终止.
-const termination = String.raw`(?:\bterminat(?:e|ion)|解约|解除|终止)(?<!${onCause}[^。.;；]{0,130})(?:(?!(?=${cause})${boilerplate})[^。.;；\d]){0,120}`;
+const termination = String.raw`(?:\bterminat(?:e|ion)|解约|解除|终止)(?<!${onCause}${reach})(?:(?!(?=${cause})${boilerplate})[^。.;；\d]){0,120}`;
 const pattern = source => new RegExp(source, "gi");
 
 // A bounded vocabulary for comparable *units*. An amount in dollars is not a
@@ -37,10 +39,10 @@ const clauses = {
     extract: [
       // The figure is optional here: "upon twenty days' written notice" is seen, "on the day notice is received" is no period.
       // "…notice of a material breach" is a cure period again; "…notice, or at once if …" and "… even if …" are not.
-      pattern(String.raw`${termination}(?:\(?(\d{1,4})\)?${inWords}\s*|(?!(?:\w+\s)?day\s))${enDays}(?:['’]s?)?\s+(?:(?:prior|advance|written)\s+)*notice(?!(?:(?!\b(?:or|without|even|whether|except)\b)[^.;]){0,120}${cause})`),
+      pattern(String.raw`${termination}(?:\(?(\d{1,4})\)?${inWords}\s*|(?!(?:\w+\s)?day\s))${enDays}(?:['’]s?)?\s+(?:(?:prior|advance|written)\s+)*notice(?!(?: to (?:(?!\bor\b)[^,.;]){0,40})?,? (?:if|where|when|in the event|in case)\b[^.;]{0,160}${cause})(?!(?:(?!\b(?:or|without|even|whether|except|and immediately (?:if|upon|in|where|when)|and may|and shall pay|and such termination shall not)\b|\((?:b|c|ii|iii|2|3)\))[^.;]){0,120}${cause})`),
       pattern(String.raw`${termination}${zhFigure}\s*${zhDays}(?:前)?(?:以?书面(?:形式)?)?通知`),
       pattern(String.raw`(?:termination notice(?: period)?|解约通知期|终止通知期|通知期限?)\s*(?:is|shall be|为|[:：]|of)?\s*${figure}\s*(?:${enDays}\b|${zhDays})`),
-      pattern(String.raw`提前(?<!${onCause}[^。.;；]{0,130})\s*${zhFigure}\s*${zhDays}(?:以?书面(?:形式)?)?通知[^。；]{0,18}(?:解约|解除|终止)`),
+      pattern(String.raw`提前(?<!${onCause}${reach})\s*${zhFigure}\s*${zhDays}(?:以?书面(?:形式)?)?通知[^。；]{0,18}(?:解约|解除|终止)`),
     ],
     review: "核对最早通知截止日，避免错过解约窗口",
   },
