@@ -38,8 +38,11 @@ const buildAgentRunActionAnswer = (currentAnswer = {}, result = {}) => {
   }
 
   // A decision may return only the run. Both projections must then replace
-  // the plan that was waiting for approval on the original turn.
+  // the plan that was waiting for approval on the original turn, and so must
+  // the answer, which is the plan's goals in every state: the comparison
+  // stays, the to-do's line says how it ended.
   const plan = run?.result?.agentTaskPlan;
+  const planAnswer = plan?.goals?.map((goal) => goal.summary).join("\n");
 
   return {
     ...nextAnswer,
@@ -47,6 +50,7 @@ const buildAgentRunActionAnswer = (currentAnswer = {}, result = {}) => {
       agentTaskPlan: plan,
       agentObservability: { ...nextAnswer.agentObservability, taskPlan: plan },
     }),
+    ...(planAnswer && { agentAnswer: planAnswer, ragAnswer: planAnswer }),
     agentRunRecovery: run?.recovery ?? nextAnswer.agentRunRecovery,
     agentRunStatus: run?.status ?? nextAnswer.agentRunStatus,
     agentRunSteps: run?.steps ?? nextAnswer.agentRunSteps,
@@ -128,8 +132,10 @@ export const useAgentRunActions = ({
         updateTurnByRunId(runId, (currentTurn) => ({
           ...currentTurn,
           answer: {
-            ...buildAgentRunActionAnswer(currentTurn.answer, { run: result?.run }),
-            agentAnswer: t("app.approvalDeniedAnswer"),
+            ...buildAgentRunActionAnswer(
+              { ...currentTurn.answer, agentAnswer: t("app.approvalDeniedAnswer") },
+              { run: result?.run }
+            ),
             agentRunSteps: result?.run?.steps ?? [],
             approvalGates: result?.run?.approvalGates ?? [],
             clarification: {
@@ -151,9 +157,12 @@ export const useAgentRunActions = ({
             ? answer
             : {
                 ...answer,
-                agentAnswer: t("app.approvalNotCompletedAnswer", {
-                  reason: backendMessage,
-                }),
+                agentAnswer: [
+                  run.result?.agentTaskPlan && answer.agentAnswer,
+                  t("app.approvalNotCompletedAnswer", { reason: backendMessage }),
+                ]
+                  .filter(Boolean)
+                  .join("\n"),
                 clarification: { ...(answer.clarification ?? {}), needed: false },
               }
         );

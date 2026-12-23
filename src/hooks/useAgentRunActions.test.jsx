@@ -175,17 +175,25 @@ describe("useAgentRunActions capability approval binding", () => {
     expect(messageInfo).toHaveBeenCalledWith("app.approvalDenied");
   });
 
-  it("replaces both plan snapshots on a run-only denial", async () => {
-    const pending = { goals: [{ id: "task", status: "waiting_for_user" }] };
-    const skipped = { goals: [{ id: "task", status: "skipped" }] };
+  it("replaces both plan snapshots on a run-only denial, and keeps the comparison", async () => {
+    const plan = (status, summary) => ({
+      goals: [
+        { id: "compare", status: "completed", summary: "a.pdf 30 days, b.pdf 90 days." },
+        { id: "task", status, summary },
+      ],
+    });
+    const pending = plan("waiting_for_user", "Not created yet.");
+    const skipped = plan("skipped", "Denied.");
     const gate = { approvalObjectHash: APPROVAL_OBJECT_HASH, id: "task-gate" };
     requestAgentRunActionMock.mockResolvedValue({
       run: { result: { agentTaskPlan: skipped }, status: "completed", steps: [] },
     });
     const { result } = renderWithSession({
+      agentAnswer: "a.pdf 30 days, b.pdf 90 days.\nNot created yet.",
       agentRunId: "run-1",
       agentTaskPlan: pending,
       agentObservability: { taskPlan: pending, budget: { used: {} } },
+      ragAnswer: "a.pdf 30 days, b.pdf 90 days.\nNot created yet.",
     });
     await act(async () => {
       await result.current.actions.handleAgentApprovalAction({ action: "deny", gate, turnIndex: 0 });
@@ -193,6 +201,8 @@ describe("useAgentRunActions capability approval binding", () => {
     const answer = result.current.session.currentTurn.answer;
     expect(answer.agentTaskPlan).toEqual(skipped);
     expect(answer.agentObservability).toEqual({ taskPlan: skipped, budget: { used: {} } });
+    expect(answer.agentAnswer).toBe("a.pdf 30 days, b.pdf 90 days.\nDenied.");
+    expect(answer.ragAnswer).toBe(answer.agentAnswer);
   });
 
   it.each(["approve", "deny"])(
@@ -489,6 +499,36 @@ describe("useAgentRunActions after a decision fails", () => {
     expect(screen.queryByText("Approve Web Search?")).toBeNull();
     expect(result.current.session.conversation[0].answer.agentAnswer).toBe(
       "app.approvalNotCompletedAnswer"
+    );
+  });
+
+  it("keeps a contract task's comparison beside the reason its to-do failed", async () => {
+    requestAgentRunActionMock.mockRejectedValue({
+      response: { data: { error: "Storage failed." }, status: 500 },
+    });
+    fetchAgentRunMock.mockResolvedValue({
+      result: {
+        agentTaskPlan: {
+          goals: [{ summary: "a.pdf 30 days, b.pdf 90 days." }, { summary: "Creating the task failed." }],
+        },
+        answer: "",
+      },
+      runId: "run-1",
+      status: "failed",
+      steps: [],
+    });
+    const { result } = renderWithPendingGate();
+
+    await act(async () => {
+      await result.current.actions.handleAgentApprovalAction({
+        action: "approve",
+        gate: PENDING_GATE,
+        turnIndex: 0,
+      });
+    });
+
+    expect(result.current.session.conversation[0].answer.agentAnswer).toBe(
+      "a.pdf 30 days, b.pdf 90 days.\nCreating the task failed.\napp.approvalNotCompletedAnswer"
     );
   });
 
