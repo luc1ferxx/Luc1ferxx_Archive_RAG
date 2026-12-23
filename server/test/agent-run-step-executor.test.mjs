@@ -386,8 +386,8 @@ test("agent run steps persist trace input, output, and failure reason", () => {
 test("a lease lost during an approved capability call fences its settlement and prevents re-dispatch", async () => {
   let time = 0;
   const agentRunStore = createInMemoryAgentRunStore({ leaseClock: () => time });
-  const first = createAgentRunService({ agentRunStore, executionLeases: true });
-  const second = createAgentRunService({ agentRunStore, executionLeases: true });
+  const first = createAgentRunService({ agentRunStore });
+  const second = createAgentRunService({ agentRunStore });
   const { gate, executionInput } = await createPendingApprovalRun(first);
   const target = { accessScope, runId: "run-approval" };
   const command = {
@@ -435,8 +435,8 @@ test("a lease lost during an approved capability call fences its settlement and 
 test("an approval interrupted after a restart marked its waiting run is handed to an operator again", async () => {
   let time = 0;
   const agentRunStore = createInMemoryAgentRunStore({ leaseClock: () => time });
-  const first = createAgentRunService({ agentRunStore, executionLeases: true });
-  const second = createAgentRunService({ agentRunStore, executionLeases: true });
+  const first = createAgentRunService({ agentRunStore });
+  const second = createAgentRunService({ agentRunStore });
   const recovery = createAgentRunRecoveryService({
     agentRunService: second, recordRecoveryTrace: () => {},
   });
@@ -609,6 +609,62 @@ test("an approved capability step's summary says how the call ended", async () =
 
   assert.equal(upstream.step.error.message, "Capability execution failed.");
   assert.equal(upstream.step.summary, "Capability call failed: Capability execution failed.");
+});
+
+test("a retried step's summary says how the retry ended", async () => {
+  // It is queued as "Retry queued for ..."; once it has run, that no longer
+  // holds. The capability step above has a summary of its own.
+  const retry = async ({ chat, label, type }) => {
+    const agentRunService = createAgentRunService({
+      agentRunStore: createInMemoryAgentRunStore(),
+    });
+    const runId = "run-retry-summary";
+
+    await createCompletedRunWithSteps(agentRunService, {
+      runId,
+      steps: [{
+        id: "step",
+        input: { docIds: ["doc-1"], question: "Who approves?" },
+        label,
+        status: "failed",
+        type,
+      }],
+    });
+    await createAgentRunStepExecutor({
+      agentRunService,
+      executeDocumentRagStep: createDocumentRagStepExecutor({ ragService: { chat } }),
+      executeResearchQuestionStep: createResearchQuestionStepExecutor({ ragService: { chat } }),
+    })
+      .retryStep({ accessScope, runId, stepId: "step" })
+      .catch(() => null);
+
+    const { steps } = await agentRunService.getRun({ accessScope, runId });
+    const { status, summary } = steps.find((step) => step.retryOfStepId === "step");
+
+    return { status, summary };
+  };
+  const excerpt = "The policy requires manager approval.";
+  const answers = async () => ({
+    citations: [{ docId: "doc-1", excerpt, rank: 1 }],
+    text: `${excerpt} [Source 1]`,
+  });
+  const throws = async () => {
+    throw new Error("The model backend is down.");
+  };
+
+  for (const [type, label] of [
+    ["document_rag", "Document RAG"],
+    ["research_question", "Research Question"],
+  ]) {
+    assert.deepEqual(await retry({ chat: answers, label, type }), {
+      status: "completed",
+      summary: `${label} completed.`,
+    });
+    assert.deepEqual(await retry({ chat: throws, label, type }), {
+      status: "failed",
+      summary: `${label} failed.`,
+    });
+  }
 });
 
 test("agent run step executor has no resume: an interrupted step is never run on its own", () => {
@@ -2136,7 +2192,6 @@ test("a recovery mark does not fence a gate approved after its graph settled", a
   ]) {
     const agentRunService = createAgentRunService({
       agentRunStore: createInMemoryAgentRunStore(),
-      executionLeases: true,
     });
     let calls = 0;
     const executor = createAgentRunStepExecutor({

@@ -264,10 +264,11 @@ const buildTopicLabel = ({ query, language, anchorGroups }) => {
 
   const topicTerms = uniq(
     extractMeaningfulTokens(query).filter((term) => !TOPIC_STOP_TERMS.has(term))
-  ).slice(0, language === "zh" ? 8 : 4);
+  ).slice(0, 4);
 
-  if (topicTerms.length > 0) {
-    return language === "zh" ? topicTerms.join("") : topicTerms.join(" ");
+  // A Chinese term is one character: a list of them, each once, is no phrase.
+  if (language !== "zh" && topicTerms.length > 0) {
+    return topicTerms.join(" ");
   }
 
   return query.trim().replace(/[?？。!！]+$/g, "").slice(0, 48);
@@ -673,8 +674,9 @@ const buildSupplementalQuery = ({ evaluation, topicLabel, language }) => {
   return topicLabel;
 };
 
-const buildSupplementalQueries = ({ missingEvaluations, topicLabel, language }) => {
-  const seenQueries = new Set();
+const buildSupplementalQueries = ({ missingEvaluations, query, topicLabel, language }) => {
+  // The question itself was searched already.
+  const seenQueries = new Set([normalizeSearchText(query)]);
 
   return missingEvaluations
     .slice(0, 3)
@@ -705,7 +707,8 @@ const buildSummary = ({
   missingEvaluations,
   language,
 }) => {
-  const missingLabels = missingEvaluations.map((evaluation) => evaluation.label);
+  const missingLabels = missingEvaluations.map((evaluation) => evaluation.label)
+    .filter((label) => label !== topicLabel);
   const missingLabelText = joinLabels(missingLabels, language);
 
   if (language === "zh") {
@@ -787,6 +790,7 @@ export const planQaEvidenceGap = ({
     query.trim();
   const supplementalQueries = buildSupplementalQueries({
     missingEvaluations,
+    query,
     topicLabel,
     language,
   });

@@ -248,6 +248,7 @@ import os from "node:os";
 import path from "node:path";
 import { monitorEventLoopDelay, performance } from "node:perf_hooks";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { buildFakeChatAnswer, hashEmbedding } from "../demo/fake-model.js";
 import { buildIngestDocuments, buildTextPdf } from "./load-bench-pdf.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1754,116 +1755,6 @@ export const buildSeedPdf = (doc) =>
     }),
     title: doc.fileName,
   });
-
-// FNV-1a, so a token always lands in the same bucket.
-const hashToken = (token) => {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < token.length; index += 1) {
-    hash ^= token.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash;
-};
-
-/**
- * Deterministic hashed term-frequency embedding, L2-normalized: shared words
- * give related texts a positive cosine, so retrieval is meaningful without a
- * model. Plumbing only; it says nothing about embedding quality.
- */
-export const hashEmbedding = (text, dimensions) => {
-  const vector = new Array(dimensions).fill(0);
-  const tokens = String(text ?? "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-
-  for (const token of tokens) {
-    const hash = hashToken(token);
-    vector[hash % dimensions] += hash & 0x80000000 ? -1 : 1;
-  }
-
-  const norm = Math.sqrt(vector.reduce((sum, value) => sum + value * value, 0));
-
-  if (norm === 0) {
-    vector[0] = 1;
-    return vector;
-  }
-
-  return vector.map((value) => value / norm);
-};
-
-const messageText = (message) =>
-  typeof message?.content === "string"
-    ? message.content
-    : Array.isArray(message?.content)
-      ? message.content.map((part) => part?.text ?? "").join("\n")
-      : "";
-
-const QUESTION_STOPWORDS = new Set([
-  "a", "an", "and", "are", "does", "do", "for", "how", "in", "is", "it", "of", "on", "the", "to", "what",
-  "when", "where", "which", "who",
-]);
-
-const wordsOf = (text) => String(text ?? "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-
-/**
- * The evidence blocks of an answer prompt, in source order. A block runs from
- * its "Evidence:" line to the next "Source N" header, the prompt's closing
- * "Grounded Answer:" / "Write the answer" line, or the end; blank lines inside
- * it are the chunker's paragraph breaks, not its end.
- */
-const readPromptSources = (prompt) => {
-  const sources = [];
-  const pattern =
-    /(?:^|\n)Source (\d+)\n(?:[^\n]*\n)*?Evidence:\n([\s\S]*?)(?=\n\s*\nSource \d+\n|\n\s*\n(?:Grounded Answer:|Write the answer)|$)/g;
-
-  for (const match of prompt.matchAll(pattern)) {
-    sources.push({ evidence: match[2].replace(/\s+/g, " ").trim(), label: Number(match[1]) });
-  }
-
-  return sources;
-};
-
-/**
- * The fake model's reply: the evidence sentence that shares the most content
- * words with the question (the "User Question:" block of the answer prompt),
- * cited as [Source k] of the source it came from; ties go to the lower source
- * and the earlier sentence. Heading-like sentences ("... handbook, section
- * 1.", "... operating manual, part 2.") only win when nothing else matches,
- * and without a question the first other sentence of Source 1 is the answer.
- * So the answer is a short grounded sentence the claim check accepts, and it
- * names the page's fact even when that page was not retrieved first. Without
- * any Source block (planner prompts and the like) it returns a fixed
- * sentence, or "{}" when the request asked for JSON.
- */
-export const buildFakeChatAnswer = ({ messages = [], response_format: responseFormat } = {}) => {
-  const prompt = messages.map(messageText).join("\n\n");
-  const sources = readPromptSources(prompt);
-
-  if (sources.length > 0) {
-    const question = prompt.match(/(?:^|\n)(?:User )?Question:[ \t]*\n?([^\n]+)/)?.[1] ?? "";
-    const questionWords = new Set(wordsOf(question).filter((word) => !QUESTION_STOPWORDS.has(word)));
-    const isHeading = (sentence) => /(?:handbook, section|operating manual, part) \d+\.$/i.test(sentence);
-    let best = null;
-
-    for (const source of sources) {
-      const sentences = (source.evidence.match(/[^.!?]+[.!?]/g) ?? [source.evidence]).map((sentence) => sentence.trim());
-
-      for (const sentence of sentences) {
-        if (!sentence) continue;
-        const words = new Set(wordsOf(sentence));
-        const overlap = [...questionWords].filter((word) => words.has(word)).length;
-        const score = overlap * 2 + (isHeading(sentence) ? 0 : 1);
-        if (!best || score > best.score) best = { label: source.label, score, sentence };
-      }
-    }
-
-    return `${best.sentence.slice(0, 400)} [Source ${best.label}]`;
-  }
-
-  if (responseFormat && responseFormat.type && responseFormat.type !== "text") {
-    return "{}";
-  }
-
-  return "The provided documents do not contain enough information to answer.";
-};
 
 /**
  * A zero-latency fake replies in the same tick it reads the request body, so
@@ -5331,11 +5222,19 @@ export const readWorktreeState = async ({ cwd = serverDirectory } = {}) => {
 };
 
 /**
- * sha256 of this harness file as it is on disk when the run starts: which
- * harness revision wrote a report, whatever else in the worktree changed.
+ * sha256 of this harness file and of the fake model it serves, as they are on
+ * disk when the run starts: which harness revision wrote a report, whatever
+ * else in the worktree changed.
  */
-export const readHarnessSha256 = async (filePath = __filename) =>
-  createHash("sha256").update(await readFile(filePath)).digest("hex");
+export const readHarnessSha256 = async () => {
+  const hash = createHash("sha256");
+
+  for (const file of [__filename, fileURLToPath(new URL("../demo/fake-model.js", import.meta.url))]) {
+    hash.update(await readFile(file));
+  }
+
+  return hash.digest("hex");
+};
 
 const readSysctl = (name) => {
   try {
@@ -5928,7 +5827,7 @@ export const formatLoadTestMarkdown = (report) => {
           `| Changed files | ${changedFiles.slice(0, 30).join(", ")}${changedCount > 30 ? `, ... (${changedCount - 30} more in the JSON report)` : ""} |`,
         ]
       : []),
-    ...(config.harnessSha256 ? [`| Harness sha256 | ${config.harnessSha256.slice(0, 16)} (evaluation/run-api-load-bench.mjs as run) |`] : []),
+    ...(config.harnessSha256 ? [`| Harness sha256 | ${config.harnessSha256.slice(0, 16)} (evaluation/run-api-load-bench.mjs and demo/fake-model.js as run) |`] : []),
     `| Node | ${cell(config.nodeVersion)} |`,
     `| Host | ${cell(config.platform)}, ${cell(config.cpuCount)} CPUs (${cell(config.cpuModel)}${topology ? `; core tiers ${topology}` : ""}), ${cell(config.totalMemoryGb)} GB RAM |`,
     `| Storage modes | ${config.storage.join(", ")} |`,

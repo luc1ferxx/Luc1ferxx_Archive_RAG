@@ -9,7 +9,7 @@ import test, { after } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { buildTextPdf } from "../evaluation/load-bench-pdf.mjs";
-import { buildFakeChatAnswer, hashEmbedding } from "../evaluation/run-api-load-bench.mjs";
+import { buildFakeChatAnswer, hashEmbedding } from "../demo/fake-model.js";
 import { generateServiceKeyPair } from "../rag/service-identity-keys.js";
 import { signServiceToken } from "../rag/service-identity.js";
 

@@ -245,6 +245,14 @@ describe("LONG_MEMORY_SCOPE=user (default)", () => {
     assert.equal(resolveLongMemoryWorkspace(IN_ACME), null);
   });
 
+  test("a Chinese note comes with a question that shares a word with it, not with one that shares a character", async () => {
+    await store.remember({ category: "note", text: "合同模板放在法务部的共享盘", userId: "ann" });
+
+    for (const [question, count] of [["合同模板在哪里？", 1], ["年费的上限是多少？", 0]]) {
+      assert.equal((await contextFor(IN_ACME, question)).memories.length, count, question);
+    }
+  });
+
   test("a tenant erase reaches long memory through every selector (a workspace one finds the rows that carry it)", () => {
     for (const selector of [
       { workspaceId: "client-acme" },

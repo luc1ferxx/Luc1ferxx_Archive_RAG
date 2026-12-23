@@ -111,12 +111,14 @@ const replayRealChoices = async () => {
     const { planner } = await runWithRunUsage(usage, () => createAgentIntentPlanResult({
       question, docIds, candidates, plannerAdapter: llmIntentPlannerAdapter,
     }));
+    // Holds the calls that succeeded only: without one, the usage is unknown.
+    const events = getCapturedRunUsageEvents(usage);
     const fallback = planner.fallback;
     const selected = planner.selectedIntentId;
     rows.push({
       id, expected, candidates: planner.candidateIntentIds, selected, fallback,
       modelCorrect: !fallback && selected === expected,
-      ...measureUsage(getCapturedRunUsageEvents(usage), true),
+      ...measureUsage(events, events.length > 0),
     });
   }
   return {

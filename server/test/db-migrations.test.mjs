@@ -268,6 +268,28 @@ test("PostgreSQL migrator rolls back failed migration files and can be retried",
   );
 });
 
+test("a rollback or unlock that throws replaces neither the migration's error nor its result", async () => {
+  const run = (migrationFails) =>
+    createPostgresMigrator({
+      getTableNames: tableNames,
+      isPostgresConfigured: () => true,
+      migrationsDirectory: "/fake/migrations",
+      readFile: async () => "SELECT * FROM __DOCUMENTS_TABLE__;",
+      readdir: async () => ["001_one.sql"],
+      withPostgresClient: (callback) =>
+        callback({
+          query: async (sql) => {
+            if (/ROLLBACK|pg_advisory_unlock/.test(sql)) throw new Error("connection dropped");
+            if (migrationFails && sql.includes("rag_documents")) throw new Error("migration failed");
+            return { rows: [] };
+          },
+        }),
+    }).run();
+
+  await assert.rejects(run(true), /migration failed/);
+  assert.deepEqual((await run(false)).appliedMigrations, ["001_one.sql"]);
+});
+
 test("replicas started together apply each migration once; callers in one process share one run", async () => {
   const applied = new Set();
   const migrations = [];

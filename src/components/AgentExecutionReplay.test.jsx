@@ -3,7 +3,9 @@ import { vi } from "vitest";
 import { createTranslator } from "../archiveI18n";
 import { fetchAgentRun, fetchAgentRuns } from "../archiveApi";
 import AgentRunCenter from "./AgentRunCenter";
+import { getReplayModel } from "./agentReplayModel";
 import RenderQA from "./RenderQA";
+import { formatStepLabel } from "./workbenchFormatters";
 
 vi.mock("../archiveApi", () => ({ fetchAgentRun: vi.fn(), fetchAgentRuns: vi.fn() }));
 
@@ -75,6 +77,7 @@ const plan = {
 const gate = {
   id: "gate:1",
   capabilityId: "task.create",
+  capabilityLabel: "Create Task",
   status: "pending",
   approvalObjectHash: "bound",
 };
@@ -125,6 +128,11 @@ test("the Chinese chat replay navigates dependencies, opens exact evidence and l
   expect(screen.getByText("证据缺口数 · 调整前 1 → 调整后 0")).toBeInTheDocument();
   expect(screen.getByText(/B.pdf · 通知期 · 缺少证据/)).toBeInTheDocument();
   expect(screen.getByText(/差值 15 天 · 条件 > 10 天 · 满足条件/)).toBeInTheDocument();
+  // The replay and the approval card name the Capability as its step does.
+  expect(screen.getByText("创建任务 · 待处理")).toBeInTheDocument();
+  expect(
+    within(document.querySelector(".archive-approval-panel")).getByText("创建任务")
+  ).toBeInTheDocument();
   expect(screen.getByText("123 / 1024")).toBeInTheDocument();
   expect(screen.getByText("654 ms / 4000 ms")).toBeInTheDocument();
   rerender(chat(answer, true));
@@ -209,6 +217,36 @@ test("history is lazy, read only and scoped to the selected run, including a leg
   );
   fireEvent.click(screen.getByText("Run history"));
   await waitFor(() => expect(fetchAgentRuns.mock.calls[0][0].aborted).toBe(true));
+});
+
+test("the run picker tells two runs of one question apart by time, and shows none for a missing or invalid date", async () => {
+  const updatedAt = "2026-12-22T09:30:00.000Z";
+  const run = { goal: "Review the contract", status: "completed" };
+  fetchAgentRuns.mockResolvedValueOnce({
+    runs: [
+      { ...run, runId: "run-00000001", updatedAt },
+      { ...run, runId: "run-00000002", updatedAt: null },
+      { ...run, runId: "run-00000003", updatedAt: "not a date" },
+    ],
+  });
+  fetchAgentRun.mockResolvedValueOnce({ ...run, runId: "run-00000001" });
+  const { rerender } = render(<AgentRunCenter />);
+  fireEvent.click(screen.getByText("Run history"));
+  const picker = await screen.findByRole("combobox");
+  expect(
+    within(picker)
+      .getAllByRole("option")
+      .map((option) => option.textContent)
+  ).toEqual([
+    `Completed · ${new Date(updatedAt).toLocaleString("en-US")} · 00000001 · Review the contract`,
+    "Completed · 00000002 · Review the contract",
+    "Completed · 00000003 · Review the contract",
+  ]);
+  // The app's language decides, not the browser's.
+  rerender(<AgentRunCenter locale="zh" />);
+  expect(within(picker).getAllByRole("option")[0]).toHaveTextContent(
+    new Date(updatedAt).toLocaleString("zh-CN")
+  );
 });
 
 test("a late response for a prior selection cannot replace the selected snapshot", async () => {
@@ -322,6 +360,17 @@ test("the normal planner snapshot distinguishes declared nodes from recorded exe
   expect(screen.getByText("Before · A, C")).toBeInTheDocument();
   expect(screen.getByText("After · A, B")).toBeInTheDocument();
   expect(screen.queryByText(/unreviewed model/)).toBeNull();
+});
+
+test("a Skill node has the name its step has in the step list", () => {
+  const step = { id: "s1", label: "Risk Review", status: "completed", type: "skill" };
+  const executionGraph = { nodeRuns: [{ nodeId: "A", skillId: "risk_review", stepId: "s1" }, { nodeId: "B", skillId: "risk_review" }] };
+  const t = createTranslator("zh");
+  const { nodes } = getReplayModel({ answer: { agentObservability: { executionGraph }, agentRunSteps: [step] }, t });
+
+  // A node that never ran has no step.
+  expect(nodes.map((node) => node.label)).toEqual([formatStepLabel(step, t), "评估风险"]);
+  expect(nodes[0].label).toBe("风险审查");
 });
 
 test("a canceled approval cannot be mistaken for a pending user action", async () => {

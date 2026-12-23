@@ -181,10 +181,11 @@ OPENAI_BASE_URL=http://127.0.0.1:11434/v1
 OPENAI_CHAT_MODEL=qwen2.5:7b
 OPENAI_EMBEDDING_MODEL=nomic-embed-text
 RAG_EMBEDDING_DIMENSIONS=768
+RAG_ANSWER_MAX_TOKENS=1024
 ```
 
 - 维度要显式写：不认识的 embedding 模型默认按 1536 维。pgvector 表里还没有块时按这个维度建列；已经用别的模型或维度入过库时，按[更换嵌入模型](docs/data-lifecycle.md#典型流程更换嵌入模型)的步骤建新的索引版本。
-- 应用默认不设答案的温度和输出上限；把 `RAG_ANSWER_TEMPERATURE` 设成 0 时，同时设一个 `RAG_ANSWER_MAX_TOKENS`（例如 1024），本地 7B 在温度 0 时出现过一直生成到超时。
+- 应用自己不设答案的温度和输出上限。上面的 `RAG_ANSWER_MAX_TOKENS=1024` 是给本地小模型加的：每次生成文档答案最多写 1024 个 token（`qwen2.5:7b` 在默认温度下实测 599 个答案，最长 554 个）。把 `RAG_ANSWER_TEMPERATURE` 设成 0 时一定要留着它：本地 7B 在温度 0 时出现过一直生成到超时。
 - 应用跑在 Docker 里时，`OPENAI_BASE_URL` 要写成 `http://host.docker.internal:11434/v1`（容器里的 127.0.0.1 不是本机）；Linux 上 Ollama 默认只监听 127.0.0.1，容器仍连不上，要用 `OLLAMA_HOST` 让它监听容器连得到的地址。
 
 ## 常用配置
@@ -220,7 +221,7 @@ RAG_EMBEDDING_DIMENSIONS=768
 | `cd server && npm run tenant:export` / `tenant:erase` / `backup:postgres` / `audit:verify` | 租户数据导出、擦除（默认只计数）、PostgreSQL 备份、审计哈希链校验 |
 | `cd server && npm run vector:index -- status` | 查看 pgvector 索引版本 |
 
-**CI**：[Quality Gate](.github/workflows/quality-gate.yml) 在 PR 和推到 main 时跑前端测试和构建，在 pgvector 服务容器上跑 `coverage:gate`，另一个并行的 job 跑确定性评测和 `quality:current`。[Real-model eval](.github/workflows/real-model-eval.yml) 每周一定时运行、也可手动触发，在 CPU runner 上用 Ollama 0.40.3 + `qwen2.5:7b` + `nomic-embed-text` 跑 `verify:quality`、QASPER 召回下限和输出上限探针（任一失败即失败），再跑 40 道 QASPER 答案题（只出报告）。`release:gate`、`robust:gate` 等其余门禁没有 workflow，要在本机手动跑。 [评测与门禁](docs/evaluation.md)
+**CI**：[Quality Gate](.github/workflows/quality-gate.yml) 在 PR 和推到 main 时并行跑四个 job：前端测试和构建；在 pgvector 和 Redis 服务容器上跑 `coverage:gate`；解析各个 Compose 文件并构建应用镜像（不启动，不推送）；跑确定性评测和 `quality:current`。[Real-model eval](.github/workflows/real-model-eval.yml) 每周一定时运行、也可手动触发，在 CPU runner 上用 Ollama 0.40.3 + `qwen2.5:7b` + `nomic-embed-text` 跑 `verify:quality`、QASPER 召回下限和输出上限探针（任一失败即失败），再跑 40 道 QASPER 答案题，并让 Agent 答其中 10 道（都只出报告，不设门槛）。`release:gate`、`robust:gate` 等其余门禁没有 workflow，要在本机手动跑。 [评测与门禁](docs/evaluation.md)
 
 ## 实测结果
 
@@ -267,7 +268,7 @@ embedding 前缀、候选进上下文和答案变短三项测于 2026-10-04 切�
 - **核对的已知缺口**：
   - 普通文档问答和手动重试的文档检索会核对答案。等待联网、拒绝联网或补检索失败时，未核验通过的文档原答不会展示。公开步骤和轨迹保留失败原因与缺口编号。此前存储的历史记录未回填。
   - 标了来源的 `Yes`、`No`、`是的` 等简短判断没有可核验的事实，单独出现时会被拒绝。模型需要复述有来源支持的事实。这个保守规则也可能拒掉本来正确的短答。和一句通过核对的事实一起出现时回答放行，收尾时删掉判断词；判断词本身没有核对，`No.` 后面跟一句通过核对的事实同样放行。文档步骤记录的输出不经过收尾，保留模型写的判断词；手动重试文档步骤没有收尾，这样的回答整条拒绝。带情态词或只带话题词的判断（如 `Yes, it is required [Source 1]`、`需要 [来源 1]`），只要被引的句子里有同样的词就通过，不管那句话说的是不是所问的事。
-  - 按对比作答时没有 LLM 复核。自定义 Skill 收尾只做词法核对，研究简报只核对已完成的发现。MCP `ask`、研究子问题重试和批准后执行的动作不走普通文档问答的核对流程。两份合同的条款任务也不走：数值只按列出的句式读取，别的写法读不出来（显示“缺少可核对的原文”）；工作日、周、月和只写成文字的天数不换算，违约后的补救期不当作通知期，也都这样显示（违约按固定词表识别，词表外的说法，如 `if Customer misses a milestone`，后面的天数仍会读成通知期；无须理由的解约条款在同一句里提到这类词时，也可能读不出来）；同一份合同里读到两个不同的数值就记为冲突，不判断哪一条生效，待办不提交审批；主条款的写法不在句式里、只读到订单或试用期这类附带条款时，附带条款的数值会被当成这份合同的数值。
+  - 按对比作答时没有 LLM 复核。自定义 Skill 收尾只做词法核对，研究简报只核对已完成的发现。MCP `ask`、研究子问题重试和批准后执行的动作不走普通文档问答的核对流程。两份合同的条款任务也不走：数值只按列出的句式读取，别的写法读不出来（显示“缺少可核对的原文”，英文提问时显示 “no quotable source text”）；工作日、周、月和只写成文字的天数不换算，违约后的补救期不当作通知期，也都这样显示（违约按固定词表识别，词表外的说法，如 `if Customer misses a milestone`，后面的天数仍会读成通知期；无须理由的解约条款在同一句里提到这类词时，也可能读不出来）；同一份合同里读到两个不同的数值就记为冲突，不判断哪一条生效，待办不提交审批；主条款的写法不在句式里、只读到订单或试用期这类附带条款时，附带条款的数值会被当成这份合同的数值。
 - **恢复和审批的已知缺口**：
   - 自动续跑只在 `auto` 恢复模式（用 PostgreSQL 时的默认）下发生，至少要同时满足：外层计划只有 Skill 图一步、图还没跑完、当前图里没有正在执行或失败的节点、没有待批的审批、检查点对得上。[执行租约](docs/agent-leases.md)保护其他实例正在处理的运行，过期后可在安全节点边界接管。
   - 等待审批、无法核对回执或存在不明确副作用时不会自动重放。待审批或待澄清的记录可能标为待人工处理。
@@ -277,7 +278,7 @@ embedding 前缀、候选进上下文和答案变短三项测于 2026-10-04 切�
 - **拒答**：判断证据够不够的信号不强：不开重排时，词面和余弦的 AUC 约 0.59–0.66；开重排时，重排概率在 train 上是 0.648、dev 上是 0.724。既会拒掉不少可答题，也会回答一部分不可答题。
 - **Office 文件**：只取文字，页眉页脚、批注、图表、SmartArt 和图片都不提取，也不做 OCR；工作台里没有 Office 内联预览，点到 Office 引用时预览栏给原件下载和被引用的原文；效果只和 Office 自己导出的 PDF 对比过一轮（合成表格上答对率高 0.093，Word 和 PPT 的正文题没检出差别），真实业务文件没有量过。默认的问答和对比答案 prompt 里仍写着 “uploaded PDFs”（改了会改变这几个模板的指纹，要和固定的基线重新对照）。
 - **安全**：鉴权默认关闭；原生启动的后端和 Compose 发布的端口默认都只对本机开放，用 `ARCHIVE_RAG_LISTEN_HOST` 或 `ARCHIVE_RAG_BIND_HOST` 开放到网络而不开鉴权时，连得上的机器不用凭据就能调用上传、删除、审批等接口；没绑定工作区的凭据默认能自选工作区。行级安全只约束切到租户角色的语句，防的是漏写过滤条件，不防 SQL 注入，Docker 默认用 postgres 超级用户连库；提示注入筛查是模式匹配，挡不住刻意改写；加密覆盖原始文件和入库中间产物，检索用的切块文本和向量、运行记录、反馈和记忆都是明文，KMS 只有演示用的本地实现；OIDC 只在内置的开发 IdP 上端到端测过。
-- **规模**：所有压测都在一台机器上、用假模型；`compose.services.yml`（按层拆分）只在一台机器上手动构建并启动过一次（2026-11-20），CI 不构建它；告警规则只做过静态检查，没在真实的 Prometheus 里跑过。多个升级后的进程可通过共享 PostgreSQL 协调 AgentRun 租约，但后台任务调度及租户并发检查仍有进程内状态。arXiv 推荐快照和按 IP 限流按进程各算一份，上传认领按进程 PID 判断，多实例共享上传目录时会误判；拆分部署时 api 和 agent 仍建议各跑一个。
+- **规模**：所有压测都在一台机器上、用假模型；`compose.services.yml`（按层拆分）只在一台机器上手动构建并启动过一次（2026-11-20），CI 只解析它、构建它用的镜像，不启动它；告警规则只做过静态检查，没在真实的 Prometheus 里跑过。多个升级后的进程可通过共享 PostgreSQL 协调 AgentRun 租约，但后台任务调度及租户并发检查仍有进程内状态。arXiv 推荐快照和按 IP 限流按进程各算一份，上传认领按进程 PID 判断，多实例共享上传目录时会误判；拆分部署时 api 和 agent 仍建议各跑一个。
 - **模型调用的重试**：一次模型调用从第一次尝试算起用满 60 秒后不再重发，这个值写在代码里，不能配置。单次调用本身就超过 60 秒的部署（例如 CPU 推理），之后遇到瞬时错误或空回复不会重试。
 
 更细的限制写在各文档里。

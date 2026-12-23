@@ -311,6 +311,23 @@ const createFakePostgresAgentRunHarness = () => {
       };
     }
 
+    // Leases are acquired and released here and never expire, so one that was
+    // not released refuses the next worker.
+    if (queryText.includes("SET lease_owner")) {
+      const row = rows.get(
+        buildKey({ runId: values[2], userId: values[0], workspaceId: values[1] })
+      );
+      const releases = queryText.includes("SET lease_owner = NULL");
+
+      if (!row || (row.lease_owner ?? null) !== (releases ? values[3] : null)) {
+        return { rowCount: 0, rows: [] };
+      }
+
+      row.lease_owner = releases ? null : values[3];
+      row.lease_epoch = (row.lease_epoch ?? 0) + (releases ? 0 : 1);
+      return { rowCount: 1, rows: [{ lease_epoch: row.lease_epoch }] };
+    }
+
     if (
       queryText.includes("UPDATE rag_agent_runs_test") &&
       queryText.includes("revision = revision + 1")
@@ -941,6 +958,12 @@ test("postgres agent run recovery preserves completed steps after partial restar
       (event) => event.type === "manual_recovery_required"
     )
   );
+
+  // The next start knows the run by its listed row, which carries no events:
+  // the list is its only statement.
+  harness.queries.length = 0;
+  assert.equal((await recoveryService.recoverOnStartup()).skippedCount, 1);
+  assert.equal(harness.queries.length, 1);
 });
 
 test("postgres manual recovery does not change the run when its event cannot commit", async () => {
@@ -1718,6 +1741,41 @@ test("postgres agent run store list() uses parameterized LIMIT/OFFSET (never int
   assert.equal(listQuery.values[4], 25);
 });
 
+test("postgres agent run store list() selects only four columns of the same rows for view \"summary\"", async () => {
+  const updatedAt = "2026-06-14T00:00:00.000Z";
+  const captured = [];
+  const store = createPostgresAgentRunStore({
+    eventsTableName: "rag_agent_run_events_test",
+    query: async (queryText, values = []) => {
+      const [, columns, rest] = /^\s*SELECT([^]*?)(FROM[^]*)$/.exec(queryText);
+      captured.push({ columns: columns.split(",").map((column) => column.trim()), rest, values });
+      return {
+        rows: [{ goal: "Summarize the policy", run_id: "run-1", status: "completed", updated_at: new Date(updatedAt) }],
+      };
+    },
+    runMigrations: async () => ({ appliedMigrations: [], status: "ok" }),
+    tableName: "rag_agent_runs_test",
+  });
+  const options = { accessScope, limit: 50, offset: 25, status: "completed" };
+
+  const [wholeRun] = await store.list(options);
+  const summaries = await store.list({ ...options, view: "summary" });
+  const [whole, summary] = captured;
+
+  assert.deepEqual(summary.columns, ["run_id", "status", "goal", "updated_at"]);
+  assert.ok(whole.columns.includes("steps"));
+  assert.ok(Array.isArray(wholeRun.steps));
+  // The column list is the only difference: same tenant, status, order, page.
+  assert.deepEqual([summary.rest, summary.values], [whole.rest, whole.values]);
+  assert.doesNotMatch(whole.rest, /steps/);
+  await store.list({ ...options, failedStepOnly: true });
+  assert.match(captured[2].rest, /status = \$3\)\s+AND steps @> '\[\{"status": "failed"\}\]'\s+ORDER BY/);
+  assert.deepEqual(captured[2].values, whole.values);
+  assert.deepEqual(summaries, [
+    { goal: "Summarize the policy", runId: "run-1", status: "completed", updatedAt },
+  ]);
+});
+
 test("postgres agent run creates are insert-only and reject duplicate run ids", async () => {
   const harness = createFakePostgresAgentRunHarness();
   const store = harness.createStore();
@@ -2076,6 +2134,59 @@ test("postgres agent run updates use revision CAS and keep revision internal", a
 
   assert.equal("revision" in publicRun, false);
   assert.equal(publicRun.result.phase, "first");
+});
+
+test("postgres agent run writes without a token pass an expired lease on a finished run only", async () => {
+  const harness = createFakePostgresAgentRunHarness();
+  const store = harness.createStore();
+  const run = { accessScope, runId: "run-leftover-lease" };
+  const event = { type: "written" };
+  const leaseChecks = () =>
+    harness.queries.filter(({ queryText }) => /AND \(?lease_owner|lease_valid/.test(queryText));
+
+  await store.create({
+    accessScope,
+    run: { goal: "Leftover lease", runId: run.runId, status: AGENT_RUN_STATUSES.completed },
+  });
+  await store.update({ ...run, expectedRevision: 0 });
+  await store.updateWithEvent({ ...run, event, expectedRevision: 1 });
+  await store.updateWithEvent({
+    ...run,
+    approvalSnapshots: [{
+      approvalObjectHash: "hash",
+      capabilityId: "test",
+      capabilityVersion: "1",
+      executionInput: {},
+      gateId: "gate",
+      snapshotVersion: 1,
+    }],
+    event,
+    expectedRevision: 2,
+  });
+  await store.appendEvent({ ...run, event });
+  await assert.rejects(store.update({ ...run, expectedRevision: 0 }), {
+    code: "AGENT_RUN_REVISION_CONFLICT",
+  });
+
+  assert.equal(leaseChecks().length, 6, "five writes, and the read that explains the refused one");
+  for (const { queryText } of leaseChecks()) {
+    assert.match(
+      queryText,
+      /\(lease_owner IS NULL\s+OR \(lease_expires_at <= clock_timestamp\(\)\s+AND status IN \('canceled', 'completed', 'failed'\)\)\)/
+    );
+  }
+
+  // A token is still held to its own unexpired lease.
+  const lease = await store.acquireLease({ ...run, ttlMs: 30_000 });
+  harness.queries.length = 0;
+  await store.update({ ...run, expectedRevision: 3, lease });
+  const [{ queryText, values }] = leaseChecks();
+  assert.match(
+    queryText,
+    /AND lease_owner = \$16::uuid\s+AND lease_epoch = \$17::bigint\s+AND lease_expires_at > clock_timestamp\(\)/
+  );
+  assert.doesNotMatch(queryText, /lease_owner IS NULL/);
+  assert.deepEqual(values.slice(15), [lease.owner, lease.epoch]);
 });
 
 test("postgres agent run store scopes private approval snapshot reads by run and gate", async () => {

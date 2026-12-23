@@ -6,6 +6,8 @@ import { normalizeStructuralClaimLabel } from "./self-check/text.js";
 
 const SOURCE_LABEL_PATTERN = /\[(?:source|来源)\s*\d+\]/gi;
 const SENTENCE_END_PATTERN = /[.!?。！？]$/;
+// The full stop of a sentence that has none, by the script of its last letter.
+export const fullStopFor = (value) => (/\p{Script=Han}[^\p{L}]*$/u.test(value) ? "。" : ".");
 
 export const GROUNDED_ABSTENTION_TEXT =
   "I do not have enough citation-backed evidence to answer reliably.";
@@ -77,7 +79,9 @@ export const normalizeClaimSupportForHeadings =
   normalizeGroundedClaimSupportForHeadings;
 
 const ensureTerminalPunctuation = (value = "") =>
-  SENTENCE_END_PATTERN.test(value) ? value : `${value}.`;
+  SENTENCE_END_PATTERN.test(value)
+    ? value
+    : value + fullStopFor(value);
 
 // Exported for answer drafts, so a streamed sentence reads exactly as the
 // finalizer would write it.

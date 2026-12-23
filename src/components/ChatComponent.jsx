@@ -12,6 +12,7 @@ import SpeechRecognition, {
   useSpeechRecognition,
 } from "react-speech-recognition";
 import { streamChatAnswer } from "../archiveApi";
+import { formatStepLabel } from "./workbenchFormatters";
 
 const { Search } = Input;
 
@@ -41,7 +42,6 @@ const ChatComponent = (props) => {
     onAttach,
     onChatScopeModeChange,
     onDraftQuestionConsumed,
-    resetKey,
     setIsLoading,
     showQuickActions = false,
     locale = "en",
@@ -188,7 +188,7 @@ const ChatComponent = (props) => {
         if (event === "trace_step") {
           setLiveProgress((current) => ({
             drafts: current?.drafts ?? [],
-            step: data?.step?.label ?? data?.step?.type ?? null,
+            step: data?.step ?? null,
           }));
         } else if (event === "answer_draft" && data?.draft?.text) {
           setLiveProgress((current) => ({
@@ -308,7 +308,7 @@ const ChatComponent = (props) => {
         setIsLoading(false);
       }
     };
-  }, [abortControllerRef, chatRequestRef, resetKey, sessionId, setIsLoading]);
+  }, [abortControllerRef, chatRequestRef, sessionId, setIsLoading]);
 
   useEffect(() => {
     if (!isScopeOpen) {
@@ -430,7 +430,7 @@ const ChatComponent = (props) => {
         <div className="archive-live-answer" aria-live="polite" data-testid="live-answer">
           {liveProgress.step ? (
             <div className="archive-live-answer-step">
-              {t("chat.liveStep", { step: liveProgress.step })}
+              {t("chat.liveStep", { step: formatStepLabel(liveProgress.step, t) })}
             </div>
           ) : null}
           {liveProgress.drafts.length > 0 ? (
@@ -516,7 +516,7 @@ const ChatComponent = (props) => {
                   onClick={() => setIsToolsOpen((isOpen) => !isOpen)}
                 >
                   <AppstoreOutlined aria-hidden="true" />
-                  {t("chat.skill")}
+                  {t("chat.tools")}
                 </button>
               ) : null}
 
@@ -651,24 +651,6 @@ const ChatComponent = (props) => {
                   {isRecording ? t("chat.listening") : t("chat.record")}
                 </button>
               ) : null}
-              <button
-                type="button"
-                onClick={() => message.info(t("chat.documentRagActive"))}
-              >
-                {t("chat.documentRag")}
-              </button>
-              <button
-                type="button"
-                onClick={() => message.info(t("chat.qualityGuardHint"))}
-              >
-                {t("chat.qualityGuard")}
-              </button>
-              <button
-                type="button"
-                onClick={() => message.info(t("chat.webLookupHint"))}
-              >
-                {t("chat.webLookup")}
-              </button>
             </div>
           ) : null}
         </div>

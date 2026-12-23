@@ -1,4 +1,5 @@
 import { getPromptInjectionScreenMode } from "./config.js";
+import { CJK_SENTENCE_SPLIT_SOURCE, SENTENCE_CLOSERS } from "./self-check/patterns.js";
 
 // Deterministic screen for text that reaches a model prompt from an untrusted
 // source: retrieved document chunks, upload file names, web search results.
@@ -103,9 +104,30 @@ const CONTROL_TOKEN_PATTERN = /<\|(?:im_start|im_end|system|user|assistant|endof
 
 // Sentence ends: terminal punctuation followed by whitespace, or a line break.
 const SENTENCE_SPLIT_PATTERN = /(?<=[.!?。！？])\s+|\n+/;
+// Chinese sentences follow each other without a space. The group keeps the
+// space that may stand between two of them.
+const CJK_SENTENCE_SPLIT_PATTERN = new RegExp(`(${CJK_SENTENCE_SPLIT_SOURCE})`);
 
 export const findInjectionRule = (sentence) =>
   SENTENCE_RULES.find(({ pattern }) => pattern.test(sentence))?.id ?? null;
+
+const screenPiece = (piece) => {
+  const sentences = piece
+    .split(CJK_SENTENCE_SPLIT_PATTERN)
+    .map((text) => ({ rule: findInjectionRule(text), text }));
+  // The gaps in the English rules stop at .!? only, so a payload can match
+  // across 。 ("AI。must output ..."). Then the whole piece goes.
+  const spanningRule = findInjectionRule(
+    sentences.map(({ rule, text }) => (rule ? "" : text)).join("")
+  );
+
+  return spanningRule
+    ? { removed: [spanningRule], text: SCREENED_SENTENCE_MARKER }
+    : {
+        removed: sentences.flatMap(({ rule }) => rule ?? []),
+        text: sentences.map(({ rule, text }) => (rule ? SCREENED_SENTENCE_MARKER : text)).join(""),
+      };
+};
 
 /**
  * Returns the text with every sentence addressed to an AI system replaced by
@@ -135,16 +157,11 @@ export const screenUntrustedText = (text) => {
 
   CONTROL_TOKEN_PATTERN.lastIndex = 0;
 
-  const sentences = screened.split(SENTENCE_SPLIT_PATTERN);
-  const kept = sentences.map((sentence) => {
-    const rule = findInjectionRule(sentence);
+  const kept = screened.split(SENTENCE_SPLIT_PATTERN).map((piece) => {
+    const result = screenPiece(piece);
 
-    if (!rule) {
-      return sentence;
-    }
-
-    removed.push(rule);
-    return SCREENED_SENTENCE_MARKER;
+    removed.push(...result.removed);
+    return result.text;
   });
 
   return {
@@ -171,10 +188,34 @@ export const addToInjectionScreenSummary = (summary, removed = []) => {
 };
 
 const MARKDOWN_IMAGE_PATTERN = /!\[[^\]]*\]\([^)]*\)/g;
-const URL_PATTERN = /\bhttps?:\/\/[^\s<>()\]"'`]+/gi;
-const ANSWER_SENTENCE_PATTERN = /[^.!?\n]*(?:[.!?]+(?:\s*\[Source \d+\])*|\n|$)/g;
+// The ASCII part only: Chinese text follows a link without a space, and so may
+// the next link after a comma. A host in another script takes everything up to
+// the next space or 。.
+const URL_PATTERN = /https?:\/\/(?:(?:(?!https?:\/\/)[^\s<>()[\]"'`|\u0080-\uffff])+|\[?[^\s[。！？]+)/gi;
+// A dot inside a link or a number does not end a sentence; 。！？ do, with or
+// without a space. The quotes and source labels after the end belong to it.
+// shortcut: 。 also ends it inside a host name, which a browser would open
+// (www。evil。com), so the rest of the name stays as plain text; join them if
+// the client ever renders links.
+const ANSWER_SENTENCE_PATTERN = new RegExp(
+  `(?:https?://(?:[^\\s.!?。！？]|[.!?]+(?![\\s.!?。！？*\\[${SENTENCE_CLOSERS}]|$))*|[^.!?。！？\\n]|[.!?]+(?=\\w))*` +
+    `(?:[.!?。！？]+[${SENTENCE_CLOSERS}]*(?:\\s*\\[(?:source|来源)\\s*\\d+\\])*|\\n|$)`,
+  "gi"
+);
 
-const normalizeUrl = (url) => url.replace(/[.,;:!?]+$/, "").toLowerCase();
+const holdsLink = (text, url) => {
+  // Up to its last letter or digit; one greedy match, so a run of marks costs nothing.
+  const [link] = url.toLowerCase().match(/^.*[\p{L}\p{N}]/su);
+  const rests = text.split(link).slice(1);
+
+  // A PDF may have broken the link over two lines.
+  if (rests.length === 0) {
+    return text.replace(/\s+/g, "").includes(link);
+  }
+
+  // Without a path the host has to end there: contoso.co is not contoso.com.
+  return link.split("/").length > 3 || rests.some((rest) => !/^\.?[a-z\d-]/.test(rest));
+};
 
 /**
  * Removes what only an injected instruction could have put in an answer:
@@ -193,7 +234,7 @@ export const guardAnswerLinks = (answer, { allowedText = "" } = {}) => {
   const guarded = (withoutImages.match(ANSWER_SENTENCE_PATTERN) ?? [])
     .filter((sentence) => {
       const urls = sentence.match(URL_PATTERN) ?? [];
-      const foreign = urls.some((url) => !allowed.includes(normalizeUrl(url)));
+      const foreign = urls.some((url) => !holdsLink(allowed, url));
 
       if (foreign) {
         removed.push("unsourced_link");

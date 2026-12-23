@@ -764,7 +764,8 @@ describe("RenderQA", () => {
 
     rerender(<RenderQA conversation={conversation} t={createTranslator("zh")} />);
 
-    expect(getStepRows().getByText("Web Search（能力调用）")).toBeInTheDocument();
+    expect(getStepRows().getByText("网页搜索")).toBeInTheDocument();
+    expect(getStepRows().getByText("网页搜索（能力调用）")).toBeInTheDocument();
     expect(getStepRows().getByText("已跳过")).toBeInTheDocument();
     expect(getStepRows().getByText("失败")).toBeInTheDocument();
   });
@@ -825,7 +826,7 @@ describe("RenderQA", () => {
               },
               ragAnswer: "Approve Web Search?",
               ragSources: [],
-              mcpAnswer: "Web search not used: clarification needed.",
+              mcpAnswer: "Web search not used.",
             },
           },
         ]}
@@ -834,8 +835,12 @@ describe("RenderQA", () => {
     );
 
     expect(screen.getByText("Pending approval")).toBeInTheDocument();
+    // The server cuts a long value at 240 characters.
+    expect(
+      screen.getByText(/Long values and lists may be truncated or hidden/)
+    ).toBeInTheDocument();
     expect(screen.getByText("Web Search")).toBeInTheDocument();
-    expect(screen.getByText("question")).toBeInTheDocument();
+    expect(screen.getByText("Question")).toBeInTheDocument();
     expect(
       screen.getAllByText("Search the web for the current launch date.").length
     ).toBeGreaterThan(0);
@@ -850,6 +855,11 @@ describe("RenderQA", () => {
         }),
         turnIndex: 0,
       })
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+    expect(handleApprovalAction).toHaveBeenLastCalledWith(
+      expect.objectContaining({ action: "deny", turnIndex: 0 })
     );
   });
 

@@ -496,6 +496,7 @@ test("admin status counts tasks and runs beyond the default list page", async ()
   }));
   const applyListCap = (items, limit) =>
     limit === "all" ? items : items.slice(0, 200);
+  const runViews = new Set();
   const service = createAdminStatusService({
     agentRunRecoveryActionService: {
       listRecoveryRuns: async () => ({
@@ -503,12 +504,15 @@ test("admin status counts tasks and runs beyond the default list page", async ()
       }),
     },
     agentRunService: {
-      listRuns: async ({ status, limit }) => ({
-        runs: applyListCap(
-          status === AGENT_RUN_STATUSES.failed ? failedRuns : [],
-          limit
-        ),
-      }),
+      listRuns: async ({ status, limit, view }) => {
+        runViews.add(view);
+        return {
+          runs: applyListCap(
+            status === AGENT_RUN_STATUSES.failed ? failedRuns : [],
+            limit
+          ),
+        };
+      },
     },
     config: createConfig(),
     healthService: {
@@ -548,6 +552,8 @@ test("admin status counts tasks and runs beyond the default list page", async ()
   assert.equal(status.tasks.failedCount, 10);
   assert.equal(status.tasks.status, ADMIN_STATUS_VALUES.warn);
   assert.equal(status.agentRuns.counts[AGENT_RUN_STATUSES.failed], 230);
+  // Counting reads no run's steps and results.
+  assert.deepEqual([...runViews], ["summary"]);
   assert.ok(status.warnings.some((warning) => warning.id === "tasks_failed"));
 });
 

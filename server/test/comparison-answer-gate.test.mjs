@@ -289,6 +289,24 @@ test("comparison fallback quotes whole sentences from a soft-wrapped PDF paragra
   assert.equal(claimSupport.unsupportedClaimCount, 0);
 });
 
+test("comparison fallback quotes one sentence of a Chinese paragraph, not all of it", async () => {
+  const buildPage = (docId, days) => ({
+    docId,
+    fileName: `handbook-${docId}.pdf`,
+    pageContent: `员工经经理批准每周可以远程工作 ${days} 天。付款期限为 45 天。违约金为 5%。`,
+  });
+  const response = await writeWithModelAnswer(
+    buildComparison([buildPage("alpha", 2), buildPage("gamma", 3)]),
+    "Summary:\n- Not structured."
+  );
+
+  assert.equal(response.trace?.modelRejectReason.fallback, "grounded_template");
+  assert.deepEqual([...new Set(response.text.match(/^- .*$/gm))], [
+    "- handbook-alpha states 员工经经理批准每周可以远程工作 2 天。 [Source 1]",
+    "- handbook-gamma states 员工经经理批准每周可以远程工作 3 天。 [Source 2]",
+  ]);
+});
+
 test("no-material-difference fallback rejoins soft wraps and drops bare headings", async () => {
   const sameText = SOFT_WRAPPED_CONFLICT[0].pageContent;
   const comparison = buildComparison([

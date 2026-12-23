@@ -128,10 +128,12 @@ test("agent run recovery actions list cancel and retry operations", async () => 
 test("agent run recovery actions request the complete run list per status", async () => {
   // A capped page would hide stuck runs beyond position 200 from recovery.
   const requestedLimits = [];
+  const failedStepOnly = [];
   const actionService = createAgentRunRecoveryActionService({
     agentRunService: {
-      listRuns: async ({ limit }) => {
+      listRuns: async ({ limit, status, ...options }) => {
         requestedLimits.push(limit);
+        if (options.failedStepOnly) failedStepOnly.push(status);
         return { runs: [] };
       },
     },
@@ -147,6 +149,8 @@ test("agent run recovery actions request the complete run list per status", asyn
     requestedLimits.every((limit) => limit === "all"),
     'every per-status listRuns call should pass limit "all"'
   );
+  // Finished runs are kept for ever; the other statuses all need a decision.
+  assert.deepEqual(failedStepOnly, ["completed"]);
 });
 
 test("agent run recovery actions expose blocked replay safety reasons", async () => {

@@ -200,7 +200,8 @@
     "replans": [],
     "resumeClaim": {
       "claimId": "<uuid>",
-      "claimedAt": "<time>"
+      "claimedAt": "<time>",
+      "leaseEpoch": 1
     },
     "sequence": 5,
     "version": "v1"

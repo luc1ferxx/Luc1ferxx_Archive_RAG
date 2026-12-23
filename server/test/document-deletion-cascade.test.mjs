@@ -497,6 +497,40 @@ test("a run that changed under the redaction is read again and redacted on its n
   assert.equal(run.steps[0].output.citations[0].excerpt, DELETED_SOURCE_TEXT_MARKER);
 });
 
+test("a run under an execution lease is skipped and logged, the other runs are redacted, and it is once the lease expired", async () => {
+  process.env.DOCUMENT_DELETE_REDACTION = "on";
+
+  let time = 0;
+  const agentRunStore = createInMemoryAgentRunStore({ leaseClock: () => time });
+  const runIds = ["run-1", "run-2", "run-3"];
+  const holdText = () =>
+    runIds.filter((runId) => JSON.stringify(agentRunStore.get({ accessScope: ALICE, runId })).includes(EXCERPT));
+
+  for (const runId of runIds) {
+    await createRun(agentRunStore, ALICE, { runId });
+  }
+
+  // The process that finished it stopped before the release.
+  agentRunStore.acquireLease({ accessScope: ALICE, runId: "run-2", ttlMs: 30_000 });
+
+  const logged = [];
+  const cascade = createDocumentDeletionCascade({
+    agentRunStore,
+    logger: { ...silentLogger, warn: (...args) => logged.push(args) },
+  });
+  const summary = await cascade.afterDocumentsDeleted({ accessScope: ALICE, docIds: ["doc-x"] });
+
+  assert.deepEqual(summary.redaction.agentRuns, { conflicts: 0, redacted: 2, skippedActive: 1, unchanged: 0 });
+  assert.deepEqual(holdText(), ["run-2"], "a skipped run keeps the text");
+  assert.deepEqual(logged.map(([, details]) => details), [{ runId: "run-2" }]);
+
+  time += 30_000;
+  const later = await cascade.afterDocumentsDeleted({ accessScope: ALICE, docIds: ["doc-x"] });
+
+  assert.deepEqual(later.redaction.agentRuns, { conflicts: 0, redacted: 1, skippedActive: 0, unchanged: 2 });
+  assert.deepEqual(holdText(), []);
+});
+
 test("a large clear is redacted in bounded batches whose counts add up, and its failure log names no ids past a few", async () => {
   process.env.DOCUMENT_DELETE_REDACTION = "on";
 

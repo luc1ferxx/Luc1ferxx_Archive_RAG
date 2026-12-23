@@ -94,7 +94,7 @@ test("rewrite allocates complete turns before notes and refuses an orphan or ove
   }
 });
 
-test("answer prompts keep every evidence label and the question when preferences lose their budget", async (t) => {
+test("answer prompts keep the evidence, the question and the capped preferences at any length", async (t) => {
   let captured;
   configureOpenAIProvider({
     completeText: async (prompt) => {
@@ -103,30 +103,25 @@ test("answer prompts keep every evidence label and the question when preferences
     },
   });
   t.after(resetOpenAIProvider);
-  const context = "[Source 1]\n" + "x".repeat(24000) + "\nThe period is 45 days.";
   const preferenceBlock = "Notes\n- Answer concisely.\n- Answer concisely.\n- " + "z".repeat(1200);
-  await writeQaAnswer({
-    bundle: { context, citations: [] },
-    query: "How long is the period?",
-    preferenceBlock,
-  });
-  assert.ok(captured.includes(context));
-  assert.match(captured, /How long is the period\?/);
-  assert.doesNotMatch(captured, /Answer concisely/);
-  const short = { questionBlock: "Q", context: "c", preferenceBlock };
-  assert.equal(fitAnswerPreferences(short), "Notes\n- Answer concisely.");
-  assert.equal(
-    fitAnswerPreferences({ ...short, diagnostics: "x".repeat(24000) }),
-    "Long-term memory: none."
-  );
+  for (const evidence of ["x".repeat(24000), "条".repeat(8100)]) {
+    const context = "[Source 1]\n" + evidence + "\nThe period is 45 days.";
+    await writeQaAnswer({
+      bundle: { context, citations: [] },
+      query: "How long is the period?",
+      preferenceBlock,
+    });
+    assert.ok(captured.includes(context));
+    assert.match(captured, /How long is the period\?/);
+    assert.ok(captured.includes("\n\nNotes\n- Answer concisely.\n\n"));
+  }
+  assert.equal(fitAnswerPreferences(preferenceBlock), "Notes\n- Answer concisely.");
+  // The cap counts estimated tokens as well as characters.
+  assert.equal(fitAnswerPreferences("Notes\n- " + "a".repeat(401)), "Notes\n- " + "a".repeat(401));
+  assert.equal(fitAnswerPreferences("Notes\n- " + "中".repeat(401)), "Long-term memory: none.");
 });
 
-test("mixed-language prompts spend estimated tokens as well as characters", async (t) => {
-  const preferenceBlock = "Notes\n- Keep it concise.";
-  const fit = (context) =>
-    fitAnswerPreferences({ preferenceBlock, questionBlock: "通知期?", context });
-  assert.equal(fit("a".repeat(8100)), preferenceBlock);
-  assert.equal(fit("条".repeat(8000) + "a".repeat(100)), "Long-term memory: none.");
+test("mixed-language rewrites spend estimated tokens as well as characters", () => {
   const rewrite = (question) =>
     packRewriteContext({
       question,
@@ -137,25 +132,39 @@ test("mixed-language prompts spend estimated tokens as well as characters", asyn
       ],
       longTermMemory: "Notes\n- " + "中".repeat(401),
     });
-  assert.equal(rewrite("中".repeat(1199)).recentConversation, "");
-  assert.match(rewrite("a".repeat(1199)).recentConversation, /第三条/);
-  assert.equal(rewrite("a".repeat(1199)).longTermMemory, "No long-term memory");
+  assert.equal(rewrite("中".repeat(2399)).recentConversation, "");
+  assert.match(rewrite("a".repeat(2399)).recentConversation, /第三条/);
+  assert.equal(rewrite("a".repeat(2399)).longTermMemory, "No long-term memory");
+});
+
+test("a rewrite reads the last Chinese turn at its largest size, and three ordinary ones", async (t) => {
   let prompt;
+  configureSessionMemoryStore(createInMemorySessionMemoryStore());
   configureOpenAIProvider({
     completeText: async (text) => {
       prompt = text;
-      return "45 天。[Source 1]";
+      return "付款期限是多久？";
     },
   });
-  t.after(resetOpenAIProvider);
-  const context = "[Source 1] " + "条".repeat(8100) + "提前 45 天通知。";
-  await writeQaAnswer({
-    bundle: { context, citations: [] },
-    query: "通知期多久？",
-    preferenceBlock,
+  t.after(() => {
+    resetOpenAIProvider();
+    configureSessionMemoryStore(null);
   });
-  assert.ok(prompt.includes(context));
-  assert.doesNotMatch(prompt, /Keep it concise/);
+  const documents = ["甲", "乙", "丙"].map((name) => ({ fileName: name.repeat(130) }));
+  const remember = (sessionId, query, resolvedQuery, answer) =>
+    recordSessionTurn({ documents, sessionId, query, resolvedQuery, answer, routeMode: "compare" });
+  const ask = async (sessionId, query) => {
+    prompt = "";
+    await resolveQueryWithSessionMemory({ documents, sessionId, query });
+    return prompt;
+  };
+  // Longer than memory.js stores, so each part is kept at its maximum.
+  await remember("largest", "问".repeat(1000), "改".repeat(1000), "答".repeat(1000));
+  assert.match(await ask("largest", "那" + "期".repeat(399)), /User: 问{397}[^]*改{497}[^]*答{697}/);
+  for (const turn of ["一", "二", "三"]) {
+    await remember("ordinary", turn + "问".repeat(30), null, "答".repeat(400));
+  }
+  assert.match(await ask("ordinary", "那付款期限呢？"), /User: 一问[^]*User: 二问[^]*User: 三问/);
 });
 
 const scope = { userId: "alice", workspaceId: "Blue" };
@@ -264,4 +273,35 @@ test("stale, unrelated, wrong-scope and unverifiable experience cannot enter pla
     const result = await recall();
     assert.equal(result.hitCount, 1);
     assert.doesNotMatch(result.plannerBlock, /UNTRUSTED-PROSE/);
+  }));
+
+test("a stored Chinese request matches a rephrased one, not another question about a document", () =>
+  withAgentExperienceMemoryEnabled(async () => {
+    configureAgentExperienceMemoryStore(createInMemoryAgentExperienceStore());
+    await recordAgentExperienceFromRun({
+      accessScope: scope,
+      question: "总结这份合同并检查风险",
+      response: { status: 200, body },
+    });
+    const hit = await recall({ question: "再检查一下这份合同的风险，并总结" });
+    assert.deepEqual(
+      hit.planningHints.map((h) => h.intentId),
+      [AGENT_INTENT_IDS.contractReviewChain]
+    );
+    // The first shares only 这份, the second 这份合同: both under half the signature.
+    for (const other of ["这份报告的发布日期是什么", "这份合同的签署日期是哪天"]) {
+      assert.equal((await recall({ question: other })).hitCount, 0, other);
+    }
+  }));
+
+test("two requests that share only a polite Chinese opening do not match", () =>
+  withAgentExperienceMemoryEnabled(async () => {
+    configureAgentExperienceMemoryStore(createInMemoryAgentExperienceStore());
+    await recordAgentExperienceFromRun({
+      accessScope: scope,
+      question: "请帮我审查一下这份采购合同的风险",
+      response: { status: 200, body },
+    });
+    assert.equal((await recall({ question: "请帮我看一下这份发票的开票日期" })).hitCount, 0);
+    assert.equal((await recall({ question: "麻烦帮我审查这份采购合同有什么风险" })).hitCount, 1);
   }));

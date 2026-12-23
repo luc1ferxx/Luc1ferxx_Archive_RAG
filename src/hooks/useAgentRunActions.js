@@ -11,6 +11,14 @@ import { getRecoveryActionSuccessMessage } from "../components/workbenchFormatte
 const getBackendMessage = (error, fallbackMessage) =>
   error.response?.data?.error ?? fallbackMessage;
 
+// The document card of a plain to-do holds the approval question: it too must
+// say how the approval ended. Beside a document answer it stays.
+const replaceAnswer = (answer = {}, text) => ({
+  ...answer,
+  agentAnswer: text,
+  ...(answer.ragAnswer && answer.ragAnswer === answer.clarification?.question && { ragAnswer: text }),
+});
+
 const buildAgentRunActionAnswer = (currentAnswer = {}, result = {}) => {
   const run = result?.run;
   const nextAnswer = result?.response
@@ -21,15 +29,37 @@ const buildAgentRunActionAnswer = (currentAnswer = {}, result = {}) => {
         ...currentAnswer,
       };
 
-  // A contract task answers with its plan's evidence rows, which hold no
-  // quote: the turn's own sources are the same documents, pages and ranks.
+  // A contract task's approval reads no document again: it answers with its
+  // plan's evidence rows, which hold no quote, and without the skills, queries
+  // and evidence summary of the reading. The turn has them all.
   if (nextAnswer.agentTaskPlan && currentAnswer?.ragSources?.length) {
-    nextAnswer.ragSources = currentAnswer.ragSources;
+    Object.assign(nextAnswer, {
+      agentObservability: {
+        ...currentAnswer.agentObservability,
+        ...nextAnswer.agentObservability,
+      },
+      agentSkills: currentAnswer.agentSkills,
+      agentWorkingMemory: currentAnswer.agentWorkingMemory,
+      ragEvidenceSummary: currentAnswer.ragEvidenceSummary,
+      ragSources: currentAnswer.ragSources,
+    });
+  }
+
+  // A web search answers beside the documents: their card keeps what it says.
+  // While it only repeats the agent card, it holds no answer of its own.
+  if (nextAnswer.agentMode === "web" && currentAnswer.ragAnswer !== currentAnswer.agentAnswer) {
+    Object.assign(
+      nextAnswer,
+      Object.fromEntries(Object.entries(currentAnswer).filter(([key]) => key.startsWith("rag")))
+    );
   }
 
   // A decision may return only the run. Both projections must then replace
-  // the plan that was waiting for approval on the original turn.
+  // the plan that was waiting for approval on the original turn, and so must
+  // the answer, which is the plan's goals in every state: the comparison
+  // stays, the to-do's line says how it ended.
   const plan = run?.result?.agentTaskPlan;
+  const planAnswer = plan?.goals?.map((goal) => goal.summary).join("\n");
 
   return {
     ...nextAnswer,
@@ -37,6 +67,7 @@ const buildAgentRunActionAnswer = (currentAnswer = {}, result = {}) => {
       agentTaskPlan: plan,
       agentObservability: { ...nextAnswer.agentObservability, taskPlan: plan },
     }),
+    ...(planAnswer && { agentAnswer: planAnswer, ragAnswer: planAnswer }),
     agentRunRecovery: run?.recovery ?? nextAnswer.agentRunRecovery,
     agentRunStatus: run?.status ?? nextAnswer.agentRunStatus,
     agentRunSteps: run?.steps ?? nextAnswer.agentRunSteps,
@@ -118,8 +149,10 @@ export const useAgentRunActions = ({
         updateTurnByRunId(runId, (currentTurn) => ({
           ...currentTurn,
           answer: {
-            ...buildAgentRunActionAnswer(currentTurn.answer, { run: result?.run }),
-            agentAnswer: t("app.approvalDeniedAnswer"),
+            ...buildAgentRunActionAnswer(
+              replaceAnswer(currentTurn.answer, t("app.approvalDeniedAnswer")),
+              { run: result?.run }
+            ),
             agentRunSteps: result?.run?.steps ?? [],
             approvalGates: result?.run?.approvalGates ?? [],
             clarification: {
@@ -140,10 +173,18 @@ export const useAgentRunActions = ({
           run.status === "waiting_for_user"
             ? answer
             : {
-                ...answer,
-                agentAnswer: t("app.approvalNotCompletedAnswer", {
-                  reason: backendMessage,
-                }),
+                ...replaceAnswer(
+                  answer,
+                  // The first request went through and only its reply was lost:
+                  // the run holds the answer.
+                  (run.status === "completed" && !run.result?.approvalDenied && run.result?.answer) ||
+                    [
+                      run.result?.agentTaskPlan && answer.agentAnswer,
+                      t("app.approvalNotCompletedAnswer", { reason: backendMessage }),
+                    ]
+                      .filter(Boolean)
+                      .join("\n")
+                ),
                 clarification: { ...(answer.clarification ?? {}), needed: false },
               }
         );

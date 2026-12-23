@@ -502,9 +502,15 @@ export const createInMemoryAgentRunStore = ({
   const owns = (current, lease) =>
     Boolean(lease?.owner && current?.owner === lease.owner &&
       current.epoch === lease.epoch && current.expiresAt > leaseClock());
-  const assertLease = (key, lease) => {
+  // The rule of leasePredicate (postgres-agent-run-store.js), on the status
+  // the run had before the write.
+  const assertLease = (key, lease, status = runs.get(key)?.status) => {
     const current = leases.get(key);
-    if ((lease || current?.owner) && !owns(current, lease)) throw leaseLost();
+    const allowed = lease
+      ? owns(current, lease)
+      : !current?.owner ||
+        (current.expiresAt <= leaseClock() && TERMINAL_AGENT_RUN_STATUSES.has(status));
+    if (!allowed) throw leaseLost();
   };
   const eventsByRunKey = new Map();
   const approvalSnapshotsByRunKey = new Map();
@@ -721,16 +727,16 @@ export const createInMemoryAgentRunStore = ({
       );
     },
 
-    list({ accessScope = {}, status = "", limit, offset } = {}) {
+    list({ accessScope = {}, failedStepOnly = false, status = "", limit, offset, view } = {}) {
       const scopeKey = buildTaskScopeKey(accessScope);
       const normalizedStatus = normalizeText(status);
       const pagination = normalizePaginationParams({ limit, offset });
-
-      return [...runs.values()]
+      const listed = [...runs.values()]
         .filter(
           (run) =>
             run.scopeKey === scopeKey &&
-            (!normalizedStatus || run.status === normalizedStatus)
+            (!normalizedStatus || run.status === normalizedStatus) &&
+            (!failedStepOnly || toArray(run.steps).some((step) => step?.status === AGENT_RUN_STEP_STATUSES.failed))
         )
         .sort((left, right) =>
           String(right.updatedAt).localeCompare(String(left.updatedAt))
@@ -741,6 +747,15 @@ export const createInMemoryAgentRunStore = ({
             ? undefined
             : pagination.offset + pagination.limit
         );
+
+      return view === "summary"
+        ? listed.map((run) => ({
+            runId: run.runId,
+            status: run.status,
+            goal: run.goal,
+            updatedAt: run.updatedAt,
+          }))
+        : listed;
     },
 
     // The PostgreSQL store's contract (postgres-agent-run-store.js): runs that
@@ -967,6 +982,7 @@ export const createInMemoryAgentRunStore = ({
           lease,
           event,
           runId,
+          statusBefore: previousRun?.status,
         });
         const storedEvent =
           eventResult && typeof eventResult.then === "function"
@@ -1003,7 +1019,7 @@ export const createInMemoryAgentRunStore = ({
       }
     },
 
-    appendEvent({ accessScope = {}, event, lease = null, runId } = {}) {
+    appendEvent({ accessScope = {}, event, lease = null, runId, statusBefore } = {}) {
       const existingRun = this.get({
         accessScope,
         runId,
@@ -1017,7 +1033,7 @@ export const createInMemoryAgentRunStore = ({
         accessScope,
         runId,
       });
-      assertLease(runKey, lease);
+      assertLease(runKey, lease, statusBefore);
       const events = getRunEvents(runKey);
       const timestamp = now();
       const storedEvent = normalizeAgentRunEvent({
@@ -1534,10 +1550,9 @@ const readRunFromCursor = ({ accessScope, runCursor, runId } = {}) =>
 
 export const createAgentRunService = ({
   agentRunStore = createInMemoryAgentRunStore(),
-  executionLeases = false,
   leaseTtlMs,
 } = {}) => {
-  const leases = executionLeases
+  const leases = typeof agentRunStore.acquireLease === "function"
     ? createAgentRunLeaseScope({ store: agentRunStore, ttlMs: leaseTtlMs })
     : null;
   // Decide a mutation against one stored run snapshot. Returns null when the
@@ -3184,14 +3199,18 @@ export const createAgentRunService = ({
     return run ? stripInternalRunFields(run) : null;
   },
 
-  async listRuns({ accessScope = {}, status = "", limit, offset } = {}) {
+  async listRuns({ accessScope = {}, failedStepOnly, status = "", limit, offset, view } = {}) {
     return {
       runs: toArray(
         await agentRunStore.list?.({
           accessScope,
+          // Only runs that hold a failed step.
+          failedStepOnly,
           status,
           limit,
           offset,
+          // "summary": { runId, status, goal, updatedAt } per run.
+          view,
         })
       ).map(stripInternalRunFields),
     };

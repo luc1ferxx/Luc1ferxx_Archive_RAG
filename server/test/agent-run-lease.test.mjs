@@ -16,7 +16,7 @@ const deferred = () => Promise.withResolvers();
 const fixture = (leaseTtlMs) => {
   let time = 0;
   const store = createInMemoryAgentRunStore({ leaseClock: () => time });
-  const create = () => createAgentRunService({ agentRunStore: store, executionLeases: true, leaseTtlMs });
+  const create = () => createAgentRunService({ agentRunStore: store, leaseTtlMs });
   const first = create();
   const second = create();
   const recovery = createAgentRunRecoveryService({
@@ -24,6 +24,24 @@ const fixture = (leaseTtlMs) => {
     recordRecoveryTrace: () => {},
   });
   return { first, second, recovery, store, expire: () => { time += 31_000; } };
+};
+
+// Renewals that throw while `outage` is on. `next()` resolves once a renewal
+// that started after the call has settled, to what the store answered.
+const scriptRenewals = (store) => {
+  const renew = store.renewLease;
+  let attempt = deferred();
+  const script = {
+    outage: true,
+    next: () => (attempt = deferred()).promise,
+  };
+  store.renewLease = async (args) => {
+    const renewed = script.outage ? null : await renew.call(store, args);
+    setImmediate(attempt.resolve, renewed);
+    if (script.outage) throw new Error("connection dropped");
+    return renewed;
+  };
+  return script;
 };
 
 test("lease tokens isolate tenants, cannot be renewed after expiry, and fence stale mutations even after release", async () => {
@@ -144,23 +162,135 @@ test("only expired leases enter periodic recovery, and an interrupted capability
   assert.equal((await cancel()).run.status, "canceled");
 });
 
-test("a failed renewal fences local work immediately, and a later sweep can take over", async () => {
-  const { first, second, store, expire, recovery } = fixture(90);
-  const renewal = deferred();
-  store.renewLease = async () => {
-    renewal.resolve();
-    throw new Error("lost heartbeat acknowledgement");
-  };
+test("a start takes no lease for a run that already waits for an operator; the sweep still releases one left on it", async () => {
+  const { first, second, recovery, store, expire } = fixture();
+  await first.createRun({ ...target, goal: "interrupted" });
+  const start = (options) => recovery.recoverOnStartup({ mode: "auto", ...options });
+  assert.equal((await start()).manualRecoveredCount, 1);
+
+  const marked = await store.get(target);
+  const { acquireLease } = store;
+  store.acquireLease = () => assert.fail("The next start took a lease.");
+  const next = await start();
+  assert.deepEqual([next.skippedCount, next.recoveredCount], [1, 0]);
+  assert.deepEqual(await store.get(target), marked);
+  store.acquireLease = acquireLease;
+
+  // Its worker died after the mark. If the sweep skipped the run as well, it
+  // would list it for good and every write without a lease would be refused.
+  await store.acquireLease({ ...target, ttlMs: 30_000 });
+  expire();
+  assert.equal((await start({ expiredOnly: true })).skippedCount, 1);
+  assert.deepEqual((await second.listRecoverableRuns({ expiredOnly: true })).runs, []);
+
+  // Running again, after an approval or a retry: a new interruption.
+  await first.updateRun({ ...target, patch: { status: "running" } });
+  assert.equal((await start()).manualRecoveredCount, 1);
+});
+
+test("a renewal that throws is retried, and the run goes on under its lease", async () => {
+  const { first, second, store } = fixture(30);
+  const renewals = scriptRenewals(store);
+  const answer = await first.withRunLease({ create: true }, async () => {
+    await first.createRun({ ...target, goal: "one dropped connection" });
+    await renewals.next();
+    await first.appendRunEvent({ ...target, type: "still_owner" });
+    renewals.outage = false;
+    assert.equal(await renewals.next(), true);
+    await first.completeRun(target);
+    return "answer";
+  });
+  assert.equal(answer, "answer");
+  assert.equal((await second.getRun(target)).status, "completed");
+});
+
+test("a renewal that throws after the final write does not fail the finished answer", async () => {
+  const { first, second, store } = fixture(30);
+  const renewals = scriptRenewals(store);
+  assert.equal(await first.withRunLease({ create: true }, async () => {
+    await first.createRun({ ...target, goal: "answered" });
+    await first.completeRun(target);
+    await renewals.next();
+    return "answer";
+  }), "answer");
+  // Released, not left to expire.
+  await second.withRunLease(target, () => {});
+});
+
+test("renewals that keep throwing let the lease expire: a sweep takes over and the store refuses the old worker", async () => {
+  const { first, second, store, expire, recovery } = fixture(30);
+  const renewals = scriptRenewals(store);
   await assert.rejects(first.withRunLease({ create: true }, async () => {
     await first.createRun({ ...target, goal: "heartbeat outage" });
-    await renewal.promise;
-    await new Promise((resolve) => setImmediate(resolve));
+    await renewals.next();
+    await assert.rejects(second.withRunLease(target, assert.fail), busy);
+    expire();
+    const result = await recovery.recoverOnStartup({ mode: "manual", expiredOnly: true });
+    assert.equal(result.manualRecoveredCount, 1);
     await first.completeRun(target);
   }), fenced);
+  assert.equal((await second.getRun(target)).status, "waiting_for_user");
+});
+
+test("a renewal the store refuses stops local writes at once", async () => {
+  const { first, second, store } = fixture(30);
+  const refused = deferred();
+  store.renewLease = async () => {
+    setImmediate(refused.resolve);
+    return false;
+  };
+  await assert.rejects(first.withRunLease({ create: true }, async () => {
+    await first.createRun({ ...target, goal: "lost" });
+    await refused.promise;
+    await first.completeRun(target);
+  }), fenced);
+  assert.equal((await second.getRun(target)).status, "running");
+});
+
+test("a release that throws keeps the answer, or the run's own error, and leaves the lease to expire", async () => {
+  const { first, second, store, expire } = fixture();
+  store.releaseLease = async () => { throw new Error("connection dropped"); };
+  assert.equal(await first.withRunLease({ create: true }, async () => {
+    await first.createRun({ ...target, goal: "answered" });
+    await first.completeRun(target);
+    return "answer";
+  }), "answer");
+  await assert.rejects(first.withRunLease({ create: true }, async () => {
+    await first.createRun({ ...target, runId: "failed", goal: "failed" });
+    throw new Error("model down");
+  }), /model down/);
   await assert.rejects(second.withRunLease(target, assert.fail), busy);
   expire();
-  const result = await recovery.recoverOnStartup({ mode: "manual", expiredOnly: true });
-  assert.equal(result.manualRecoveredCount, 1);
+  await second.withRunLease(target, () => {});
+});
+
+test("without a token only an expired lease on a finished run counts as no lease", async () => {
+  const { store, expire } = fixture();
+  const append = async (run) => store.appendEvent({ ...run, event: { type: "late" } });
+  // Its event is checked against the status this same write replaces.
+  const reopen = async (run) => store.updateWithEvent({
+    ...run,
+    event: { type: "reopened" },
+    expectedRevision: store.get(run).revision,
+    patch: { status: "running" },
+  });
+  const finished = ["completed", "failed", "canceled"].map((runId) => ({ accessScope, runId }));
+  const active = ["running", "waiting_for_user"].map((runId) => ({ accessScope, runId }));
+  for (const run of [...finished, ...active]) {
+    store.create({ accessScope, run: { goal: "leftover lease", runId: run.runId, status: run.runId } });
+    store.acquireLease({ ...run, ttlMs: 30_000 });
+    await assert.rejects(append(run), fenced, `${run.runId} under a valid lease`);
+    await assert.rejects(reopen(run), fenced, `${run.runId} under a valid lease`);
+  }
+  expire();
+  for (const run of active) {
+    await assert.rejects(append(run), fenced, run.runId);
+    await assert.rejects(reopen(run), fenced, run.runId);
+  }
+  for (const run of finished) {
+    await append(run);
+    assert.equal((await reopen(run)).status, "running");
+  }
 });
 
 test("an exception before settlement leaves the run discoverable by the background sweeper", async () => {

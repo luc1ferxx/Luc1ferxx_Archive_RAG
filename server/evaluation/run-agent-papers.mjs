@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { planners, prepareRuntime, readEvents, scope } from "./agent-eval-runtime.js";
 import { measureUsage } from "./agent-benchmark-metrics.js";
-import { count, flag } from "./agent-benchmark-diagnostics.js";
+import { count, errorCategory, flag } from "./agent-benchmark-diagnostics.js";
 import { paperTasks, measurePaperTask } from "./agent-paper-metrics.js";
 import { robustEvalSuite } from "./eval-suite.js";
 import { verifyPinnedCorpus } from "./pinned-corpus-validation.js";
@@ -65,19 +65,27 @@ const evaluate = async (directory, runtime, task, arm) => {
     read.confident = flag(result.evidenceSummary?.confident);
     return result;
   };
+  let body, status, error = null;
   const start = performance.now();
-  const { body, status } = await runAgentRag({
-    ...planners(arm, services), agentRunService, accessScope: scope, userId: scope.userId,
-    question: task.question, docIds: task.docIds, sessionId,
-    ragService: { chat, getDocument: rag.getDocument, listDocuments: rag.listDocuments },
-    webChatService: async () => { throw new Error("External actions disabled"); },
-  });
+  try {
+    ({ body, status } = await runAgentRag({
+      ...planners(arm, services), agentRunService, accessScope: scope, userId: scope.userId,
+      question: task.question, docIds: task.docIds, sessionId,
+      ragService: { chat, getDocument: rag.getDocument, listDocuments: rag.listDocuments },
+      webChatService: async () => { throw new Error("External actions disabled"); },
+    }));
+  } catch (cause) {
+    // Only the category: the message can quote a document.
+    error = errorCategory(cause.code) ?? "runtime_error";
+    status = cause.status ?? 500;
+  }
   const latencyMs = Math.round(performance.now() - start);
-  const run = await agentRunService.getRun({ accessScope: scope, runId: body.agentRunId });
-  if (run.steps?.some(s => s.type === "capability_call")) throw new Error("Unexpected external action");
-  const graph = run.events?.find(e => e.type === "skill_graph_planned")?.payload;
+  // Each request has a store of its own, so its run is found even when it threw.
+  const run = (await agentRunService.listRuns({ accessScope: scope })).runs[0];
+  if (run?.steps?.some(s => s.type === "capability_call")) throw new Error("Unexpected external action");
+  const graph = run?.events?.find(e => e.type === "skill_graph_planned")?.payload;
   const events = await readEvents(file);
-  return { arm, ...measurePaperTask({ task, body, graph, reads, status, injected, events }), latencyMs,
+  return { arm, error, ...measurePaperTask({ task, body, graph, reads, status, injected, events }), latencyMs,
     ...measureUsage(events, values.real) };
 };
 
@@ -114,7 +122,8 @@ try {
     const rows = report.rows.filter(row => row.arm === arm && row.kind === kind);
     const count = name => rows.filter(row => row[name]).length;
     const both = name => rows.filter(row => row[name]?.length === 2).length;
-    report.summary.push({ arm, kind, n: rows.length, candidateTraces: rows.filter(row => row.candidateHits !== null).length,
+    report.summary.push({ arm, kind, n: rows.length, errors: count("error"),
+      candidateTraces: rows.filter(row => row.candidateHits !== null).length,
       bothCandidates: both("candidateHits"), bothContexts: both("contextHits"), bothCited: both("citedHits"),
       executedChain: count("executedChain"), chain: count("chain"), grounded: count("grounded"),
       injected: count("injected"), replanApplied: count("replanApplied"), evidenceAndSteps: count("evidenceAndSteps") });
@@ -122,6 +131,7 @@ try {
   report.finishedAt = new Date().toISOString();
   if (values.output) await writeFile(values.output, JSON.stringify(report, null, 2) + "\n", { flag: "wx" });
   console.log(JSON.stringify({ mode: report.mode, summary: report.summary }, null, 2));
+  if (report.rows.some(row => row.error)) process.exitCode = 1;
 } finally {
   await rm(directory, { recursive: true, force: true });
 }

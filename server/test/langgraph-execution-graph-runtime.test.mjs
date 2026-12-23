@@ -139,6 +139,10 @@ const readGolden = (caseName) =>
 // as one full pass with the mid-test failure switched off locally, and the
 // suite with the old rule (any Error's message) matched every old golden.
 // The read-only native goldens (readGolden) were not rewritten.
+//
+// startup-recovery alone gained `leaseEpoch` in its resume claim (2026-12-22):
+// the run service takes its leases from the store, so recovery claims the
+// graph under a lease here as it does in production.
 const assertMatchesNativeGolden = (caseName, maskedValue) =>
   assertMatchesGraphGolden(GOLDEN_SUITE, caseName, maskedValue);
 

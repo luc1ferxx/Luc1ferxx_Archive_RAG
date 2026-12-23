@@ -1,20 +1,44 @@
 // Independent oracle for the small, deterministic contract presentation.
 // Neither the extraction code nor the renderer under test supplies expected
-// values, field names, risk topics or action labels to this module.
+// values, field names, risk topics or action labels to this module: both
+// languages are written by hand, and the question picks one.
 import { DOCCOMPARE_FIXTURES } from "./build-doccompare-fixtures.mjs";
 
 const fields = {
   notice_days: {
-    label: "解约通知期", unit: "days", display: "天",
-    review: "核对最早通知截止日，避免错过解约窗口",
+    unit: "days",
+    zh: { label: "解约通知期", display: "天", review: "核对最早通知截止日，避免错过解约窗口" },
+    en: {
+      label: "Termination notice period", display: "days",
+      review: "check the earliest notice deadline so that no termination window is missed",
+    },
   },
   liability_months: {
-    label: "责任上限（费用月数）", unit: "months", display: "个月",
-    review: "核对赔偿责任覆盖的费用周期和例外条款",
+    unit: "months",
+    zh: { label: "责任上限（费用月数）", display: "个月", review: "核对赔偿责任覆盖的费用周期和例外条款" },
+    en: {
+      label: "Liability cap (months of fees)", display: "months",
+      review: "check the fee period the liability cap covers and its exceptions",
+    },
   },
+  // No fixture states a payment term, so its review topic is the missing text.
   payment_days: {
-    label: "付款期限", unit: "days", display: "天",
-    review: "补齐或澄清付款期限原文后再判断",
+    unit: "days",
+    zh: { label: "付款期限", display: "天", review: "补齐或澄清付款期限原文后再判断" },
+    en: {
+      label: "Payment term", display: "days",
+      review: "find or clarify the source text of the payment term before judging it",
+    },
+  },
+};
+const phrases = {
+  zh: {
+    open: "「", close: "」", comma: "，", stop: "。", missing: "缺少可核对的原文", difference: "相差 ", review: "建议复核 ",
+    waiting: "待办尚未创建，等待确认。", skipped: "未达到指定条件，跳过待办。",
+  },
+  en: {
+    open: '"', close: '"', comma: ", ", stop: ".", missing: "no quotable source text", difference: "a difference of ", review: "Suggested review: ",
+    waiting: "The task has not been created yet, pending your confirmation.", skipped: "The condition is not met, so the task is skipped.",
   },
 };
 const fixtures = Object.values(DOCCOMPARE_FIXTURES);
@@ -53,6 +77,8 @@ export const inspectContractOutput = ({ testCase, plan, sources, answer }) => {
   const risk = lookup("risk_review");
   const action = lookup("task.create");
   const condition = testCase.condition;
+  const language = /\p{Script=Han}/u.test(testCase.question) ? "zh" : "en";
+  const phrase = phrases[language];
   const review = testCase.tools.includes("risk_review");
   const status = testCase.facts.some((f) => f.value === null) ? "partial" : "completed";
   const issues = new Set();
@@ -71,7 +97,7 @@ export const inspectContractOutput = ({ testCase, plan, sources, answer }) => {
   const comparison = rendered.slice(0, keys.length);
   const order = [];
   for (const key of keys) {
-    const { label, display } = fields[key];
+    const { label, display } = fields[key][language];
     const index = comparison.findIndex((line) => line.startsWith(label + " — "));
     if (index < 0) {
       issues.add("missing_clause");
@@ -79,14 +105,14 @@ export const inspectContractOutput = ({ testCase, plan, sources, answer }) => {
     }
     order[index] = key;
     const facts = testCase.facts.filter((fact) => fact.field === key);
-    const parts = comparison[index].slice(label.length + 3).split("，");
+    const parts = comparison[index].slice(label.length + 3).split(phrase.comma);
     const complete = facts.every((fact) => fact.value !== null);
     if (parts.length !== facts.length + Number(complete)) issues.add("clause_shape");
     for (const [i, fact] of facts.entries()) {
-      const name = fixtures.find((doc) => doc.docId === fact.docId).fileName;
-      const item = parts[i]?.replace(/。$/, "") ?? "";
+      const name = phrase.open + fixtures.find((doc) => doc.docId === fact.docId).fileName + phrase.close;
+      const item = parts[i]?.endsWith(phrase.stop) ? parts[i].slice(0, -1) : parts[i] ?? "";
       if (fact.value === null) {
-        if (item !== name + " 缺少可核对的原文") issues.add("missing_claim");
+        if (item !== name + " " + phrase.missing) issues.add("missing_claim");
         continue;
       }
       const rank = evidence.find((e) => e.docId === fact.docId && e.field === key)?.sourceRank;
@@ -94,26 +120,25 @@ export const inspectContractOutput = ({ testCase, plan, sources, answer }) => {
       if (!item.startsWith(claim + " ") && item !== claim) issues.add("value_or_unit");
       else if (item !== claim + " [Source " + rank + "]") issues.add("source_label");
     }
-    if (complete && parts.at(-1) !== "相差 " + Math.abs(facts[0].value - facts[1].value) + " " + display + "。") {
+    if (complete && parts.at(-1) !== phrase.difference + Math.abs(facts[0].value - facts[1].value) + " " + display + phrase.stop) {
       issues.add("difference");
     }
   }
-  if (rendered.some((line) => line.includes("冲突")) || evidence.some((item) => item.status === "conflict")) {
+  if (rendered.some((line) => /冲突|conflict/i.test(line)) || evidence.some((item) => item.status === "conflict")) {
     issues.add("false_conflict");
   }
   if (!same(comparison, lines(compare?.summary))) issues.add("comparison_summary");
   let next = keys.length;
   if (review) {
-    const expected = "建议复核 " + order.map((key) => fields[key].review).join("，") + "。";
+    const expected = phrase.review + order.map((key) => fields[key][language].review).join(phrase.comma) + phrase.stop;
     if (order.length !== keys.length || normalize(risk?.summary) !== expected || rendered[next] !== expected) {
       issues.add("risk_summary");
     }
     next++;
   }
   if (condition) {
-    const expected = condition.met ? "待办尚未创建，等待确认。" : "未达到指定条件，跳过待办。";
-    if (normalize(action?.summary) !== expected || rendered[next++] !== expected ||
-        (condition.met && rendered[next++] !== "Approve Create Task?")) issues.add("action_summary");
+    const expected = condition.met ? phrase.waiting : phrase.skipped;
+    if (normalize(action?.summary) !== expected || rendered[next++] !== expected) issues.add("action_summary");
   }
   if (rendered.length !== next) issues.add("unexpected_content");
   return [...issues];

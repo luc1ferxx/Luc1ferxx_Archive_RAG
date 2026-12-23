@@ -1,6 +1,8 @@
 import { act, render, renderHook, screen } from "@testing-library/react";
 import { vi } from "vitest";
+import { createTranslator } from "../archiveI18n";
 import RenderQA from "../components/RenderQA";
+import { buildEvidenceSpineModel } from "../components/evidenceSpine";
 import { useAgentRunActions } from "./useAgentRunActions";
 import { useChatSession } from "./useChatSession";
 
@@ -173,17 +175,25 @@ describe("useAgentRunActions capability approval binding", () => {
     expect(messageInfo).toHaveBeenCalledWith("app.approvalDenied");
   });
 
-  it("replaces both plan snapshots on a run-only denial", async () => {
-    const pending = { goals: [{ id: "task", status: "waiting_for_user" }] };
-    const skipped = { goals: [{ id: "task", status: "skipped" }] };
+  it("replaces both plan snapshots on a run-only denial, and keeps the comparison", async () => {
+    const plan = (status, summary) => ({
+      goals: [
+        { id: "compare", status: "completed", summary: "a.pdf 30 days, b.pdf 90 days." },
+        { id: "task", status, summary },
+      ],
+    });
+    const pending = plan("waiting_for_user", "Not created yet.");
+    const skipped = plan("skipped", "Denied.");
     const gate = { approvalObjectHash: APPROVAL_OBJECT_HASH, id: "task-gate" };
     requestAgentRunActionMock.mockResolvedValue({
       run: { result: { agentTaskPlan: skipped }, status: "completed", steps: [] },
     });
     const { result } = renderWithSession({
+      agentAnswer: "a.pdf 30 days, b.pdf 90 days.\nNot created yet.",
       agentRunId: "run-1",
       agentTaskPlan: pending,
       agentObservability: { taskPlan: pending, budget: { used: {} } },
+      ragAnswer: "a.pdf 30 days, b.pdf 90 days.\nNot created yet.",
     });
     await act(async () => {
       await result.current.actions.handleAgentApprovalAction({ action: "deny", gate, turnIndex: 0 });
@@ -191,6 +201,32 @@ describe("useAgentRunActions capability approval binding", () => {
     const answer = result.current.session.currentTurn.answer;
     expect(answer.agentTaskPlan).toEqual(skipped);
     expect(answer.agentObservability).toEqual({ taskPlan: skipped, budget: { used: {} } });
+    expect(answer.agentAnswer).toBe("a.pdf 30 days, b.pdf 90 days.\nDenied.");
+    expect(answer.ragAnswer).toBe(answer.agentAnswer);
+  });
+
+  it.each([
+    ["ends the document card's question too", "Approve Create Task?", "app.approvalDeniedAnswer"],
+    ["leaves a document answer as it is", "Payment is due in 30 days.", "Payment is due in 30 days."],
+  ])("a denied to-do %s", async (_name, ragAnswer, expected) => {
+    requestAgentRunActionMock.mockResolvedValue({ run: { status: "completed", steps: [] } });
+    const { result } = renderWithSession({
+      agentAnswer: "Approve Create Task?",
+      agentRunId: "run-1",
+      clarification: { needed: true, question: "Approve Create Task?" },
+      ragAnswer,
+    });
+    await act(async () => {
+      await result.current.actions.handleAgentApprovalAction({
+        action: "deny",
+        gate: { approvalObjectHash: APPROVAL_OBJECT_HASH, id: "task-gate" },
+        turnIndex: 0,
+      });
+    });
+    expect(result.current.session.currentTurn.answer).toMatchObject({
+      agentAnswer: "app.approvalDeniedAnswer",
+      ragAnswer: expected,
+    });
   });
 
   it.each(["approve", "deny"])(
@@ -350,13 +386,100 @@ describe("useAgentRunActions after a Capability ran", () => {
     }
   );
 
-  it("shows any other approved answer (a web search) with the sources it came with", async () => {
+  const SKILL = { label: "Document RAG", skillId: "document_rag", skillVersion: "1.0.0" };
+  const WAITING_PLAN = { status: "waiting_for_user" };
+  const COMPLETED_PLAN = { status: "completed" };
+  const READ_ANSWER = {
+    agentObservability: {
+      budget: { used: { documentRagCalls: 1 } },
+      executionLoop: { followUpsRun: 0 },
+      executionPlanner: { selectedPlannerId: "deterministic", status: "selected" },
+      selectedSkills: [SKILL],
+      skills: [{ ...SKILL, attempts: 1, citationCount: 6, status: "completed" }],
+      taskPlan: WAITING_PLAN,
+    },
+    agentSkills: [],
+    agentTaskPlan: WAITING_PLAN,
+    agentWorkingMemory: {
+      checkedQueries: [{ label: "Compare contract clauses", queryId: "contract:read" }],
+    },
+    ragEvidenceSummary: {
+      confident: true,
+      docCoverage: { coveredDocIds: ["doc-a"], selectedDocIds: ["doc-a"] },
+    },
+    ragSources: QUOTED,
+  };
+  // What the approved step answers with in place of these fields.
+  const THIN_EVIDENCE = {
+    agentObservability: {
+      agentMode: "capability",
+      budget: { used: { documentRagCalls: 1 } },
+      taskPlan: COMPLETED_PLAN,
+    },
+    agentSkills: [],
+    agentWorkingMemory: {},
+    ragEvidenceSummary: null,
+    ragSources: PLAN_ROWS,
+  };
+
+  it.each(Object.keys(RUN_ACTIONS))(
+    "shows a contract task's evidence as it was after the %s, with the server's plan and status",
+    async (action) => {
+      const evidencePanel = (answer) =>
+        buildEvidenceSpineModel({
+          answer,
+          evidenceSummary: answer.ragEvidenceSummary,
+          sourceCount: answer.ragSources.length,
+          t: createTranslator("en"),
+        });
+      const { result } = await run(action, {
+        response: { ...THIN_EVIDENCE, agentTaskPlan: COMPLETED_PLAN },
+        turnAnswer: READ_ANSWER,
+      });
+      const { answer } = result.current.session.currentTurn;
+
+      expect(evidencePanel(answer)).toEqual(evidencePanel(READ_ANSWER));
+      expect(answer).toMatchObject({
+        agentObservability: { agentMode: "capability", taskPlan: COMPLETED_PLAN },
+        agentRunStatus: "completed",
+        agentTaskPlan: COMPLETED_PLAN,
+      });
+    }
+  );
+
+  it("shows any other approved answer (an arXiv import) with the evidence it came with", async () => {
     const { result } = await run("approval", {
-      response: { ragSources: PLAN_ROWS },
-      turnAnswer: { ragSources: QUOTED },
+      response: THIN_EVIDENCE,
+      turnAnswer: READ_ANSWER,
     });
 
-    expect(result.current.session.currentTurn.answer.ragSources).toEqual(PLAN_ROWS);
+    expect(result.current.session.currentTurn.answer).toMatchObject(THIN_EVIDENCE);
+  });
+
+  const WEB = { agentMode: "web", ragSources: [], ragEvidenceSummary: null };
+  WEB.agentAnswer = WEB.mcpAnswer = WEB.ragAnswer = "Net 30 is usual.";
+
+  it.each(Object.keys(RUN_ACTIONS))(
+    "keeps the document answer and its sources beside the web answer after the %s",
+    async (action) => {
+      const read = { agentAnswer: "Approve Web Search?", ragAnswer: "45 days. [Source 1]", ragSources: QUOTED };
+      const { result, setSelectedSource } = await run(action, { response: WEB, turnAnswer: read });
+
+      expect(result.current.session.currentTurn.answer).toMatchObject({
+        agentAnswer: WEB.agentAnswer,
+        mcpAnswer: WEB.mcpAnswer,
+        ragAnswer: read.ragAnswer,
+        ragSources: QUOTED,
+      });
+      expect(setSelectedSource).toHaveBeenLastCalledWith(QUOTED[0]);
+    }
+  );
+
+  it("fills the document card with the web answer when no document was read", async () => {
+    const waiting = { agentAnswer: "Approve Web Search?", ragAnswer: "Approve Web Search?", ragSources: [] };
+    const { result } = await run("approval", { response: WEB, turnAnswer: waiting });
+
+    expect(result.current.session.currentTurn.answer).toMatchObject(WEB);
   });
 });
 
@@ -426,6 +549,56 @@ describe("useAgentRunActions after a decision fails", () => {
     expect(screen.queryByText("Approve Web Search?")).toBeNull();
     expect(result.current.session.conversation[0].answer.agentAnswer).toBe(
       "app.approvalNotCompletedAnswer"
+    );
+  });
+
+  it("shows the finished run's answer when only the reply to the approval was lost", async () => {
+    requestAgentRunActionMock.mockRejectedValue({
+      response: { data: { error: "Agent run is not waiting for user input." }, status: 409 },
+    });
+    fetchAgentRunMock.mockResolvedValue({
+      approvalGates: [{ ...PENDING_GATE, status: "approved" }],
+      result: { answer: "Net 30 is usual." },
+      runId: "run-1",
+      status: "completed",
+      steps: [],
+    });
+    const { result } = renderWithPendingGate();
+
+    await act(() =>
+      result.current.actions.handleAgentApprovalAction({ action: "approve", gate: PENDING_GATE, turnIndex: 0 })
+    );
+
+    expect(result.current.session.currentTurn.answer.agentAnswer).toBe("Net 30 is usual.");
+  });
+
+  it("keeps a contract task's comparison beside the reason its to-do failed", async () => {
+    requestAgentRunActionMock.mockRejectedValue({
+      response: { data: { error: "Storage failed." }, status: 500 },
+    });
+    fetchAgentRunMock.mockResolvedValue({
+      result: {
+        agentTaskPlan: {
+          goals: [{ summary: "a.pdf 30 days, b.pdf 90 days." }, { summary: "Creating the task failed." }],
+        },
+        answer: "",
+      },
+      runId: "run-1",
+      status: "failed",
+      steps: [],
+    });
+    const { result } = renderWithPendingGate();
+
+    await act(async () => {
+      await result.current.actions.handleAgentApprovalAction({
+        action: "approve",
+        gate: PENDING_GATE,
+        turnIndex: 0,
+      });
+    });
+
+    expect(result.current.session.conversation[0].answer.agentAnswer).toBe(
+      "a.pdf 30 days, b.pdf 90 days.\nCreating the task failed.\napp.approvalNotCompletedAnswer"
     );
   });
 

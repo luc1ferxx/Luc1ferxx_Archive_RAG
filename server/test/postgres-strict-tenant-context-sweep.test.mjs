@@ -8,7 +8,7 @@ import test, { after, before } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { buildTextPdf } from "../evaluation/load-bench-pdf.mjs";
-import { buildFakeChatAnswer, hashEmbedding } from "../evaluation/run-api-load-bench.mjs";
+import { buildFakeChatAnswer, hashEmbedding } from "../demo/fake-model.js";
 import { startFakePostgres, TENANT_SETTINGS_TEXT } from "./postgres-replica-fake-server.mjs";
 
 // POSTGRES_TENANT_CONTEXT=strict refuses every PostgreSQL call made with no

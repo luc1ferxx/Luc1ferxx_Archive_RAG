@@ -1,4 +1,5 @@
-import { extractMeaningfulTokens, normalizeSearchText } from "../text-utils.js";
+import { buildSelectedDocumentsSection } from "../skills/custom/custom-skill-contract.js";
+import { extractMatchTerms, normalizeSearchText } from "../text-utils.js";
 import {
   BUILT_IN_CAPABILITY_VERSION,
   CAPABILITY_IDS,
@@ -32,10 +33,15 @@ const getProfileSearchText = (document = {}) => {
 
 const scoreDocumentForQuery = ({ document, queryTerms }) => {
   const normalizedProfileText = normalizeSearchText(getProfileSearchText(document));
+  const fileName = normalizeSearchText(document.fileName);
+  // A file name spells out the everyday short word: 年休假 for 年假.
+  const spellsOut = (term) =>
+    /^\p{Script=Han}{2}$/u.test(term) &&
+    new RegExp([...term].join("\\p{Script=Han}{1,3}"), "u").test(fileName);
   let score = 0;
 
   for (const term of queryTerms) {
-    if (normalizedProfileText.includes(term)) {
+    if (normalizedProfileText.includes(term) || spellsOut(term)) {
       score += 1;
     }
   }
@@ -54,7 +60,7 @@ const discoverDocuments = ({
     docIdFilter.size > 0
       ? documents.filter((document) => docIdFilter.has(document.docId))
       : documents;
-  const queryTerms = [...new Set(extractMeaningfulTokens(question))];
+  const queryTerms = [...new Set(extractMatchTerms(question))];
 
   return candidateDocuments
     .map((document) => ({
@@ -141,15 +147,11 @@ const normalizeCompareBatches = (input = {}) => {
 };
 
 const buildCompareBatchQuestion = ({ batch = {}, documents = [], question }) => {
-  const documentList = documents
-    .map((document) => `- ${document.fileName ?? document.docId}`)
-    .join("\n");
-
   return [
     "Compare the selected documents using only citation-backed document evidence.",
     "Call out common ground, differences, conflicts, missing terms, and evidence limits.",
     "Do not infer unsupported claims. Every substantive comparison point needs citations.",
-    documentList ? `Selected documents:\n${documentList}` : "",
+    buildSelectedDocumentsSection(documents),
     `Batch: ${batch.id}`,
     `Original request: ${normalizeText(batch.question) || normalizeText(question)}`,
   ]

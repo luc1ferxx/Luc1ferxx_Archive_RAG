@@ -33,9 +33,11 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
+  collectEvalRows,
   describeChunkingConfig,
   describeEvaluationCheckout,
   describeRetrievalConfig,
+  describeStoppedRun,
   describeRunConfigDifferences,
   sumTextChars,
 } from "./eval-run-config.js";
@@ -212,8 +214,8 @@ export const countSparseOnlyCandidates = (results) =>
 
 /**
  * Two reports pair by question id, so they must come from the same sample:
- * the same corpus file, seed and requested case count. A report from before
- * a field is not refused on that field.
+ * the same corpus file, seed and requested case count, all asked. A report
+ * from before a field is not refused on that field.
  */
 export const assertComparableSample = (config, otherConfig = {}, { label = "the other report" } = {}) => {
   for (const field of ["corpus", "seed", "cases"]) {
@@ -224,6 +226,10 @@ export const assertComparableSample = (config, otherConfig = {}, { label = "the 
         `${label} ran ${field} ${JSON.stringify(other)}, this run ${JSON.stringify(config[field])}: the questions would not pair.`
       );
     }
+  }
+
+  if (otherConfig?.stopped) {
+    throw new Error(`${label} stopped ${otherConfig.stopped}: it is no baseline.`);
   }
 };
 
@@ -245,7 +251,7 @@ const formatMarkdown = (report) => {
   const lines = [
     "# QASPER evidence recall (single-document QA route)",
     "",
-    `Generated ${report.generatedAt}; corpus \`${config.corpus}\`; ${report.rows.length} answerable questions, seed ${config.seed}; embedding ${config.embeddingModel} (query prefix ${JSON.stringify(config.queryPrefix)}, document prefix ${JSON.stringify(config.documentPrefix)}); retrieval top-K ${config.retrievalTopK}; query adapter ${config.queryAdapter ?? "none"}; chunking ${formatChunking(config.chunking)}; retrieval ${formatRetrieval(config.retrieval)}; commit ${formatCheckout(config.git)}.`,
+    `Generated ${report.generatedAt}; corpus \`${config.corpus}\`; ${report.rows.length} answerable questions${config.stopped ? ` (stopped ${config.stopped})` : ""}, seed ${config.seed}; embedding ${config.embeddingModel} (query prefix ${JSON.stringify(config.queryPrefix)}, document prefix ${JSON.stringify(config.documentPrefix)}); retrieval top-K ${config.retrievalTopK}; query adapter ${config.queryAdapter ?? "none"}; chunking ${formatChunking(config.chunking)}; retrieval ${formatRetrieval(config.retrieval)}; commit ${formatCheckout(config.git)}.`,
     ...(report.timing
       ? [`Ingest ${Math.round(report.timing.ingestMs / 1000)} s, retrieval ${Math.round(report.timing.retrievalMs / 1000)} s.`]
       : []),
@@ -361,7 +367,6 @@ const main = async () => {
     });
   }
 
-  const rows = [];
   const timing = { ingestMs: null, retrievalMs: null };
 
   try {
@@ -401,7 +406,7 @@ const main = async () => {
     timing.ingestMs = Math.round(performance.now() - ingestStartedAt);
     const retrievalStartedAt = performance.now();
 
-    for (const [index, testCase] of cases.entries()) {
+    const rows = await collectEvalRows(cases, async (testCase, index) => {
       const expected = new Set(testCase.expectedEvidence[0].pages);
       const { evidenceRequirementCount, results } = await retrieveQaCandidates({
         docIds: [testCase.docKeys[0]],
@@ -427,7 +432,11 @@ const main = async () => {
         ])
       );
 
-      rows.push({
+      if ((index + 1) % 100 === 0) {
+        console.log(`retrieved ${index + 1}/${cases.length}`);
+      }
+
+      return {
         ...contextHits,
         gateConfident: confidence.confident,
         admitted: confidence.usableResults.some((result) => expected.has(pageOf(result))),
@@ -443,12 +452,8 @@ const main = async () => {
         hitSparseRank,
         id: testCase.id,
         sparseOnlyCandidateCount,
-      });
-
-      if ((index + 1) % 100 === 0) {
-        console.log(`retrieved ${index + 1}/${cases.length}`);
-      }
-    }
+      };
+    });
 
     timing.retrievalMs = Math.round(performance.now() - retrievalStartedAt);
 
@@ -464,6 +469,7 @@ const main = async () => {
       retrieval: await describeRetrievalConfig(),
       retrievalTopK: config.getRetrievalTopK(),
       seed,
+      ...describeStoppedRun(cases, rows),
     };
     const report = {
       comparison: other

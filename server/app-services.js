@@ -321,7 +321,6 @@ export const createAppServices = (options = {}, { uploadsDirectory }) => {
     options.agentRunService ??
     createAgentRunService({
       agentRunStore,
-      executionLeases: typeof agentRunStore.acquireLease === "function",
     });
   const workspaceArtifactStore =
     options.workspaceArtifactStore ?? createDefaultWorkspaceArtifactStore();

@@ -1196,7 +1196,8 @@ export const cleanupExpiredUploadSessions = async ({
   ttlMs = DEFAULT_UPLOAD_SESSION_TTL_MS,
   now = Date.now(),
 } = {}) => {
-  const parsedEnvTtl = Number.parseInt(process.env.UPLOAD_SESSION_TTL_MS, 10);
+  // Not parseInt: "24h" would be 24 milliseconds.
+  const parsedEnvTtl = Number(process.env.UPLOAD_SESSION_TTL_MS);
   const effectiveTtl =
     Number.isInteger(parsedEnvTtl) && parsedEnvTtl > 0 ? parsedEnvTtl : ttlMs;
 

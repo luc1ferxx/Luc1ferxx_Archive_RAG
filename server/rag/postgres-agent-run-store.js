@@ -128,12 +128,16 @@ const toIsoText = (value) => {
 
 // Called only after taking the row lock (lockRunRowFirst). clock_timestamp()
 // is the database wall clock at the check, even after waiting on that lock.
-// A token-less caller can never mutate an outstanding, even expired, lease.
+// A token-less caller passes an expired lease only on a finished run, whose
+// process stopped before the release. A running or waiting run keeps it until
+// acquireLease takes over.
 const leasePredicate = (lease, firstParam) => lease
   ? `lease_owner = $${firstParam}::uuid
      AND lease_epoch = $${firstParam + 1}::bigint
      AND lease_expires_at > clock_timestamp()`
-  : "lease_owner IS NULL";
+  : `(lease_owner IS NULL
+      OR (lease_expires_at <= clock_timestamp()
+          AND status IN ('canceled', 'completed', 'failed')))`;
 
 const leaseParams = (lease) => lease ? [lease.owner, lease.epoch] : [];
 const leaseDeadline = (param) => `clock_timestamp() + $${param}::integer * interval '1 millisecond'`;
@@ -1200,26 +1204,36 @@ export const createPostgresAgentRunStore = ({
         : null;
     },
 
-    async list({ accessScope = {}, status = "", limit, offset } = {}) {
+    async list({ accessScope = {}, failedStepOnly = false, status = "", limit, offset, view } = {}) {
       await initialize();
 
+      const isSummary = view === "summary";
       const scope = normalizeTaskAccessScope(accessScope);
       const normalizedStatus = normalizeText(status);
       const pagination = normalizePaginationParams({ limit, offset });
       const result = await query(
         `
-          SELECT ${agentRunSelectColumns}
+          SELECT ${isSummary ? "run_id, status, goal, updated_at" : agentRunSelectColumns}
           FROM ${runsTable}
           WHERE user_id = $1
             AND workspace_id = $2
             AND ($3 = '' OR status = $3)
+            ${failedStepOnly ? `AND steps @> '[{"status": "failed"}]'` : ""}
           ORDER BY updated_at DESC, run_id ASC
           LIMIT $4 OFFSET $5
         `,
         [scope.userId, scope.workspaceId, normalizedStatus, pagination.limit, pagination.offset]
       );
+      const listed = result.rows.map((row) => mapRowToAgentRun(row)).filter(Boolean);
 
-      return result.rows.map((row) => mapRowToAgentRun(row)).filter(Boolean);
+      return isSummary
+        ? listed.map((run) => ({
+            runId: run.runId,
+            status: run.status,
+            goal: run.goal,
+            updatedAt: run.updatedAt,
+          }))
+        : listed;
     },
 
     /**

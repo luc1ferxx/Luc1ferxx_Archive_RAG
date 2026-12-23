@@ -73,6 +73,16 @@ test("API routes coverage fails when any tracked route is absent", () => {
   );
 });
 
+test("the contract to-do's modules count under the agent core thresholds", () => {
+  const agentGroup = COVERAGE_GROUPS.find((group) => group.id === "rag_agent_core");
+  const expectedPaths = ["server/rag/contract-task-authorization.js", "server/rag/contract-task-plan.js"];
+
+  assert.deepEqual(
+    findMissingEnforcedCoverage({ expectedPaths, observedRows: [], groups: [agentGroup] }).map(({ filePath }) => filePath),
+    expectedPaths
+  );
+});
+
 test("tracked source inventory excludes tests and ignores untracked files", () => {
   assert.deepEqual(
     parseTrackedBackendSourcePaths(

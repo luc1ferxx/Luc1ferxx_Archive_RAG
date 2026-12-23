@@ -37,8 +37,11 @@ import {
 //     decisions and result, the private graph checkpoint included, through
 //     the store's revision CAS with updatedAt kept. A run that is still
 //     running or waiting for the user is skipped, because its persisted
-//     outputs are what a resume reconciles against; approval snapshots and
-//     run events are not rewritten.
+//     outputs are what a resume reconciles against, and so is one whose
+//     execution lease is still held (its request is ending, or its process
+//     died within the last lease). A skipped run keeps the text and is
+//     counted as skippedActive; approval snapshots and run events are not
+//     rewritten.
 //   * workspace artifacts that cite it: citation excerpts and quoted payload
 //     text removed, verbatim quotes in the body replaced, and the artifact
 //     marked source_deleted (migration 040).
@@ -178,6 +181,15 @@ export const createDocumentDeletionCascade = ({
         });
         return "redacted";
       } catch (error) {
+        if (error?.code === "AGENT_RUN_LEASE_LOST") {
+          // No later pass returns to this run, so the skip is logged.
+          logger.warn?.(
+            "[document-deletion] skipped an agent run under an execution lease; it keeps the deleted text.",
+            { runId: current.runId }
+          );
+          return "skippedActive";
+        }
+
         if (!isAgentRunRevisionConflictError(error)) {
           throw error;
         }

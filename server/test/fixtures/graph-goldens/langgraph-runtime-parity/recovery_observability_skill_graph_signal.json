@@ -1464,7 +1464,7 @@
           "retryOfStepId": "manual-retry-step",
           "startedAt": "",
           "status": "completed",
-          "summary": "Retry queued for document_rag.",
+          "summary": "document_rag completed.",
           "traceStepId": "",
           "type": "document_rag",
           "updatedAt": "<time>"
@@ -3770,7 +3770,8 @@
           "replans": [],
           "resumeClaim": {
             "claimId": "<id>",
-            "claimedAt": "<time>"
+            "claimedAt": "<time>",
+            "leaseEpoch": 1
           },
           "sequence": 5,
           "version": "v1"

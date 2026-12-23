@@ -54,7 +54,10 @@ OPENAI_API_KEY=ollama
 OPENAI_CHAT_MODEL=qwen2.5:7b
 OPENAI_EMBEDDING_MODEL=nomic-embed-text
 RAG_EMBEDDING_DIMENSIONS=768
+RAG_ANSWER_MAX_TOKENS=1024
 ```
+
+`RAG_ANSWER_MAX_TOKENS` 限制每次生成文档答案的长度。应用默认不设；本地 7B 在 `RAG_ANSWER_TEMPERATURE=0` 时出现过一直生成到超时。
 
 ### 版面解析（可选）
 
@@ -286,7 +289,7 @@ ARCHIVE_RAG_ROLE=api           PORT=5001 node server.js
   - api 的端口和基础文件里的端口一样绑定 `ARCHIVE_RAG_BIND_HOST`（默认 `127.0.0.1`），各层的数据库地址用同一个 `POSTGRES_PASSWORD`，见上面的"端口与网络暴露"。
   - `--scale` 起的副本共用一个 DNS 名（例如 `--scale retrieval=2` 的 `http://retrieval:5002`），service client 把它当成一个副本，负载靠 Docker DNS 在建连时分散。要用按副本的最少在途选择和故障转移，得在地址里逐个列出副本。只有检索层和模型网关能这样扩，api 和 agent 各跑一个。
   - `--scale agent=2` 时 `AGENT_SERVICE_URL=http://agent:5001` 仍只有一个地址，启动时的拓扑检查看不出来。api 的 `/health` 会解析这个主机名（最多等 250 毫秒，同一个名字同时只解析一次；解析器更慢时这次不报）：同一协议族解析出多个地址时，`checks.agentService` 报 `warning`（`warnings: ["several_agents_behind_one_name"]`，启动时的健康摘要里是 `agentService=warning`）。一个 IPv4 加一个 IPv6 地址算一台主机。前面放了负载均衡（或 Kubernetes 的 ClusterIP Service）、只解析出一个地址时查不出来；反过来，负载均衡本身解析出多个地址时（例如跨多个可用区的云负载均衡、DNS 轮询），后面即使只有一个 agent 也会报，这时以负载均衡的目标数为准。
-  - 2026-11-20 在 ca7184a0 上真正构建并启动过一次（hmac、静态 token、宿主机 Ollama 作上游）：五个服务都 healthy，上传、问答、arXiv 搜索→确认→导入都走通，`--scale agent=2` 时 `/health` 报告警（见 [evaluation.md](evaluation.md)）。CI 不构建它，只由 `test/deployment-contract.test.mjs` 按文本固定（不调用 docker）。
+  - 2026-11-20 在 ca7184a0 上真正构建并启动过一次（hmac、静态 token、宿主机 Ollama 作上游）：五个服务都 healthy，上传、问答、arXiv 搜索→确认→导入都走通，`--scale agent=2` 时 `/health` 报告警（见 [evaluation.md](evaluation.md)）。CI 的 `container-build` job 用 `docker compose config` 检查它能解析，并构建它用的应用镜像，但不启动它；文本由 `test/deployment-contract.test.mjs` 固定（不调用 docker）。
 - 仓库里没有 Kubernetes 清单。
 
 ### 内部身份与密钥
@@ -509,11 +512,12 @@ prometheus --config.file=/etc/prometheus/prometheus.example.yml
 `.github/workflows/real-model-eval.yml`：每周一定时跑，也可以手动触发，手动时可以指定对话模型，以及 QASPER 答题的题数。
 
 - 在 GitHub 的 CPU 机器上装 Ollama，拉取 `nomic-embed-text` 和对话模型（默认 `qwen2.5:7b`）。模型有缓存，不需要任何 API key。装好后在日志里记下这台 runner 的 CPU 型号、逻辑 CPU 数、每颗 CPU 的物理核数、是否支持 AVX-512，以及 Ollama 版本。温度 0 的答案在两次 CI 运行之间不一样（见下），换了硬件的嫌疑最大。
-- 四步评测：
+- 五步评测：
   1. `verify:quality`：18 项端到端检查，任何一项阻断失败，整个 job 就失败；
   2. QASPER dev 抽样 200 题，测证据能否进入问答候选；召回低于 0.6 就失败（设定下限时实测为 0.655）；
   3. 答题之前检查 Ollama 认不认输出上限：`npm run probe:output-limit` 发一个上限 8 token 的请求，回复必须在 8 个 token 内因长度停下，否则 job 在这一步失败。条件和答题那步相同，题数为 0 时一起跳过。答题那步的上限只有在 Ollama 认 `max_tokens` 时才管用。本机 0.34.4 认 `max_tokens`、不认 `max_completion_tokens`；CI 固定的版本从此在每次答题的运行里都查一遍。不认的话，这一步要等探测的回复自己写完才失败（本机用 `max_completion_tokens` 时写了 723 个 token；CPU 上估计一两分钟，没测过），最多等一个请求超时。没有这一步，答题时遇到停不下来的回复，要等满一次请求超时；一次调用用满 60 秒后不再重发。检查通过后卸载对话模型（`ollama stop`），让答题和加这一步之前一样，从新加载的模型开始。否则在快的 runner 上，答题第一次调模型时还在 Ollama 默认 5 分钟的 keep-alive 之内，会接着用检查加载的模型进程和它的提示缓存；
-  4. QASPER dev 答题，默认 40 题，只出报告，不设门槛。CPU 上 7B 模型大约一分钟答一题。2026-11-10 起这一步按答案侧评测口径跑：`RAG_ANSWER_TEMPERATURE=0`、`RAG_ANSWER_MAX_TOKENS=1024`，只设在这一步上，前面的步骤仍用端点默认（见 evaluation.md“答案温度 0 重测：带输出上限”）。没有上限时，温度 0 下曾有一道题生成到每次重试都超时。温度 0 在本机（Ollama 0.34.4）的两次运行里答案逐字相同；2026-11-10 的两次 CI 运行（0.40.3，只用 CPU）没有做到（见下）。所以这一步的指标有小的变化，不能当成效果。
+  4. QASPER dev 答题，默认 40 题，只出报告，不设门槛。CPU 上 7B 模型大约一分钟答一题。2026-11-10 起这一步按答案侧评测口径跑：`RAG_ANSWER_TEMPERATURE=0`、`RAG_ANSWER_MAX_TOKENS=1024`，只设在这一步和下一步上，前面的步骤仍用端点默认（见 evaluation.md“答案温度 0 重测：带输出上限”）。没有上限时，温度 0 下曾有一道题生成到每次重试都超时。温度 0 在本机（Ollama 0.34.4）的两次运行里答案逐字相同；2026-11-10 的两次 CI 运行（0.40.3，只用 CPU）没有做到（见下）。所以这一步的指标有小的变化，不能当成效果；
+  5. 让 Agent 答同一份抽样的前 10 题（`--surface agent --cases 10`），设置和上一步相同，题数为 0 时一起跳过。只出报告，不设门槛：这一步失败，或者跑满它自己的 90 分钟上限，都不改变 job 的结果。另设 `AGENT_RUN_MAX_DURATION_MS=0`：默认的 5 分钟总时长在 CPU 上可能几次模型调用就用完，之后不再调工具，结果就取决于机器快慢。2026-12-22 加的，加的时候没有在 CI 上跑过，耗时没测。
 - 报告作为 `real-model-eval` artifact 上传；前面的步骤失败也会上传。
 - 首次运行（2026-09-26）约 63 分钟通过：`verify:quality` 18/18，召回 0.655，和本机结果一致。
 - 答题第一次按新口径跑（2026-11-10，手动运行 42909240063，27 分钟）：全部通过。`verify:quality` 18/18，召回 0.775，和前一天（2026-11-09）的每周定时运行逐项相同；答案报告记的是温度 0、上限 1024（`max_tokens`），截断 0。没有一个答案碰到上限，所以那次看不出 Ollama 0.40.3 认不认 `max_tokens`，于是加了第 3 步。

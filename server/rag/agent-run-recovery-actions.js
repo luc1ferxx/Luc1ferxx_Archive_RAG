@@ -182,6 +182,9 @@ export const createAgentRunRecoveryActionService = ({
         status,
         // Recovery must see every run; a capped page would hide stuck runs.
         limit: "all",
+        // A finished run counts only with a failed step to retry, and the
+        // finished ones are kept for ever.
+        failedStepOnly: status === AGENT_RUN_STATUSES.completed,
       });
 
       for (const run of listedRuns?.runs ?? []) {

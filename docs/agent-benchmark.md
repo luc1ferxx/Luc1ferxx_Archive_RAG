@@ -8,14 +8,14 @@ npm run eval:agent-benchmark -- --only gap-06,conditional-04,conditional-06,reco
 node --import ./test/keep-event-loop-alive.mjs --test test/agent-benchmark.test.mjs
 ```
 
-真实模型需显式传 `--real`，直接读取 shell 环境。先用以下命令做本机小样本验证。端口与模型名按本地服务调整。连接计费端点会产生实际费用。
+真实模型需显式传 `--real`，直接读取 shell 环境。先用以下命令做本机小样本验证。其中 single-03 和 compare-04 会调对话模型，其余 6 题由规则完成，最多调向量模型。端口与模型名按本地服务调整。连接计费端点会产生实际费用。
 
 ```sh
 OPENAI_BASE_URL=http://127.0.0.1:11434/v1 OPENAI_API_KEY=ollama \
 OPENAI_EMBEDDING_MODEL=nomic-embed-text OPENAI_CHAT_MODEL=qwen2.5:7b \
 RAG_ANSWER_TEMPERATURE=0 RAG_ANSWER_MAX_TOKENS=256 \
 npm run eval:agent-benchmark -- --real --arms llm,llm-replan \
-  --only single-02,compare-05,multistep-01,gap-01,gap-06,conditional-04,conditional-06,recovery-01 \
+  --only single-03,compare-04,multistep-01,gap-01,gap-06,conditional-04,conditional-06,recovery-01 \
   --output /tmp/contracts-local.json
 ```
 
@@ -43,13 +43,13 @@ npm run eval:agent-benchmark -- --real --arms llm,llm-replan \
 - `candidateRecall` 看期望意图是否进入候选。故障导致响应丢失时用相同问题单独调用候选生成器，标注 `rules_probe`。`selectionCorrect` 只看可观察到选择的行，`selectionWhenRecalled` 进一步限制为已召回的行。`multipleCandidates` 区分真正有多项可选的请求。
 - `toolsCorrect` 核对操作顺序和实际读取。复合任务的两个逻辑步骤可共用一次 document_rag。`evidence` 对自由文本按同一分句的数量、单位、来源编号、文档和页码严格匹配，可能漏掉其他正确措辞。结构化计划按文档、字段、数值、单位、引用页核对。`wrongAction` 包括意外请求审批、无证据的审批和未授权执行。
 - `pairedReplanGain` 在两组都有的相同题号上计算（补救成功数减退步数）除以配对数，保留胜负题号。模型生成具有随机性，单次差异仅供排查。报告的 `failures` 按题列出中文失败原因。超时注入会产生预期的错误日志，无补救时记任务失败。意外运行异常使 CLI 退出非零，答错本身不影响进程退出码。
-- 每项比率保留分子和分母。p50/p95 为每题端到端耗时，关闭语义缓存和查询向量缓存。token 与美元费用只统计该题期间的模型调用，不含 PDF 入库和本地运行成本。`tokenSources` 区分估算和实测，`rowsWithKnownCost` 表示费用完整的题数。未知项为 `null`，不会按零补齐。
+- 每项比率保留分子和分母。p50/p95 为每题端到端耗时，关闭语义缓存和查询向量缓存。token 与美元费用只统计该题期间的模型调用，不含 PDF 入库和本地运行成本。`tokenSources` 区分估算和实测，`rowsWithKnownCost` 表示费用完整的题数。未知项为 `null`，不会按零补齐。真实模式下一次模型都没调的题，用量是已知的 0。
 
 ## 第二版判分和诊断
 
 用 `conditional-06` 做反例。固定内部数值、证据和跳过待办的状态，仅将用户可见回答换成“A 为 90 天，B 为 30 天。待办已创建”。旧版仍给满分，第二版的 `finalAnswerConsistent` 和 `taskSuccess` 都会失败。
 
-[独立判分器](../server/evaluation/agent-benchmark-contract.js) 用 PDF 事实表验证每条结构化声明。它核对文档名、单位、页码、片段、引用编号、差值和正文中的对应关系，检查每项风险复核建议和待办的状态文案。两份文档都没写付款期限时，应逐份标注缺失，不能编出数字或宣称有冲突。规则仅针对这条路径固定的中文模板。不同措辞可能需要同步更新预期，通用问答仍用自由文本判据。
+[独立判分器](../server/evaluation/agent-benchmark-contract.js) 用 PDF 事实表验证每条结构化声明。它核对文档名、单位、页码、片段、引用编号、差值和正文中的对应关系，检查每项风险复核建议和待办的状态文案。两份文档都没写付款期限时，应逐份标注缺失，不能编出数字或宣称有冲突。规则仅针对这条路径固定的中英文模板，按问题的语言选用。不同措辞可能需要同步更新预期，通用问答仍用自由文本判据。
 
 | 报告字段 | 解释 |
 | --- | --- |
@@ -62,7 +62,7 @@ npm run eval:agent-benchmark -- --real --arms llm,llm-replan \
 
 诊断只保留已知类别、布尔值、计数和题库中的公开标识。不写入原始问答、证据原文、模型异常正文或审批参数。缺少观测时用 `null` 或 `unknown`，不根据返回状态猜测失败根因。
 
-一次第二版离线回归执行了 240 次，原始 RAG 通过 8/20，规则和模拟无补救各通过 44/60，模拟补救通过 59/60。补救组中 49 份结构化答案均通过一致性检查。20 题触发了补查，15 题补齐证据，另 5 题确认缺失并保留缺口，20 题均满足各自的任务判据。剩余失败的 compare-04 缺少引用支持的通知期。此次运行包含同期的检索修改。
+一次第二版离线回归执行了 240 次，原始 RAG 通过 8/20，规则和模拟无补救各通过 44/60，模拟补救通过 59/60。补救组中 49 份结构化答案均通过一致性检查。20 题触发了补查，15 题补齐证据，另 5 题确认缺失并保留缺口，20 题均满足各自的任务判据。剩余失败的 compare-04 缺少引用支持的通知期。此次运行包含同期的检索修改。四组的通过数由 `server/test/agent-benchmark.test.mjs` 固定，它每次跑满这 240 次。改动让某组的通过数变了，测试会失败；变化是有意的，就把测试和这里一起改。
 
 ## 第二版本机模型运行
 

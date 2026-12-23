@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { stripSectionHeading } from "../rag/gap-planner.js";
+import { planQaEvidenceGap, stripSectionHeading } from "../rag/gap-planner.js";
 
 test("the section heading is removed when it opens the chunk, as before", () => {
   assert.equal(stripSectionHeading("Fees 2025\nThe fee is due monthly.", "Fees 2025"), "The fee is due monthly.");
@@ -22,4 +22,13 @@ test("a heading below lines the chunker kept from earlier headings is removed as
   );
   // Regex characters in the heading are literal.
   assert.equal(stripSectionHeading("x\nCost (USD)\nbody", "Cost (USD)"), "x\nbody");
+});
+
+test("a Chinese refusal quotes the question, not its different characters, once, and does not search it again", () => {
+  const topic = "付款期限和解约期限分别是什么";
+  const plan = planQaEvidenceGap({ query: `${topic}？`, confidence: {}, results: [] });
+
+  assert.equal(plan.userMessage.split(topic).length, 2, plan.userMessage);
+  assert.ok(plan.userMessage.includes(`“${topic}”`));
+  assert.ok(!plan.supplementalQueries.some((query) => JSON.stringify(query).includes(topic)));
 });

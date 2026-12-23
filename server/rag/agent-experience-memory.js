@@ -12,7 +12,7 @@ import { serializeError } from "../lib/error-text.js";
 import { AGENT_INTENT_IDS } from "./agent-intent-planner.js";
 import { SKILL_CHAIN_MODE } from "./agent-planner.js";
 import { CUSTOM_SKILL_IDS } from "./skills/registry.js";
-import { extractMeaningfulTokens, normalizeWhitespace } from "./text-utils.js";
+import { extractMatchTerms, normalizeWhitespace } from "./text-utils.js";
 
 export const AGENT_EXPERIENCE_MEMORY_CATEGORY = "agent_experience";
 
@@ -302,8 +302,8 @@ const getAgentModeIntentId = ({ agentMode, skillChain = [] } = {}) => {
   return "";
 };
 
-const getQuestionSignatureTerms = (question = "") =>
-  extractMeaningfulTokens(question).slice(0, 10);
+// Forty: a polite Chinese opening ("请帮我看一下这份…") alone gives seven.
+const getQuestionSignatureTerms = (question) => extractMatchTerms(question).slice(0, 40);
 
 // Keys also serve as ids in the memory store. Do not expose question terms
 // through them, or merge workspaces whose ids differ only in case.
@@ -1044,7 +1044,7 @@ const scoreExperience = (experience, queryTerms, now) => {
   // match every record, and confidence alone gave unrelated rows a hit.
   const terms = new Set(experience.signatureTerms);
   const overlap = [...terms].filter((term) => queryTerms.has(term)).length;
-  if (!overlap || overlap < Math.min(2, terms.size)) return 0;
+  if (!overlap || overlap < Math.max(Math.min(2, terms.size), terms.size / 2)) return 0;
   return overlap + experience.confidence * (1 - age / MAX_EXPERIENCE_AGE_MS);
 };
 
@@ -1131,7 +1131,7 @@ export const getAgentExperienceMemoryContext = async ({
         workspaceId,
       })
     : [];
-  const queryTerms = new Set(extractMeaningfulTokens(question));
+  const queryTerms = new Set(extractMatchTerms(question));
   const scoped = records.map(normalizeExperienceRecord)
     .filter((item) => item.userId === effectiveUserId && item.workspaceId === workspaceId);
   const ranked = rankExperience(scoped, queryTerms, Date.now());

@@ -3,8 +3,14 @@ import { fetchAgentRun, fetchAgentRuns } from "../archiveApi";
 import { formatStatusLabel } from "./workbenchFormatters";
 import AgentExecutionReplay from "./AgentExecutionReplay";
 
-// The list omits the event log. Only the selected run carries graph events,
-// and only its public snapshot should stay in memory while it is visible.
+const formatTime = (value, locale) => {
+  const timestamp = Date.parse(value);
+
+  return Number.isNaN(timestamp) ? "" : new Date(timestamp).toLocaleString(locale === "zh" ? "zh-CN" : "en-US");
+};
+
+// The list holds a summary of each run. Only the selected run is loaded whole,
+// and it stays in memory only while it is visible.
 const SelectedRun = ({ runId, t }) => {
   const [run, setRun] = useState(null);
   const [failed, setFailed] = useState(false);
@@ -30,7 +36,7 @@ const SelectedRun = ({ runId, t }) => {
   return <AgentExecutionReplay run={run} t={t} />;
 };
 
-const HistoryReader = ({ t }) => {
+const HistoryReader = ({ locale, t }) => {
   const [runs, setRuns] = useState(null);
   const [selectedId, setSelectedId] = useState("");
   const [failed, setFailed] = useState(false);
@@ -43,12 +49,7 @@ const HistoryReader = ({ t }) => {
       (data) => {
         if (signal.aborted) return;
         if (!Array.isArray(data?.runs)) setFailed(true);
-        else
-          setRuns(
-            data.runs
-              .filter((run) => run?.runId)
-              .map(({ runId, status, goal }) => ({ runId, status, goal }))
-          );
+        else setRuns(data.runs.filter((run) => run?.runId));
       },
       () => {
         if (!signal.aborted) setFailed(true);
@@ -72,7 +73,14 @@ const HistoryReader = ({ t }) => {
           >
             {runs.map((run) => (
               <option key={run.runId} value={run.runId}>
-                {formatStatusLabel(run.status, t)} · {run.runId.slice(-8)} · {run.goal}
+                {[
+                  formatStatusLabel(run.status, t),
+                  formatTime(run.updatedAt, locale),
+                  run.runId.slice(-8),
+                  run.goal,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
               </option>
             ))}
           </select>
@@ -97,12 +105,12 @@ const HistoryReader = ({ t }) => {
   );
 };
 
-export default function AgentRunHistory({ t }) {
+export default function AgentRunHistory({ locale, t }) {
   const [open, setOpen] = useState(false);
   return (
     <details className="archive-replay" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>{t("replay.history")}</summary>
-      {open && <HistoryReader t={t} />}
+      {open && <HistoryReader locale={locale} t={t} />}
     </details>
   );
 }

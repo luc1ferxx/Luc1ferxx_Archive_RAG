@@ -1957,7 +1957,19 @@ test("chat endpoint returns unified agent answer and trace while preserving lega
     auditResponse = await fetch(`${server.baseUrl}/agent-runs?status=completed`);
 
     assert.equal(auditResponse.status, 200);
-    assert.equal((await auditResponse.json()).runs.length, 1);
+
+    const listedRuns = (await auditResponse.json()).runs;
+
+    // The default list holds whole runs; its summary view, four fields of each.
+    assert.equal(listedRuns.length, 1);
+    assert.deepEqual(Object.keys(listedRuns[0]).sort(), Object.keys(agentRun).sort());
+
+    const { goal, runId, status, updatedAt } = listedRuns[0];
+
+    auditResponse = await fetch(`${server.baseUrl}/agent-runs?status=completed&view=summary`);
+
+    assert.equal(auditResponse.status, 200);
+    assert.deepEqual(await auditResponse.json(), { runs: [{ goal, runId, status, updatedAt }] });
 
     const capabilitiesResponse = await fetch(`${server.baseUrl}/capabilities`);
 
@@ -2758,7 +2770,7 @@ test("chat endpoint agent gates web fallback when document evidence is insuffici
       question: "What is the latest launch date?",
     });
     assert.equal(body.ragAbstained, true);
-    assert.equal(body.mcpAnswer, "Web search not used: clarification needed.");
+    assert.equal(body.mcpAnswer, "Web search not used.");
     assert.deepEqual(
       body.agentTrace.map((step) => step.type),
       [

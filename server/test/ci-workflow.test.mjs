@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -24,6 +24,22 @@ test("quality gate workflow cancels superseded runs on the same ref", async () =
     /concurrency:\s*\n\s*group:\s*\$\{\{\s*github\.workflow\s*\}\}-\$\{\{\s*github\.ref\s*\}\}\s*\n\s*cancel-in-progress:\s*true/,
     `${path.basename(workflowPath)} must cancel an older run for the same workflow and ref`
   );
+});
+
+test("every workflow gives its token read access only and every job a time limit", async () => {
+  const workflowDirectory = path.dirname(workflowPath);
+
+  for (const name of await readdir(workflowDirectory)) {
+    const content = await readFile(path.join(workflowDirectory, name), "utf8");
+    const jobs = content.slice(content.indexOf("\njobs:\n")).split(/\n(?=  [a-zA-Z0-9_-]+:\n)/).slice(1);
+
+    assert.match(content, /\npermissions:\n  contents: read\n\n/, `${name} limits its GitHub token`);
+    assert.equal(content.match(/permissions:/g).length, 1, `${name} gives no job more`);
+    assert.ok(jobs.length > 0, `${name} has jobs`);
+    for (const job of jobs) {
+      assert.match(job, /\n    timeout-minutes: \d+\n/, `${name}: ${job.split(":")[0].trim()} has a time limit`);
+    }
+  }
 });
 
 test("root current quality alias forwards command-line arguments", async () => {
@@ -204,6 +220,27 @@ test("npm test and the coverage gate hand their test children no LangSmith traci
   }
 });
 
+test("quality gate workflow parses the compose files and builds the app image, and starts and pushes nothing", async () => {
+  const workflow = await readFile(workflowPath, "utf8");
+  const containerJob = workflow.match(
+    /\n  container-build:\n([\s\S]*?)(?=\n  [a-zA-Z0-9_-]+:\n|$)/
+  )?.[0];
+
+  assert.ok(containerJob, "container-build must be a top-level job");
+  // A service whose profile is off is left out of the check.
+  for (const files of [
+    '-f docker-compose.yml --profile "*"',
+    '-f docker-compose.yml -f compose.rerank.yml --profile "*"',
+    '-f docker-compose.yml -f compose.demo.yml --profile "*"',
+    '-f docker-compose.yml -f compose.services.yml --profile "*"',
+    "-f server/evaluation/cross-encoder-service/compose.yaml",
+  ]) {
+    assert.ok(containerJob.includes(`\n          docker compose ${files} config --quiet\n`), files);
+  }
+  assert.match(containerJob, /\n        run: docker build \.\n/);
+  assert.doesNotMatch(containerJob, /secrets\.|push|\bup\b/);
+});
+
 test("quality gate workflow regenerates and validates current-commit evidence", async () => {
   const workflow = await readFile(workflowPath, "utf8");
 
@@ -297,7 +334,7 @@ test("quality gate workflow preserves diagnostics after an eval failure", async 
   assert.match(workflow, /if-no-files-found:\s*error/);
 });
 
-test("quality gate workflow backs the current profile and the integration suite with pgvector", async () => {
+test("quality gate workflow backs the current profile and the integration suites with pgvector and Redis", async () => {
   const workflow = await readFile(workflowPath, "utf8");
   const serverTestsJob = workflow.match(
     /\n  server-tests:\n([\s\S]*?)(?=\n  [a-zA-Z0-9_-]+:\n|$)/
@@ -318,6 +355,11 @@ test("quality gate workflow backs the current profile and the integration suite 
     /PGVECTOR_TEST_DATABASE_URL:\s*postgresql:\/\/postgres:postgres@127\.0\.0\.1:5432\/agentai_test/
   );
   assert.doesNotMatch(serverTestsJob, /\n\s*POSTGRES_DATABASE_URL:/);
+
+  // The shared-state tests are skipped without a real Redis, also passed under
+  // a name of its own.
+  assert.match(serverTestsJob, /\n      redis:\n        image: redis:7-alpine\n        ports:\n          - 6379:6379\n/);
+  assert.match(serverTestsJob, /\n      REDIS_TEST_URL: redis:\/\/127\.0\.0\.1:6379\n/);
 
   // The current quality profile is the PR-time proof that pgvector + hybrid +
   // RRF actually ran; quality:current rejects reports that say otherwise.
@@ -355,19 +397,36 @@ test("real model eval workflow runs a real local model with no API key and gates
   assert.match(content, /eval:qasper-retrieval -- .*--min-hit-at-all 0\.6/);
   assert.match(content, /if: always\(\)\s*\n\s*uses: actions\/upload-artifact@v7/);
 
-  // The answer sample runs under the answer-side protocol (temperature 0 with
-  // the output limit, docs/evaluation.md), set on its own step: the blocking
-  // steps before it keep the endpoint default.
+  // The answer samples, document RAG's and then the agent's, run under the
+  // answer-side protocol (temperature 0 with the output limit,
+  // docs/evaluation.md), set on their own steps: the blocking steps before
+  // them keep the endpoint default.
   const answerStepStart = content.indexOf("- name: QASPER answers");
-  const answerStepEnd = content.indexOf("- name: Upload real-model reports");
+  const agentStepStart = content.indexOf("- name: QASPER agent answers");
+  const uploadStepStart = content.indexOf("- name: Upload real-model reports");
 
-  assert.ok(answerStepStart > 0 && answerStepEnd > answerStepStart, "the answer step precedes the upload step");
+  assert.ok(
+    answerStepStart > 0 && agentStepStart > answerStepStart && uploadStepStart > agentStepStart,
+    "the answers, the agent's answers, then the upload"
+  );
 
-  const answerStep = content.slice(answerStepStart, answerStepEnd);
+  const answerStep = content.slice(answerStepStart, agentStepStart);
+  const agentStep = content.slice(agentStepStart, uploadStepStart);
 
-  assert.match(answerStep, /\n\s*env:\s*\n(?:\s*#[^\n]*\n)*\s*RAG_ANSWER_TEMPERATURE: "0"\s*\n\s*RAG_ANSWER_MAX_TOKENS: "1024"\s*\n/);
-  assert.match(answerStep, /npm run eval:qasper-answers/);
+  for (const step of [answerStep, agentStep]) {
+    assert.equal(step.match(/- name:/g).length, 1, "no other step among the answer samples");
+    assert.match(step, /\n\s*env:\s*\n(?:\s*#[^\n]*\n)*\s*RAG_ANSWER_TEMPERATURE: "0"\s*\n\s*RAG_ANSWER_MAX_TOKENS: "1024"\s*\n/);
+    assert.match(step, /npm run eval:qasper-answers/);
+  }
   assert.doesNotMatch(content.slice(0, answerStepStart), /RAG_ANSWER_TEMPERATURE|RAG_ANSWER_MAX_TOKENS/);
+
+  // The agent's sample only reports: it cannot fail the job, nor use up the
+  // time the upload needs. Its report has a name of its own
+  // (latest-qasper-answers-agent), which the upload's pattern takes.
+  assert.match(agentStep, /\n\s*continue-on-error: true\n\s*timeout-minutes: 90\n/);
+  assert.match(agentStep, /\n\s*run: npm run eval:qasper-answers -- --corpus evaluation\/generated\/qasper-dev\.json --surface agent --cases 10\n/);
+  assert.equal(content.match(/continue-on-error:/g).length, 1, "every other step still fails the job");
+  assert.match(content.slice(uploadStepStart), /\n\s*server\/evaluation\/results\/latest-qasper-answers\*\n/);
 
   // Right before the answer sample, under the same condition, a probe that the
   // endpoint honours the limit's field (evaluation/probe-output-limit.mjs):
@@ -392,7 +451,7 @@ test("real model eval workflow runs a real local model with no API key and gates
 
   assert.equal(probeStep.match(/- name:/g).length, 1, "no other step between the probe and the unload");
   assert.equal(unloadStep.match(/- name:/g).length, 1, "no other step between the unload and the answers");
-  for (const step of [probeStep, unloadStep, answerStep]) {
+  for (const step of [probeStep, unloadStep, answerStep, agentStep]) {
     assert.match(step, /\n\s*if: env\.QASPER_ANSWER_CASES != '0'\s*\n/);
   }
   assert.match(probeStep, /\n\s*run: npm run probe:output-limit\s*$/);

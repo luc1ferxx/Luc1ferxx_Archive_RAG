@@ -22,6 +22,7 @@ import { evaluateClaimSupport } from "./agent-self-check.js";
 import { normalizeGroupedSourceLabels } from "./self-check/text.js";
 import { isStructuralSectionHeading, joinWrappedLines } from "./self-check/attribution.js";
 import { hasClaimPredicate, splitAnswerStructure } from "./self-check/claims.js";
+import { CJK_SENTENCE_SPLIT_SOURCE } from "./self-check/patterns.js";
 import { completeText } from "./openai.js";
 import { fitAnswerPreferences } from "./context-budget.js";
 import { definePrompt, PROMPT_IDS } from "./prompt-registry.js";
@@ -277,14 +278,11 @@ const buildQuestionBlock = ({ query, resolvedQuery, skillPrompt }) =>
       ].join("\n\n")
     : `User Question:\n${skillPrompt || query}`;
 
-const buildAnswerBlocks = ({ query, skillPrompt, resolvedQuery, context, preferenceBlock, diagnostics }) => {
-  const questionBlock = buildQuestionBlock({ query, skillPrompt, resolvedQuery });
-  return {
-    questionBlock,
-    context,
-    preferenceBlock: fitAnswerPreferences({ preferenceBlock, questionBlock, context, diagnostics }),
-  };
-};
+const buildAnswerBlocks = ({ query, skillPrompt, resolvedQuery, context, preferenceBlock }) => ({
+  questionBlock: buildQuestionBlock({ query, skillPrompt, resolvedQuery }),
+  context,
+  preferenceBlock: fitAnswerPreferences(preferenceBlock),
+});
 
 // RAG_PROMPT_VERSION=v1 selects the plain-text templates; v2 and v3 both use
 // the chat templates (v3 only changes the memory rewrite prompt). `versions`
@@ -352,8 +350,14 @@ export const getActiveAnswerPromptDescriptors = () => [
   selectComparisonPrompt().descriptor,
 ];
 
+// The comparison diagnostics go into the prompt, and whoever uploads a file
+// chooses its name.
+const screenedName = (fileName) => screenUntrustedText(fileName).text;
+
 const formatPairLabels = (pairs) =>
-  pairs.map((pair) => `${pair.leftFileName} vs ${pair.rightFileName}`).join(", ");
+  pairs
+    .map((pair) => `${screenedName(pair.leftFileName)} vs ${screenedName(pair.rightFileName)}`)
+    .join(", ");
 
 const formatSourceLabels = (ranks) =>
   ranks.length > 0 ? ranks.map((rank) => `[Source ${rank}]`).join(" ") : "";
@@ -385,9 +389,15 @@ const normalizeComparableSentence = (sentence = "") =>
     .replace(/\s+/g, " ")
     .trim();
 
+// Cut where the claim check cuts: a Chinese paragraph quoted whole is several
+// claims with one source label, and the gate refuses it.
+const EVIDENCE_SENTENCE_BOUNDARY = new RegExp(
+  `${NAIVE_SENTENCE_BOUNDARY.source}|${CJK_SENTENCE_SPLIT_SOURCE}`
+);
+
 const splitEvidenceSentences = (value = "") =>
   String(value ?? "")
-    .split(NAIVE_SENTENCE_BOUNDARY)
+    .split(EVIDENCE_SENTENCE_BOUNDARY)
     .map((sentence) => normalizeWhitespace(sentence))
     .filter(Boolean);
 
@@ -629,7 +639,9 @@ const collectSharedFactLines = (docEntries, limit = 3) => {
       );
     });
 
+  // values() makes the chain lazy: checking one sentence reads whole documents.
   return docEntries[0].sentences
+    .values()
     .map((sentence) => ({
       sentence,
       matches: docEntries.map((entry) =>
@@ -637,14 +649,15 @@ const collectSharedFactLines = (docEntries, limit = 3) => {
       ),
     }))
     .filter(({ matches }) => matches.every(Boolean))
-    .slice(0, limit)
+    .take(limit)
     .map(({ sentence, matches }) => {
       const sourceLabels = formatSourceLabels(
         matches.map((match) => match.rank).filter(Boolean)
       );
 
       return `- ${sentence.text}${sourceLabels ? ` ${sourceLabels}` : ""}`;
-    });
+    })
+    .toArray();
 };
 
 const buildPerDocumentFactLines = (docEntries) =>
@@ -718,7 +731,9 @@ const buildGroundedDifferenceLines = (docEntries, analysis) => {
     const otherEntries = docEntries.filter(
       (candidate) => candidate.docId !== entry.docId
     );
+    // Lazy for the same reason as collectSharedFactLines.
     const differentiatingSentences = entry.sentences
+      .values()
       .filter((sentence) =>
         otherEntries.some(
           (otherEntry) =>
@@ -727,7 +742,7 @@ const buildGroundedDifferenceLines = (docEntries, analysis) => {
             )
         )
       )
-      .slice(0, 2);
+      .take(2);
     for (const sentence of differentiatingSentences) {
       lines.push(buildDocumentBoundFactLine(entry, sentence));
     }
@@ -884,7 +899,7 @@ const buildComparisonDiagnostics = ({ analysis, nearDuplicateGuardEnabled }) => 
     `Evidence balance: ${analysis.evidenceBalance}`,
   ];
   if (analysis.missingDocuments.length > 0) {
-    const names = analysis.missingDocuments.map((document) => document.fileName);
+    const names = analysis.missingDocuments.map((document) => screenedName(document.fileName));
     diagnostics.push(`Documents without strong evidence: ${names.join(", ")}`);
   } else if (!gaps.length) {
     diagnostics.push("Documents without strong evidence: none");
@@ -909,16 +924,16 @@ const buildComparisonDiagnostics = ({ analysis, nearDuplicateGuardEnabled }) => 
           .map((pair) => {
             const conflictDetails = [
               pair.numericTokensOnlyInLeft.length > 0
-                ? `${pair.leftFileName} only: ${pair.numericTokensOnlyInLeft.join(", ")}`
+                ? `${screenedName(pair.leftFileName)} only: ${pair.numericTokensOnlyInLeft.join(", ")}`
                 : null,
               pair.numericTokensOnlyInRight.length > 0
-                ? `${pair.rightFileName} only: ${pair.numericTokensOnlyInRight.join(", ")}`
+                ? `${screenedName(pair.rightFileName)} only: ${pair.numericTokensOnlyInRight.join(", ")}`
                 : null,
             ]
               .filter(Boolean)
               .join(" | ");
 
-            return `${pair.leftFileName} vs ${pair.rightFileName}${conflictDetails ? ` (${conflictDetails})` : ""}`;
+            return `${formatPairLabels([pair])}${conflictDetails ? ` (${conflictDetails})` : ""}`;
           })
           .join("; ")}`
       : "Explicit conflict signals: none",
@@ -967,20 +982,22 @@ const buildNoMaterialDifferenceAnswer = ({ bundle, analysis }) => {
   return lines.join("\n");
 };
 
-// Retrieved text and upload file names are untrusted: the model sees them
-// through the injection screen, while citations keep the original text so the
-// user still sees what the document says. So is a sheet's name, the one
-// location label the context section prints ("Sheet: <name>"); a PDF chunk has
-// none, so its screen summary is what it was.
+// Retrieved text, its section heading and upload file names are untrusted: the
+// model sees them through the injection screen, while citations keep the
+// original text so the user still sees what the document says. So is a sheet's
+// name, the one location label the context section prints ("Sheet: <name>"); a
+// PDF chunk has none, so its screen summary is what it was.
 const buildScreenedContextSection = (document, score, rank, screenSummary) => {
   const content = screenUntrustedText(document.pageContent);
   const fileName = screenUntrustedText(document.metadata?.fileName ?? "");
+  const heading = screenUntrustedText(document.metadata?.sectionHeading ?? "");
   const contextLabel = getContextLocationLabel(document.metadata);
   const screenedLabel = contextLabel === null ? null : screenUntrustedText(contextLabel);
 
   addToInjectionScreenSummary(screenSummary, [
     ...content.removed,
     ...fileName.removed,
+    ...heading.removed,
     ...(screenedLabel?.removed ?? []),
   ]);
 
@@ -990,6 +1007,7 @@ const buildScreenedContextSection = (document, score, rank, screenSummary) => {
       metadata: {
         ...document.metadata,
         ...(document.metadata?.fileName ? { fileName: fileName.text } : {}),
+        ...(document.metadata?.sectionHeading ? { sectionHeading: heading.text } : {}),
         ...(screenedLabel ? { locationLabel: screenedLabel.text } : {}),
       },
       pageContent: content.text,
@@ -1270,7 +1288,7 @@ export const writeComparisonAnswer = async ({
   const comparisonPrompt = selectComparisonPrompt();
   const selectedPrompt = comparisonPrompt.render({
     ...buildAnswerBlocks({
-      query, skillPrompt, resolvedQuery, preferenceBlock, context: bundle.context, diagnostics,
+      query, skillPrompt, resolvedQuery, preferenceBlock, context: bundle.context,
     }),
     diagnostics,
   });

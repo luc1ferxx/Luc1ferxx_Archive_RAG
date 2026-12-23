@@ -162,7 +162,9 @@ const GOLDEN_SUITE = "langgraph-runtime-parity";
 
 // The golden holds the masked outcome and every run the pass created, as the
 // native pass produced them (UPDATE_GRAPH_GOLDENS=1 rewrites it from this
-// pass; see the helper's rules).
+// pass; see the helper's rules). The startup resume's claim alone gained
+// `leaseEpoch` (2026-12-22): the run service takes its leases from the store,
+// so the evaluation's recovery claims under one, as production does.
 const assertPassMatchesGolden = (caseName, pass) => {
   assert.ok(pass.runs.length > 0, "the cases created no run to compare");
   assertMatchesGraphGolden(GOLDEN_SUITE, caseName, {
@@ -350,6 +352,9 @@ test("the recovery-observability replan and startup-resume signal on LangGraph m
   // Error with no status) records "Step failed.". Only that message changed,
   // and the same test with the old rule (any Error's message) matched the old
   // golden.
+  // And once more when a retried step's summary started saying how the retry
+  // ended: "document_rag completed.", no longer the "Retry queued for
+  // document_rag." it was queued with. Nothing else in it changed.
   assertPassMatchesGolden("recovery_observability_skill_graph_signal", langgraph);
 
   assert.deepStrictEqual(langgraph.invocations, [

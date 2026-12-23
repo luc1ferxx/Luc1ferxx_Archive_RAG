@@ -1,19 +1,128 @@
 import http from "node:http";
 
-import { buildFakeChatAnswer, hashEmbedding } from "../evaluation/run-api-load-bench.mjs";
-
 // The deterministic OpenAI-compatible model of the tenant-isolation demo
 // (`npm run demo:fake-model`, the demo-model service of compose.demo.yml, and
-// test/tenant-isolation-hardened.e2e.test.mjs). It is the load bench's fake
-// model: POST /v1/embeddings answers hashed term vectors of a fixed width
-// (shared words give related texts a positive cosine), and POST
+// test/tenant-isolation-hardened.e2e.test.mjs). POST /v1/embeddings answers
+// hashed term vectors of a fixed width (hashEmbedding), and POST
 // /v1/chat/completions answers the evidence sentence that shares the most words
-// with the question, cited as [Source k]. No key is checked and nothing leaves
-// the process; it says nothing about answer quality, only that the tenant
-// boundaries hold around a working retrieval and answer path.
+// with the question, cited as [Source k] (buildFakeChatAnswer). The load bench
+// (evaluation/run-api-load-bench.mjs) and several end-to-end suites serve the
+// same two functions from fake servers of their own. No key is checked and
+// nothing leaves the process; it says nothing about answer quality, only that
+// the tenant boundaries hold around a working retrieval and answer path.
 
 export const DEMO_FAKE_MODEL_DEFAULT_PORT = 5199;
 export const DEMO_FAKE_MODEL_DIMENSIONS = 64;
+
+// FNV-1a, so a token always lands in the same bucket.
+const hashToken = (token) => {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < token.length; index += 1) {
+    hash ^= token.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash;
+};
+
+/**
+ * Deterministic hashed term-frequency embedding, L2-normalized: shared words
+ * give related texts a positive cosine, so retrieval is meaningful without a
+ * model. Plumbing only; it says nothing about embedding quality.
+ */
+export const hashEmbedding = (text, dimensions) => {
+  const vector = new Array(dimensions).fill(0);
+  const tokens = String(text ?? "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+  for (const token of tokens) {
+    const hash = hashToken(token);
+    vector[hash % dimensions] += hash & 0x80000000 ? -1 : 1;
+  }
+
+  const norm = Math.sqrt(vector.reduce((sum, value) => sum + value * value, 0));
+
+  if (norm === 0) {
+    vector[0] = 1;
+    return vector;
+  }
+
+  return vector.map((value) => value / norm);
+};
+
+const messageText = (message) =>
+  typeof message?.content === "string"
+    ? message.content
+    : Array.isArray(message?.content)
+      ? message.content.map((part) => part?.text ?? "").join("\n")
+      : "";
+
+const QUESTION_STOPWORDS = new Set([
+  "a", "an", "and", "are", "does", "do", "for", "how", "in", "is", "it", "of", "on", "the", "to", "what",
+  "when", "where", "which", "who",
+]);
+
+const wordsOf = (text) => String(text ?? "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/**
+ * The evidence blocks of an answer prompt, in source order. A block runs from
+ * its "Evidence:" line to the next "Source N" header, the prompt's closing
+ * "Grounded Answer:" / "Write the answer" line, or the end; blank lines inside
+ * it are the chunker's paragraph breaks, not its end.
+ */
+const readPromptSources = (prompt) => {
+  const sources = [];
+  const pattern =
+    /(?:^|\n)Source (\d+)\n(?:[^\n]*\n)*?Evidence:\n([\s\S]*?)(?=\n\s*\nSource \d+\n|\n\s*\n(?:Grounded Answer:|Write the answer)|$)/g;
+
+  for (const match of prompt.matchAll(pattern)) {
+    sources.push({ evidence: match[2].replace(/\s+/g, " ").trim(), label: Number(match[1]) });
+  }
+
+  return sources;
+};
+
+/**
+ * The fake model's reply: the evidence sentence that shares the most content
+ * words with the question (the "User Question:" block of the answer prompt),
+ * cited as [Source k] of the source it came from; ties go to the lower source
+ * and the earlier sentence. Heading-like sentences ("... handbook, section
+ * 1.", "... operating manual, part 2.") only win when nothing else matches,
+ * and without a question the first other sentence of Source 1 is the answer.
+ * So the answer is a short grounded sentence the claim check accepts, and it
+ * names the page's fact even when that page was not retrieved first. Without
+ * any Source block (planner prompts and the like) it returns a fixed
+ * sentence, or "{}" when the request asked for JSON.
+ */
+export const buildFakeChatAnswer = ({ messages = [], response_format: responseFormat } = {}) => {
+  const prompt = messages.map(messageText).join("\n\n");
+  const sources = readPromptSources(prompt);
+
+  if (sources.length > 0) {
+    const question = prompt.match(/(?:^|\n)(?:User )?Question:[ \t]*\n?([^\n]+)/)?.[1] ?? "";
+    const questionWords = new Set(wordsOf(question).filter((word) => !QUESTION_STOPWORDS.has(word)));
+    const isHeading = (sentence) => /(?:handbook, section|operating manual, part) \d+\.$/i.test(sentence);
+    let best = null;
+
+    for (const source of sources) {
+      const sentences = (source.evidence.match(/[^.!?]+[.!?]/g) ?? [source.evidence]).map((sentence) => sentence.trim());
+
+      for (const sentence of sentences) {
+        if (!sentence) continue;
+        const words = new Set(wordsOf(sentence));
+        const overlap = [...questionWords].filter((word) => words.has(word)).length;
+        const score = overlap * 2 + (isHeading(sentence) ? 0 : 1);
+        if (!best || score > best.score) best = { label: source.label, score, sentence };
+      }
+    }
+
+    return `${best.sentence.slice(0, 400)} [Source ${best.label}]`;
+  }
+
+  if (responseFormat && responseFormat.type && responseFormat.type !== "text") {
+    return "{}";
+  }
+
+  return "The provided documents do not contain enough information to answer.";
+};
 
 const readBody = async (req) => {
   const chunks = [];

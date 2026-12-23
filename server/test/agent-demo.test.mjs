@@ -5,12 +5,13 @@ import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-test("offline demo ingests both PDFs, verifies evidence and conditions, and cleans up on exit", { timeout: 45000 }, async t => {
+const startDemo = async (t, nodeOptions = []) => {
   const directory = await mkdtemp(join(tmpdir(), "test-demo-"));
   const script = fileURLToPath(new URL("../evaluation/run-agent-demo.mjs", import.meta.url));
-  const child = spawn(process.execPath, [script, "--api-only", "--interrupt-comparison"], {
+  const child = spawn(process.execPath, [...nodeOptions, script, "--api-only", "--interrupt-comparison"], {
     cwd: directory, stdio: ["ignore", "pipe", "pipe"],
     env: {
       PATH: process.env.PATH, HOME: directory, TMPDIR: directory, TEMP: directory, TMP: directory,
@@ -25,17 +26,24 @@ test("offline demo ingests both PDFs, verifies evidence and conditions, and clea
     await closed;
     await rm(directory, { recursive: true, force: true });
   });
-  let errors = "";
-  child.stderr.on("data", chunk => { errors += chunk; });
-  let output = "";
-  const url = await new Promise((resolve, reject) => {
-    child.stdout.setEncoding("utf8").on("data", chunk => {
-      output += chunk;
-      const match = output.match(/(http:\/\/127\.0\.0\.1:\d+)\/chat/);
-      if (match) resolve(match[1]);
-    });
-    closed.then(() => reject(new Error(errors || output)), reject);
+  const printed = { errors: "", output: "" };
+  child.stderr.on("data", chunk => { printed.errors += chunk; });
+  child.stdout.setEncoding("utf8").on("data", chunk => { printed.output += chunk; });
+  const shown = pattern => new Promise((resolve, reject) => {
+    const look = () => {
+      const match = printed.output.match(pattern);
+      if (match) resolve(match);
+    };
+    child.stdout.on("data", look);
+    look();
+    closed.then(() => reject(new Error(printed.errors || printed.output)), reject);
   });
+  const [, url] = await shown(/(http:\/\/127\.0\.0\.1:\d+)\/chat/);
+  return { child, closed, directory, printed, shown, url };
+};
+
+test("offline demo ingests both PDFs, verifies evidence and conditions, and cleans up on exit", { timeout: 45000 }, async t => {
+  const { child, closed, directory, printed, url } = await startDemo(t);
   const post = async (path, body, status = 200) => {
     const response = await fetch(url + path, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
@@ -86,4 +94,20 @@ test("offline demo ingests both PDFs, verifies evidence and conditions, and clea
   child.kill("SIGTERM");
   assert.deepEqual(await closed, [0, null]);
   assert.equal((await readdir(directory)).some(name => name.startsWith("archive-agent-demo-")), false);
+  // The start-up warns about the model service, and the demo has said that it would.
+  assert.match(printed.errors, /Startup health error: .*openai=error/);
+  assert.match(printed.output, /openai=error，这是正常的/);
+});
+
+test("one Ctrl+C may arrive twice, a second one ends a demo that hangs while it stops", { timeout: 45000 }, async t => {
+  const { child, closed, shown } = await startDemo(t, ["--import",
+    "data:text/javascript,import http from 'node:http'; http.Server.prototype.close = () => console.log('stopping');"]);
+  child.kill("SIGINT");
+  await shown(/stopping/);
+  // npm passes the terminal's signal on: this is still the first press.
+  child.kill("SIGINT");
+  await sleep(1100);
+  assert.equal(child.exitCode, null);
+  child.kill("SIGINT");
+  assert.deepEqual(await closed, [1, null]);
 });

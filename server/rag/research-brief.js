@@ -1,3 +1,4 @@
+import { screenUntrustedText } from "./prompt-injection-screen.js";
 import { normalizeWhitespace } from "./text-utils.js";
 import { rebaseEvidenceResults } from "./source-labels.js";
 import { pickDocumentLocation } from "./citations.js";
@@ -13,6 +14,7 @@ export const buildResearchPlan = ({ question, documents = [] }) => {
     .map((document) => document.fileName)
     .filter(Boolean)
     .slice(0, 4)
+    .map((fileName) => screenUntrustedText(fileName).text)
     .join(", ");
   const scopeSuffix = documentHints
     ? ` Focus on these documents: ${documentHints}.`

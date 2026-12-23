@@ -728,7 +728,7 @@ describe("App", () => {
     expect(screen.getByText("2 recorded turns")).toBeInTheDocument();
   });
 
-  test("the Trace view tells the approved capability call apart from the step that asked for it", async () => {
+  test("the Trace view and the Run Center tell the approved capability call apart from the step that asked for it", async () => {
     render(<App />);
 
     fireEvent.click(await screen.findByRole("button", { name: "Submit web chat" }));
@@ -739,6 +739,11 @@ describe("App", () => {
 
     expect(trace.getByText("Web Search")).toBeInTheDocument();
     expect(trace.getByText("Web Search (capability call)")).toBeInTheDocument();
+
+    const runCenter = await openRunCenter();
+
+    expect(runCenter.getByText("Web Search")).toBeInTheDocument();
+    expect(runCenter.getByText("Web Search (capability call)")).toBeInTheDocument();
   });
 
   // With no task log, the Run Center lists the current answer's trace steps.
@@ -913,6 +918,13 @@ describe("App", () => {
       ["Plan", "Completed", DOCUMENT_TRACE[0].summary],
       ["Self Check", "Failed", DOCUMENT_TRACE[1].summary],
     ]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch language to 中文" }));
+    expect(
+      [...document.querySelectorAll(".archive-tasks-view article header strong")].map(
+        (name) => name.textContent
+      )
+    ).toEqual(["计划", "自检"]);
   });
 
   test("keeps arxiv documents out of chat scope until all scope is selected", async () => {
@@ -1150,9 +1162,19 @@ describe("App", () => {
     expect(screen.getByText("Agent workspace is empty")).toBeInTheDocument();
     expect(screen.getByText("Upload mock")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Clear workspace" })).toBeDisabled();
-    // The header no longer carries a placeholder workspace name or account.
+    // The header no longer carries a placeholder workspace name or account,
+    // nor a button that only shows a message.
     expect(screen.queryByText("Finance Policy QA")).not.toBeInTheDocument();
     expect(screen.queryByText("AK")).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole("banner"))
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-label"))
+    ).toEqual([
+      "Workspace documents summary",
+      "Conversation turns summary",
+      "Switch language to 中文",
+    ]);
   });
 
   test("posts answer feedback from the conversation panel", async () => {

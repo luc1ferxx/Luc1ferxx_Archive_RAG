@@ -245,7 +245,6 @@ const WorkspaceSidebar = ({
   onUploadSuccess,
   qualityHistory,
   qualityReport,
-  qualityRef,
   recoveryRuns,
   savedArxivSuggestionsByDocId = {},
   selectedChatDocIds = [],
@@ -485,7 +484,6 @@ const WorkspaceSidebar = ({
     <SidebarSection
       caption={t("sidebar.qualityCaption")}
       className="archive-quality-section"
-      sectionRef={qualityRef}
       title={t("sidebar.quality")}
     >
       <QualityGuardPanel

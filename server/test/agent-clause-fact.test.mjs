@@ -56,7 +56,7 @@ test("literal facts retain the source sentence, pass the normal verifier and nev
   for (const vendor of [DOCCOMPARE_FIXTURES.vendorA, DOCCOMPARE_FIXTURES.vendorB]) {
     const sources = bundle(vendor.pages[1].join(" "));
     const answer = readClauseFact({ question, docId: docIds[0], bundle: sources });
-    assert.match(answer.text, /Either party may terminate.*days written notice.*\[Source 1\]/);
+    assert.match(answer.text, /Either party may terminate.*days written notice.*\[Source 1\]\.$/);
     const check = await checkDocumentAnswer({ ragResult: { ok: true, value: answer }, docIds, retrievalPlan: lookup(question) });
     assert.equal(check.passed, true);
     sources.citations[0].pageNumber = 5;
@@ -98,6 +98,7 @@ test("the extraction keeps complete Chinese clauses and handles invoice days sep
   for (const [prompt, value] of [["付款期限是几天？", "15 天"], ["赔偿上限是几个月费用？", "6 个月"], ["解约通知期是多久？", "30 天"]]) {
     const answer = readClauseFact({ question: prompt, docId: docIds[0], bundle: source });
     assert.ok(answer.text.includes(value));
+    assert.ok(answer.text.endsWith(" [Source 1]。"), answer.text);
     assert.equal(answer.citations.length, 1);
     assert.deepEqual(answer.text.match(/\d+/g), [value.split(" ")[0], "1"]);
   }

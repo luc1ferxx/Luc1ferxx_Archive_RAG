@@ -422,6 +422,7 @@ const listRunsByStatus = async ({ accessScope = {}, agentRunService, status }) =
     status,
     // Status counts must reflect every run, not the default page.
     limit: "all",
+    view: "summary",
   });
 
   return toArray(listedRuns?.runs);

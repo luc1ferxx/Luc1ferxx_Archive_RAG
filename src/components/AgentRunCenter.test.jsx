@@ -186,6 +186,7 @@ describe("AgentRunCenter", () => {
             {
               approvalObjectHash: APPROVAL_OBJECT_HASH,
               capabilityId: "web.search",
+              capabilityLabel: "Web Search",
               id: "approval:web.search:1.0.0",
               status: "pending",
             },
@@ -208,6 +209,7 @@ describe("AgentRunCenter", () => {
     expect(screen.getByText("等待用户处理")).toBeInTheDocument();
     expect(screen.getByText("已完成")).toBeInTheDocument();
     expect(screen.getByText("待处理")).toBeInTheDocument();
+    expect(screen.getByText("网页搜索")).toBeInTheDocument();
   });
 
   test("forwards approval actions through the task action callback", () => {
@@ -248,7 +250,7 @@ describe("AgentRunCenter", () => {
       screen.getByRole("region", { name: "Pending capability approvals" })
     ).toBeInTheDocument();
     expect(screen.getByText("Web search")).toBeInTheDocument();
-    expect(screen.getByText("query")).toBeInTheDocument();
+    expect(screen.getByText("Query")).toBeInTheDocument();
     expect(screen.getByText("current renewal rules")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
 
@@ -354,14 +356,14 @@ describe("AgentRunCenter", () => {
       )
     ).toBeInTheDocument();
     expect(screen.getByText("Report export")).toBeInTheDocument();
-    expect(screen.getByText("format")).toBeInTheDocument();
+    expect(screen.getByText("Format")).toBeInTheDocument();
     expect(screen.getByText("markdown")).toBeInTheDocument();
-    expect(screen.getByText("title")).toBeInTheDocument();
+    expect(screen.getByText("Title")).toBeInTheDocument();
     expect(screen.getAllByText("Risk report")).toHaveLength(2);
     expect(screen.getByText("Follow-up task")).toBeInTheDocument();
-    expect(screen.getByText("priority")).toBeInTheDocument();
+    expect(screen.getByText("Priority")).toBeInTheDocument();
     expect(screen.getByText("medium")).toBeInTheDocument();
-    expect(screen.getByText("tags")).toBeInTheDocument();
+    expect(screen.getByText("Tags")).toBeInTheDocument();
     expect(screen.getByText("agent-goal, follow-up")).toBeInTheDocument();
     fireEvent.click(
       screen.getByRole("button", { name: "Approve deliverables" })
@@ -441,18 +443,33 @@ describe("AgentRunCenter", () => {
     expect(summaries()).toEqual(["已在索引中", "已导入"]);
   });
 
-  test("tells a capability call trace step apart from the step that asked for it", () => {
+  test("only a goal says that it has reported no plan steps", () => {
+    const task = { id: "card-1", label: "Card", status: "pending" };
+    const note = "No public plan steps have been reported.";
+    const { rerender } = render(<AgentRunCenter tasks={[{ ...task, type: "agent_goal" }]} />);
+
+    expect(screen.getByText(note)).toBeInTheDocument();
+
+    for (const tasks of [
+      [{ ...task, type: "query_planner" }],
+      [{ ...task, type: "agent_action" }],
+      // The placeholder card before the first question.
+      [],
+    ]) {
+      rerender(<AgentRunCenter tasks={tasks} />);
+      expect(screen.queryByText(note)).toBeNull();
+    }
+  });
+
+  test("a to-do keeps its user's title, also one that reads like a step's name", () => {
     render(
       <AgentRunCenter
-        tasks={[
-          { id: "web_search:primary", label: "Web Search", status: "skipped", type: "web_search" },
-          { id: "capability:web.search", label: "Web Search", status: "failed", type: "capability_call" },
-        ]}
+        t={createTranslator("zh")}
+        tasks={[{ id: "todo-1", label: "Research Plan", status: "pending", type: "agent_action" }]}
       />
     );
 
-    expect(screen.getByText("Web Search")).toBeInTheDocument();
-    expect(screen.getByText("Web Search (capability call)")).toBeInTheDocument();
+    expect(screen.getByText("Research Plan")).toBeInTheDocument();
   });
 });
 

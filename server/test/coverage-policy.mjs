@@ -8,6 +8,7 @@ export const COVERAGE_GROUPS = [
     include: [
       /^server\/rag\/agent(?:-|\.js)/,
       /^server\/rag\/comparison-engine\.js$/,
+      /^server\/rag\/contract-task-/,
       /^server\/rag\/evidence-aligner\.js$/,
       /^server\/rag\/evidence-summary\.js$/,
       /^server\/rag\/query-decomposer\.js$/,

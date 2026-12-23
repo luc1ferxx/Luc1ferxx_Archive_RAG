@@ -147,6 +147,15 @@ export const buildTermFrequencyMap = (value = "") => {
   return frequencies;
 };
 
+// The words to match two short texts by. tokenize() gives one token per Han
+// character, so two unrelated Chinese questions share two as soon as both say
+// 这份. Overlapping pairs of characters stand for words here.
+export const extractMatchTerms = (value = "") =>
+  (value.match(/\p{Script=Han}+|\P{Script=Han}+/gu) ?? []).flatMap((run) => {
+    const pairs = [...run.matchAll(/(?=(\p{Script=Han}{2}))/gu)].map(([, pair]) => pair);
+    return pairs.length > 0 ? pairs : extractMeaningfulTokens(run);
+  });
+
 export const extractTerms = (value = "", { limit = 10 } = {}) => {
   const frequencies = new Map();
 
@@ -220,7 +229,8 @@ export const splitParagraphs = (value = "") =>
 // The naive sentence boundary the evidence renderers and the QASPER short-answer
 // score share: sentence-final punctuation followed by whitespace, or a line
 // break. (sentence-splitter.js keeps abbreviations together; this one does not,
-// and the recorded short-answer figures were computed with it.)
+// and the recorded short-answer figures were computed with it.) The comparison
+// fallback in answer-writer.js also cuts at 。！？ without a space.
 export const NAIVE_SENTENCE_BOUNDARY = /(?<=[.!?。！？])\s+|\n+/;
 
 // Dash variants (the Unicode dashes U+2010-2015, the minus sign, the two- and

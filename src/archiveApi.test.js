@@ -47,7 +47,7 @@ describe("fetchAgentRun", () => {
     const { signal } = new AbortController();
     await fetchAgentRuns(signal);
     await fetchAgentRun("run/2", signal);
-    expect(apiClientMocks.apiGet).toHaveBeenCalledWith("/agent-runs", { signal });
+    expect(apiClientMocks.apiGet).toHaveBeenCalledWith("/agent-runs?view=summary", { signal });
     expect(apiClientMocks.apiGet).toHaveBeenCalledWith("/agent-runs/run%2F2", { signal });
   });
 

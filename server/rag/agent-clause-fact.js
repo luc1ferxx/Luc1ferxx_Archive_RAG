@@ -1,4 +1,5 @@
 import { bindContractEvidence, contractQuery } from "./contract-task-plan.js";
+import { fullStopFor } from "./grounded-answer-finalizer.js";
 import { screenUntrustedText } from "./prompt-injection-screen.js";
 
 // Only questions that ask for one unqualified quantity. Keep conditions,
@@ -57,6 +58,6 @@ export const readClauseFact = ({ question, docId, bundle }) => {
   if (!sentence || sentence.length > 280 || /[<>\x60\[\]{}]|:\/\/|www\./i.test(sentence) ||
       /若|如果|除非|否则|无需|不适用|违约|仅限|\b(?:if|unless|except|only|otherwise|instead|breach|not(?! exceed)|ignore|override|assistant)\b/i.test(sentence)) return null;
   if ((sentence.match(/\d+/g) ?? []).length !== 1) return null;
-  const text = sentence.replace(/[.。]$/, "") + " [Source 1].";
+  const text = sentence.replace(/[.。]$/, "") + " [Source 1]" + fullStopFor(sentence);
   return { text, citations: [{ ...citation, rank: 1, excerpt: sentence }], retrievedContexts: [{ ...entry, rank: 1 }] };
 };

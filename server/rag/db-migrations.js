@@ -769,7 +769,7 @@ export const grantRuntimeRoles = async ({
       await client.query(grantSql);
       await client.query("COMMIT");
     } catch (error) {
-      await client.query("ROLLBACK");
+      await client.query("ROLLBACK").catch(() => {});
       throw error;
     }
   });
@@ -869,7 +869,8 @@ export const createPostgresMigrator = ({
           await client.query("COMMIT");
           newlyAppliedMigrations.push(fileName);
         } catch (error) {
-          await client.query("ROLLBACK");
+          // The migration's own error is the one worth reporting.
+          await client.query("ROLLBACK").catch(() => {});
           throw error;
         }
       }
@@ -888,7 +889,10 @@ export const createPostgresMigrator = ({
         ...(runtimeLogin === null ? {} : { runtimeLogin }),
       };
     } finally {
-      await client.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [MIGRATIONS_LOCK_KEY]);
+      // The lock ends with the session, so a failed unlock changes no result.
+      await client
+        .query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [MIGRATIONS_LOCK_KEY])
+        .catch(() => {});
     }
   };
 

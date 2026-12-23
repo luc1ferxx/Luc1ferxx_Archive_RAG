@@ -77,7 +77,7 @@ const buildNodes = (plan, graph, steps, t) => {
       const summary = step?.summary || (execution?.reason && formatStatusLabel(execution.reason, t));
       return {
         id: node.nodeId,
-        label: translateCode("goal", skill, t) || translateCode("mode", skill, t) || step?.label || skill || node.nodeId,
+        label: (step && formatStepLabel(step, t)) || translateCode("goal", skill, t) || translateCode("mode", skill, t) || skill || node.nodeId,
         status: execution?.status ?? (graph.executed === false ? "not_run" : "unknown"),
         dependsOn: node.dependsOn ?? execution?.dependsOn,
         summary: savedEmptyRead ? t("replay.savedEmptyRead")
@@ -139,7 +139,7 @@ export const getReplayModel = ({ answer = {}, run, t }) => {
     ],
     gates: list(run?.approvalGates ?? answer.approvalGates).map((gate) => ({
       id: gate.id,
-      label: gate.capabilityLabel ?? gate.capabilityId ?? gate.label,
+      label: formatStepLabel({ label: gate.capabilityLabel ?? gate.capabilityId ?? gate.label ?? t("run.capability") }, t),
       status: gate.status,
       calls: list(steps)
         .filter((step) => gate.id && step.approvalGateId === gate.id && step.type === "capability_call")

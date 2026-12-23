@@ -2,6 +2,7 @@ import { normalizeTrimmedText as normalizeText } from "../../../lib/normalize-te
 import {
   CUSTOM_RAG_SKILL_CONTRACT,
   buildPriorFindingsSection,
+  buildSelectedDocumentsSection,
   executeCustomRag,
 } from "./custom-skill-contract.js";
 
@@ -20,16 +21,12 @@ const getSelectedDocuments = ({ ragService, docIds = [], accessScope }) => {
 };
 
 const buildTimelineQuestion = ({ question, documents = [], priorFindings }) => {
-  const documentList = documents
-    .map((document) => `- ${document.fileName ?? document.docId}`)
-    .join("\n");
-
   return [
     "Extract a concise chronological timeline from the selected documents.",
     "Use only cited document evidence. Preserve dates, deadlines, effective periods, milestones, and event ordering.",
     "If the documents do not support a date or sequence, say it is not specified instead of guessing.",
     "Return bullet points ordered earliest to latest, and include source citations on each supported bullet.",
-    documentList ? `Selected documents:\n${documentList}` : "",
+    buildSelectedDocumentsSection(documents),
     buildPriorFindingsSection(priorFindings),
     `Original request: ${normalizeText(question)}`,
   ]

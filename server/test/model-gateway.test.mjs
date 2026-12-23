@@ -44,6 +44,8 @@ const SECRET = `${"g".repeat(24)}-gateway-secret-0123456789`;
 const ALICE = { userId: "alice", workspaceId: "ws-a" };
 const BOB = { userId: "bob", workspaceId: "ws-b" };
 const PROMPT = Object.freeze({ fingerprint: "0123456789ab", id: "gateway_test", version: "v1" });
+// A quota counts per minute: on the real clock a minute may end between two calls.
+const fixedNow = () => 600_000;
 
 const BASE_ENV = {
   API_AUTH_ENABLED: undefined,
@@ -616,7 +618,7 @@ test("a workspace over its quota gets 429 with Retry-After and a stable code; ot
   const upstream = await startUpstream(t);
   withEnv(t, { OPENAI_BASE_URL: upstream.baseUrl });
   const gateway = await startGateway(t, {
-    quotas: createModelGatewayQuotas({ limits: { requestsPerMinute: 2 }, redis: null }),
+    quotas: createModelGatewayQuotas({ limits: { requestsPerMinute: 2 }, now: fixedNow, redis: null }),
   });
 
   await runWithDatabaseTenant(ALICE, () => completeTextWithMetadata("one"));
@@ -678,7 +680,7 @@ test("a gateway quota refusal is counted once per refusal, for the token's tenan
   const upstream = await startUpstream(t);
   withEnv(t, { OPENAI_BASE_URL: upstream.baseUrl });
   await startGateway(t, {
-    quotas: createModelGatewayQuotas({ limits: { requestsPerMinute: 1 }, redis: null }),
+    quotas: createModelGatewayQuotas({ limits: { requestsPerMinute: 1 }, now: fixedNow, redis: null }),
   });
 
   await runWithDatabaseTenant(ALICE, () => completeTextWithMetadata("one"));
@@ -703,7 +705,7 @@ test("a token quota counts answered tokens per workspace", async (t) => {
   const upstream = await startUpstream(t);
   withEnv(t, { OPENAI_BASE_URL: upstream.baseUrl });
   await startGateway(t, {
-    quotas: createModelGatewayQuotas({ limits: { tokensPerMinute: 15 }, redis: null }),
+    quotas: createModelGatewayQuotas({ limits: { tokensPerMinute: 15 }, now: fixedNow, redis: null }),
   });
 
   // 10 tokens per call: the first two are admitted (0 and 10 used), the third

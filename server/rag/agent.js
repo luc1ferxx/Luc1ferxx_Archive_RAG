@@ -1073,7 +1073,7 @@ const runAgentRagInScope = async ({
       if (contract) {
         response.body.agentTaskPlan = contract.taskPlan;
         response.body.agentObservability.taskPlan = contract.taskPlan;
-        response.body.agentAnswer = contract.ragResult.value.text + "\n" + clarification.question;
+        response.body.agentAnswer = contract.ragResult.value.text;
       }
 
       return completeRecordedRunAndExperience({

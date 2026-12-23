@@ -131,6 +131,10 @@ test("a comparison refuses a report from another sample", () => {
   assert.throws(() => assertComparableSample(config, { ...config, seed: 1 }, { label: "B.json" }), /B\.json ran seed 1, this run 11/);
   assert.throws(() => assertComparableSample(config, { ...config, corpus: "qasper-dev.json" }), /corpus/);
   assert.throws(() => assertComparableSample(config, { ...config, cases: 200 }), /cases/);
+  assert.throws(
+    () => assertComparableSample(config, { ...config, stopped: "after 3 of 400 questions" }, { label: "B.json" }),
+    /B\.json stopped after 3 of 400 questions/
+  );
 });
 
 test("sparse-only candidates are counted from the ranks the routes stamped, with the dense-only route's provenance as the fallback", () => {

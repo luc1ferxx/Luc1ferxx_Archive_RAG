@@ -3844,7 +3844,7 @@ RR1 平均每题 3.6 次重排请求（713/200），每次最多 30 个候选。
 
 `pg_stat_statements` 定位出两个来源：agent run 存储几乎每次步骤流转都回读整行 run 和整条事件列表（每个 `/chat` 分别 11 次和 15 次）；每条租户语句都单独开一个短事务（BEGIN、set_config、语句、COMMIT，4 次往返）。
 
-- **run 存储不再回读**：创建 run 和每次 CAS 在同一条语句里返回提交后的行和完整事件列表（CTE 聚合）。服务层用一个只属于本次请求的 run cursor 携带最新快照，作为下一次 CAS 的乐观基准；它不是缓存，只有 revision CAS 成功才算数，冲突、no-op 或被拒绝时照旧重新读取、按原有重试次数重新判定，依赖事件顺序的判定一律先重读。CAS 前在同一往返里 `SELECT ... FOR NO KEY UPDATE` 锁住 run 行，返回的事件列表因此包含所有先于它提交的并发追加。三次 CAS 都保留：`step_started` 必须在会写 memory 的调用之前落盘，恢复依赖它。`test/agent-run-chat-statement-count.test.mjs` 把一次 `/chat` 固定为 1 次插入、3 次 CAS、2 次事件追加、0 次读取。
+- **run 存储不再回读**：创建 run 和每次 CAS 在同一条语句里返回提交后的行和完整事件列表（CTE 聚合）。服务层用一个只属于本次请求的 run cursor 携带最新快照，作为下一次 CAS 的乐观基准；它不是缓存，只有 revision CAS 成功才算数，冲突、no-op 或被拒绝时照旧重新读取、按原有重试次数重新判定，依赖事件顺序的判定一律先重读。CAS 前在同一往返里 `SELECT ... FOR NO KEY UPDATE` 锁住 run 行，返回的事件列表因此包含所有先于它提交的并发追加。三次 CAS 都保留：`step_started` 必须在会写 memory 的调用之前落盘，恢复依赖它。`test/agent-run-chat-statement-count.test.mjs` 把一次 `/chat` 固定为 1 次插入、3 次 CAS、2 次事件追加、1 次租约释放、0 次读取；首份租约随插入写入，运行每满 10 秒另有 1 次续约。租约晚于下面的测量，表中不含释放和续约。
 - **租户语句一次往返**：租户设置和语句用扩展查询协议的一条流水线发出（各自 Parse/Bind/Execute，最后一个 Sync）。PostgreSQL 把同一个 Sync 之前的消息当作一个隐式事务：Sync 时提交，任一条出错就回滚。角色和 id 一律是绑定参数，不进 SQL 文本。`withPostgresTransaction` 把 BEGIN 和租户设置合并成一次往返。流水线结束时检查事务状态，没能证明以空闲状态结束的连接一律销毁、不回连接池。依赖 pg 的 Submittable 接口（`PipelinedQuery`），升级 pg 时要跑 `test/postgres-tenant-pipeline.test.mjs`（用假服务器固定线上协议消息）和行级安全集成测试；native 绑定退回 4 次往返的路径。
 
 `pg_stat_statements`，并发 1，按"300 个请求减 100 个请求"的差值除以 200 计，每个 `/chat`：
@@ -4072,7 +4072,7 @@ npm run eval:ragas -- --input evaluation/results/latest.json
 
 ## CI quality gate
 
-GitHub Actions 的 `Quality Gate` workflow 会在 PR 和 `main` push 时执行三个并行的 job：`frontend-checks`（前端测试和构建）、`server-tests` 和 `quality-gate`。`server-tests`（`timeout-minutes: 20`，带 pgvector 服务）只跑一遍后端测试：`cd server && npm run coverage:gate`。它和 `npm test` 发现的是同一组文件（`server/test/*.test.mjs`，排除 `run.test.mjs`），任何测试失败都会让门禁失败，所以 workflow 契约测试仍然会跑；`ci-workflow.test.mjs` 钉住了这一点。gate 会把测试的 stdout 缓冲到结束才输出，所以 CI 日志里要等全部测试跑完才看得到测试输出。`quality-gate` job 依次执行：
+GitHub Actions 的 `Quality Gate` workflow 会在 PR 和 `main` push 时执行四个并行的 job：`frontend-checks`（前端测试和构建）、`server-tests`、`container-build`（解析各个 Compose 文件，构建应用镜像，不启动也不推送）和 `quality-gate`。`server-tests`（`timeout-minutes: 20`，带 pgvector 和 Redis 服务）只跑一遍后端测试：`cd server && npm run coverage:gate`。它和 `npm test` 发现的是同一组文件（`server/test/*.test.mjs`，排除 `run.test.mjs`），任何测试失败都会让门禁失败，所以 workflow 契约测试仍然会跑；`ci-workflow.test.mjs` 钉住了这一点。gate 会把测试的 stdout 缓冲到结束才输出，所以 CI 日志里要等全部测试跑完才看得到测试输出。`quality-gate` job 依次执行：
 
 1. 用 near-duplicate corpus 和 deterministic provider 生成独立 `latest-quality.*`
 2. `npm run eval:trajectory`

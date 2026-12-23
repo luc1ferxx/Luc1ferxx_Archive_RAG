@@ -83,7 +83,7 @@ export const requestTaskAction = async (taskId, action, payload = {}) => {
   );
 };
 
-export const fetchAgentRuns = (signal) => apiGet("/agent-runs", { signal });
+export const fetchAgentRuns = (signal) => apiGet("/agent-runs?view=summary", { signal });
 
 export const fetchAgentRun = async (runId, signal) => {
   const path = `/agent-runs/${encodeURIComponent(runId)}`;

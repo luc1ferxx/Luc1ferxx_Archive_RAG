@@ -2257,6 +2257,56 @@ test("in-memory agent run store list() via service plumbs limit/offset through",
   assert.equal(withOffset.runs.length, 2);
 });
 
+test("in-memory agent run store list() picks four fields of the same rows for view \"summary\"", async () => {
+  let tick = 0;
+  const agentRunService = createAgentRunService({
+    agentRunStore: createInMemoryAgentRunStore({
+      now: () => `2026-06-14T00:00:${String(tick++).padStart(2, "0")}.000Z`,
+    }),
+  });
+  const accessScope = { userId: "alice", workspaceId: "workspace-a" };
+
+  for (const [runId, scope] of [
+    ["run-1", accessScope],
+    ["run-2", accessScope],
+    ["run-3", accessScope],
+    ["run-4", { ...accessScope, workspaceId: "workspace-b" }],
+  ]) {
+    await agentRunService.createRun({ accessScope: scope, goal: `Goal of ${runId}`, runId });
+  }
+  await agentRunService.completeRun({ accessScope, result: { answer: "Done" }, runId: "run-1" });
+
+  for (const [options, runIds] of [
+    [{}, ["run-1", "run-3", "run-2"]],
+    [{ status: "running" }, ["run-3", "run-2"]],
+    [{ limit: 1, offset: 1 }, ["run-3"]],
+  ]) {
+    const { runs } = await agentRunService.listRuns({ accessScope, ...options });
+
+    assert.deepEqual(runs.map((run) => run.runId), runIds);
+    assert.deepEqual(
+      await agentRunService.listRuns({ accessScope, ...options, view: "summary" }),
+      { runs: runs.map(({ goal, runId, status, updatedAt }) => ({ goal, runId, status, updatedAt })) }
+    );
+  }
+});
+
+test("in-memory agent run store list() can keep to runs that hold a failed step", async () => {
+  const store = createInMemoryAgentRunStore();
+  const accessScope = { userId: "alice", workspaceId: "workspace-a" };
+
+  for (const [runId, status] of [["run-1", "completed"], ["run-2", "failed"]]) {
+    store.create({ accessScope, run: { goal: "Compare", runId, steps: [{ id: "step-1", status }] } });
+  }
+  const agentRunService = createAgentRunService({ agentRunStore: store });
+
+  assert.equal((await agentRunService.listRuns({ accessScope })).runs.length, 2);
+  assert.deepEqual(
+    (await agentRunService.listRuns({ accessScope, failedStepOnly: true })).runs.map((run) => run.runId),
+    ["run-2"]
+  );
+});
+
 test("in-memory agent run store list() returns the complete set for limit \"all\"", async () => {
   let tick = 0;
   const store = createInMemoryAgentRunStore({

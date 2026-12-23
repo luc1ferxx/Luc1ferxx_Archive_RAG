@@ -76,10 +76,13 @@ export const runStepRetrySchema = z.object({
   stepId: requiredId("stepId"),
 });
 
-// GET /tasks?type, GET /agent-runs?status, GET /agent-triggers?enabledOnly:
+// GET /tasks?type, GET /agent-runs?status&view, GET /agent-triggers?enabledOnly:
 // one short string each (a repeated parameter arrives as an array).
 export const taskListQuerySchema = z.object({ type: optionalId("type") });
-export const runListQuerySchema = z.object({ status: optionalId("status") });
+export const runListQuerySchema = z.object({
+  status: optionalId("status"),
+  view: z.literal("summary", { error: 'view must be "summary".' }).optional(),
+});
 export const triggerListQuerySchema = z.object({ enabledOnly: optionalId("enabledOnly") });
 
 export const agentTaskBodySchema = z
@@ -338,6 +341,7 @@ export const createTasksRouter = (services) => {
         await agentRunService.listRuns({
           accessScope: getRequestAccessScope(req),
           status: req.query.status,
+          view: req.query.view,
         })
       );
     } catch (error) {

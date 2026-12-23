@@ -2102,7 +2102,7 @@
         "mcp": null,
         "rag": null
       },
-      "mcpAnswer": "Web search not used: clarification needed.",
+      "mcpAnswer": "Web search not used.",
       "ragAbstainReason": "Web Search requires approval before execution.",
       "ragAbstained": true,
       "ragAnswer": "Approve Web Search?",

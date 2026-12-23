@@ -24,10 +24,22 @@ export const formatStatusLabel = (status, t) => {
   return translateCode("status", value, t) ?? words.charAt(0).toUpperCase() + words.slice(1);
 };
 
+// The goal.* key of a contract goal's own step, by the goal id it carries
+// (server/rag/contract-task-plan.js). Its label is in the question's language.
+const GOAL_STEP_KINDS = { compare: "compare_documents", risk: "risk_review" };
+
+// A step's name in the user's language; a label without a step.* key reads as
+// the server sent it.
 // A capability_call step is labelled with its Capability, like the step whose
 // approval queued it ("Web Search" twice): this tells the call apart.
-export const formatStepLabel = ({ label, type } = {}, t) => {
-  const name = label || type || t("sidebar.step");
+export const formatStepLabel = ({ detail, label, type } = {}, t) => {
+  const goalKind = type === "self_check" && GOAL_STEP_KINDS[detail?.goalId];
+  const name =
+    (goalKind && translateCode("goal", goalKind, t)) ||
+    translateCode("step", label, t) ||
+    label ||
+    type ||
+    t("sidebar.step");
 
   return type === "capability_call"
     ? t("workbench.capabilityCall", { label: name })
