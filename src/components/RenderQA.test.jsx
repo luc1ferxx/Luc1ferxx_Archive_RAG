@@ -835,6 +835,10 @@ describe("RenderQA", () => {
     );
 
     expect(screen.getByText("Pending approval")).toBeInTheDocument();
+    // The server cuts a long value at 240 characters.
+    expect(
+      screen.getByText(/Long values and lists may be truncated or hidden/)
+    ).toBeInTheDocument();
     expect(screen.getByText("Web Search")).toBeInTheDocument();
     expect(screen.getByText("question")).toBeInTheDocument();
     expect(
