@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { createApp as createProductionApp } from "../app.js";
+import { withEnvironmentOverrides as withEnv } from "../evaluation/agent-eval-harness.js";
 import { deterministicPlannerAdapter } from "../rag/agent-execution-plan.js";
 import { deterministicIntentPlannerAdapter } from "../rag/agent-intent-planner.js";
 import { createInMemoryIngestJobStore } from "../rag/ingest-job-store.js";
@@ -29,30 +30,6 @@ const sha256 = (text) => createHash("sha256").update(Buffer.from(text)).digest("
 const okHealthService = {
   buildHealthReport: async () => ({ checks: {}, status: "ok" }),
   runStartupHealthChecks: async () => ({ checks: {}, status: "ok" }),
-};
-
-const withEnv = async (overrides, callback) => {
-  const previous = Object.fromEntries(Object.keys(overrides).map((key) => [key, process.env[key]]));
-
-  for (const [key, value] of Object.entries(overrides)) {
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
-
-  try {
-    return await callback();
-  } finally {
-    for (const [key, value] of Object.entries(previous)) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
-  }
 };
 
 // A ragService over a map that behaves like the real one where these routes

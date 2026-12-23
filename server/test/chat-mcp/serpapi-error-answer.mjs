@@ -7,7 +7,12 @@ const { _internals } = await import(new URL("./src/utils.js", import.meta.resolv
 
 // serpapi rejects such an answer with its body, not an Error. A query that
 // starts with "error:" fails as a request that got no answer does: an Error
-// with the rest of the query as its message.
-_internals.execute = async (_path, { q }) => {
+// with the rest of the query as its message. "no answer" times out as an Error
+// only when the search has a timeout under the 60 s its caller waits.
+_internals.execute = async (_path, { q }, timeout) => {
+  if (q === "no answer") {
+    throw timeout < 60_000 ? new Error("The request timed out.") : q;
+  }
+
   throw q.startsWith("error:") ? new Error(q.slice("error:".length)) : q;
 };

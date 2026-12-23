@@ -10,6 +10,7 @@ import chat, {
   listDocuments,
   recordConversationTurn,
 } from "../chat.js";
+import { withEnvironmentOverrides as withEnv } from "../evaluation/agent-eval-harness.js";
 import { runAgentRag } from "../rag/agent.js";
 import { createAgentRunService, createInMemoryAgentRunStore } from "../rag/agent-runs.js";
 import { createAgentRunStepExecutor } from "../rag/agent-run-step-executor.js";
@@ -127,32 +128,6 @@ const retrieveOneQueryPerDocument = async ({ queryVector, queryText, docIds, top
       retrievalQueries: [{ id: "primary", primary: true, query: queryText }],
     })
   ).resultsByDocument;
-
-const withEnv = async (overrides, callback) => {
-  const originalValues = new Map(
-    Object.keys(overrides).map((key) => [key, process.env[key]])
-  );
-
-  for (const [key, value] of Object.entries(overrides)) {
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
-
-  try {
-    return await callback();
-  } finally {
-    for (const [key, value] of originalValues.entries()) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
-  }
-};
 
 const createFakeQdrantClient = () => {
   let collectionConfig = null;

@@ -23,15 +23,6 @@ const settle = async () => {
   }
 };
 
-const createDeferred = () => {
-  let resolve;
-  const promise = new Promise((done) => {
-    resolve = done;
-  });
-
-  return { promise, resolve };
-};
-
 // A schedule the test drives: every scheduled run waits in `pending` until the
 // test runs it.
 const createManualSchedule = () => {
@@ -71,7 +62,7 @@ const createHarness = ({ maxRunning = 0 } = {}) => {
   const runner = {
     run: async ({ task }) => {
       started.push(task.id);
-      const gate = createDeferred();
+      const gate = Promise.withResolvers();
 
       releases.set(task.id, gate.resolve);
       await gate.promise;

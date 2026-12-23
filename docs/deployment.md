@@ -39,6 +39,7 @@ docker compose --profile app up -d --build
   `0.0.0.0` 表示所有网卡；只想在一块网卡上开放时，写那块网卡的地址（例如 `192.168.1.20`）。
 - **用什么地址访问**：鉴权关闭时，服务只认本机名（`localhost`、`127.0.0.1`、`[::1]`）、IP 地址和 `ALLOWED_ORIGINS` 里的主机名，用其他域名访问会得到 403 `HOST_NOT_ALLOWED`（挡 DNS rebinding）；要用域名访问，就开启鉴权（上面第 2 步）。前端和 API 不同源时，前端的来源要写进 `ALLOWED_ORIGINS`，否则改数据的请求会得到 403 `CROSS_SITE_REQUEST_REFUSED`。见 [configuration.md](configuration.md) 的“跨站请求、CORS 和按 IP 限流”。
 - **这个变量对所有发布的端口一起生效**：开放 app 时，5432 的 PostgreSQL 和（启用时）6379 的 Redis 也会对外。Redis 仍然没有密码。只想开放应用时，保持默认的 `127.0.0.1`，在宿主机上用反向代理（nginx、Caddy 等）转发到 `127.0.0.1:5001`；这时同样要开启鉴权，并把对外地址（例如 `https://archive.example.com`）写进 `ALLOWED_ORIGINS`：nginx 默认把 `Host` 改成 `127.0.0.1:5001`，不写进去，页面发出的每个写请求都会被当成跨站，得到 403。
+- **进程自己监听的地址是另一个变量**：`ARCHIVE_RAG_BIND_HOST` 只管 Compose 发布的端口绑在宿主机的哪个地址上。后端进程监听 `ARCHIVE_RAG_LISTEN_HOST`，默认 `127.0.0.1`：不在容器里跑后端（`npm run server`）时只有本机连得上，要让别的机器访问，先开鉴权（上面第 2 步），再把它设成 `0.0.0.0` 或某块网卡的地址，启动日志那一行会写出实际绑定的地址。镜像和 Compose 里每个跑后端的服务都把它设成 `0.0.0.0`，服务的 `environment` 盖过 `server/.env`，所以用 Compose 时写在 `server/.env` 里的值不起作用；谁能连到发布的端口仍由 `ARCHIVE_RAG_BIND_HOST` 决定。
 - **`POSTGRES_PASSWORD` 只在数据卷第一次初始化时生效**：`pgdata` 卷已经存在时，改这个变量不会改掉库里的密码，应用会因为密码不对连不上。已有数据时先在库里改密码（`docker compose exec postgres psql -U postgres -c "ALTER USER postgres PASSWORD '<新密码>'"`），再用同一个值带上 `POSTGRES_PASSWORD` 重启。不在容器里跑后端（`npm run server`）时，`server/.env` 里 `POSTGRES_DATABASE_URL` 的密码也要一起改。
 
 ### 模型配置
@@ -242,6 +243,7 @@ ARCHIVE_RAG_ROLE=api           PORT=5001 node server.js
 - 上面是默认的 `hmac`。改用 `ed25519` 时，把 `INTERNAL_SERVICE_KEYS` 换成 `INTERNAL_SERVICE_AUTH=ed25519` 和共享的 `INTERNAL_SERVICE_TRUSTED_KEYS`，再给 api、agent、retrieval 三个进程各自设自己的 `INTERNAL_SERVICE_SIGNING_KEY`（模型网关不调用别人，不需要私钥；但它的环境里有 `AGENT_SERVICE_URL` 或 `RETRIEVAL_SERVICE_URL` 时，没有私钥会拒绝启动，所以启动它时不要带这两个变量）；步骤见下面的"内部身份与密钥"。
 - 四个进程用同一份环境变量（`ed25519` 下私钥除外；没有私钥的模型网关还要去掉 `AGENT_SERVICE_URL`、`RETRIEVAL_SERVICE_URL`，见上一条）。每一层都会忽略指向自己的地址，`hmac` 下模型网关还会忽略 agent 和检索层的地址（启动时各打印一条警告），所以不用为每个角色单独准备一份。
 - `server/.env` 照常读取；上面的 `export` 优先。`PORT` 写明比依赖默认值稳妥：`server/.env` 里如果设了 `PORT`，所有角色都会用它。
+- 每个角色默认只监听 `127.0.0.1`（`ARCHIVE_RAG_LISTEN_HOST`，见上面的"端口与网络暴露"），启动日志那一行会写出绑定的地址。把某一层放到另一台机器上时，给它设 `0.0.0.0` 或那台机器的内网地址，否则别的层连不上它。
 - 只拆一部分也可以：只设 `MODEL_GATEWAY_URL`、不设角色，就是"单体 + 独立模型网关"；`agent` 不设 `RETRIEVAL_SERVICE_URL` 时在本进程检索。
 - 开 OpenTelemetry 时给每个角色设不同的 `OTEL_SERVICE_NAME`，否则在 trace 后端里它们是同一个服务名。
 
@@ -249,7 +251,7 @@ ARCHIVE_RAG_ROLE=api           PORT=5001 node server.js
 
 目前支持的范围：向量库用 pgvector，api 和 agent 各跑一个实例；检索层、模型网关和推理后端可以加副本。
 
-- **检索层**：在另一个端口（或另一台机器）再起一个 `retrieval` 进程，然后把它加进调用方的地址列表，例如 `RETRIEVAL_SERVICE_URL=http://127.0.0.1:5002,http://127.0.0.1:5012`，再重启调用方。没有服务发现，副本列表只从环境变量读。
+- **检索层**：在另一个端口（或另一台机器，这时要给它设 `ARCHIVE_RAG_LISTEN_HOST`）再起一个 `retrieval` 进程，然后把它加进调用方的地址列表，例如 `RETRIEVAL_SERVICE_URL=http://127.0.0.1:5002,http://127.0.0.1:5012`，再重启调用方。没有服务发现，副本列表只从环境变量读。
 - **agent 层**仍只跑一个实例，升级时先停旧进程，再启动新进程。后台任务有独立的认领与续约机制，但调度队列驻留在各进程内，租户并发上限检查与认领也只在本进程内串行化。多个调度器同时认领不同任务时可能超过租户上限。配置多个 `AGENT_SERVICE_URL` 地址仍会触发启动警告。
   - 使用同一 PostgreSQL 且所有写入进程均已升级时，启动恢复会跳过仍有有效租约的 AgentRun。租约过期后，恢复进程按检查点和步骤回执判断能否续跑，存储层拒绝旧执行者写回。内存租约只在共享同一存储对象的进程内生效。详见[租约与接管实验](agent-leases.md)。
 - **api 层**：只跑一个。保存的 arXiv 推荐（recommendation snapshot）只在本进程内存里，换一个实例（或重启）就没有了，从它直接导入（`POST /documents/:docId/arxiv/import`）也随之被拒，返回 409 提示重新查询（检索后在 task 上确认的导入对照 task 里存的 token，由 agent 层执行，不受影响；导入剩下的候选按确认的那份 token 算出，存回 task，结果和单体部署一样）。agent 层执行的导入不会更新 api 层保存的推荐：它仍列出已导入的论文，从它再导入时这些论文按已索引跳过；上传认领按进程 PID 判断，多个 api 共享上传目录时会误判；按 IP 限流每个进程各算。
@@ -261,7 +263,7 @@ ARCHIVE_RAG_ROLE=api           PORT=5001 node server.js
 
 ### 用镜像部署
 
-- 同一个镜像，给每个容器设不同的 `ARCHIVE_RAG_ROLE`，`CMD` 不用改。镜像里预设了 `PORT=5001`，所以每个角色在自己的容器里都监听 5001。镜像的健康检查只判断进程是否存活：按角色选端口（网关先看 `MODEL_GATEWAY_PORT`，其余看 `PORT`，和进程自己选端口的规则一样），`all`、`api`、`agent` 探测 `/livez`；`retrieval` 和 `model-gateway` 的应用没有 `/livez`，探测它们自己的 `/health`。要按就绪状态摘流量，在编排里另配 `/ready`（模型网关没有 `/ready`）。
+- 同一个镜像，给每个容器设不同的 `ARCHIVE_RAG_ROLE`，`CMD` 不用改。镜像里预设了 `PORT=5001` 和 `ARCHIVE_RAG_LISTEN_HOST=0.0.0.0`，所以每个角色在自己的容器里都监听所有网卡的 5001。镜像的健康检查只判断进程是否存活：按角色选端口（网关先看 `MODEL_GATEWAY_PORT`，其余看 `PORT`，和进程自己选端口的规则一样），`all`、`api`、`agent` 探测 `/livez`；`retrieval` 和 `model-gateway` 的应用没有 `/livez`，探测它们自己的 `/health`。要按就绪状态摘流量，在编排里另配 `/ready`（模型网关没有 `/ready`）。
 - 只有 api 容器需要对外发布端口；其他层放在内部网络，服务地址写容器名，例如 `AGENT_SERVICE_URL=http://agent:5001`。
 - `compose.services.yml` 把四个角色作为四个服务跑，用同一个镜像，只有 api 发布端口：
 
@@ -510,7 +512,7 @@ prometheus --config.file=/etc/prometheus/prometheus.example.yml
 - 四步评测：
   1. `verify:quality`：18 项端到端检查，任何一项阻断失败，整个 job 就失败；
   2. QASPER dev 抽样 200 题，测证据能否进入问答候选；召回低于 0.6 就失败（设定下限时实测为 0.655）；
-  3. 答题之前检查 Ollama 认不认输出上限：`npm run probe:output-limit` 发一个上限 8 token 的请求，回复必须在 8 个 token 内因长度停下，否则 job 在这一步失败。条件和答题那步相同，题数为 0 时一起跳过。答题那步的上限只有在 Ollama 认 `max_tokens` 时才管用。本机 0.34.4 认 `max_tokens`、不认 `max_completion_tokens`；CI 固定的版本从此在每次答题的运行里都查一遍。不认的话，这一步要等探测的回复自己写完才失败（本机用 `max_completion_tokens` 时写了 723 个 token；CPU 上估计一两分钟，没测过），最多等一个请求超时。没有这一步，答题时遇到停不下来的回复，每次尝试都要等满请求超时，还要重试。检查通过后卸载对话模型（`ollama stop`），让答题和加这一步之前一样，从新加载的模型开始。否则在快的 runner 上，答题第一次调模型时还在 Ollama 默认 5 分钟的 keep-alive 之内，会接着用检查加载的模型进程和它的提示缓存；
+  3. 答题之前检查 Ollama 认不认输出上限：`npm run probe:output-limit` 发一个上限 8 token 的请求，回复必须在 8 个 token 内因长度停下，否则 job 在这一步失败。条件和答题那步相同，题数为 0 时一起跳过。答题那步的上限只有在 Ollama 认 `max_tokens` 时才管用。本机 0.34.4 认 `max_tokens`、不认 `max_completion_tokens`；CI 固定的版本从此在每次答题的运行里都查一遍。不认的话，这一步要等探测的回复自己写完才失败（本机用 `max_completion_tokens` 时写了 723 个 token；CPU 上估计一两分钟，没测过），最多等一个请求超时。没有这一步，答题时遇到停不下来的回复，要等满一次请求超时；一次调用用满 60 秒后不再重发。检查通过后卸载对话模型（`ollama stop`），让答题和加这一步之前一样，从新加载的模型开始。否则在快的 runner 上，答题第一次调模型时还在 Ollama 默认 5 分钟的 keep-alive 之内，会接着用检查加载的模型进程和它的提示缓存；
   4. QASPER dev 答题，默认 40 题，只出报告，不设门槛。CPU 上 7B 模型大约一分钟答一题。2026-11-10 起这一步按答案侧评测口径跑：`RAG_ANSWER_TEMPERATURE=0`、`RAG_ANSWER_MAX_TOKENS=1024`，只设在这一步上，前面的步骤仍用端点默认（见 evaluation.md“答案温度 0 重测：带输出上限”）。没有上限时，温度 0 下曾有一道题生成到每次重试都超时。温度 0 在本机（Ollama 0.34.4）的两次运行里答案逐字相同；2026-11-10 的两次 CI 运行（0.40.3，只用 CPU）没有做到（见下）。所以这一步的指标有小的变化，不能当成效果。
 - 报告作为 `real-model-eval` artifact 上传；前面的步骤失败也会上传。
 - 首次运行（2026-09-26）约 63 分钟通过：`verify:quality` 18/18，召回 0.655，和本机结果一致。

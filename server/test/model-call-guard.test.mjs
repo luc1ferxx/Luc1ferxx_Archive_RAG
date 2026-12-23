@@ -26,16 +26,6 @@ const withEnv = (t, values) => {
   });
 };
 
-const deferred = () => {
-  let resolve;
-  let reject;
-  const promise = new Promise((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, reject, resolve };
-};
-
 const httpError = (status) => Object.assign(new Error(`HTTP ${status}`), { status });
 
 test("only errors that say the endpoint is down count against the circuit", () => {
@@ -210,7 +200,7 @@ test("requests queued behind the ones that trip the circuit are not sent", async
   });
   resetModelCallGuards();
   const key = "http://model.test|queued";
-  const inFlight = deferred();
+  const inFlight = Promise.withResolvers();
   let queuedSent = false;
 
   const first = guardModelCall(key, () => inFlight.promise);

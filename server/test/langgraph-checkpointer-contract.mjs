@@ -14,18 +14,10 @@ import {
 
 import { getActiveDatabaseTenant } from "../rag/postgres-tenant.js";
 
-export const deferred = () => {
-  let resolve;
-  const promise = new Promise((finish) => {
-    resolve = finish;
-  });
-  return { promise, resolve };
-};
-
 // Every branch waits until all have arrived, so a test proves they were in
 // flight together without any timing assumption.
 export const createArrivalBarrier = (count) => {
-  const everyone = deferred();
+  const everyone = Promise.withResolvers();
   let arrived = 0;
 
   return {

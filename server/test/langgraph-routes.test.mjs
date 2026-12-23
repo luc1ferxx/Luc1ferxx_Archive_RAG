@@ -32,7 +32,7 @@ import test from "node:test";
 // five goldens of that graph through the routes (approve and deny, its stream
 // up to the approval pause, a background task's approval re-entry, startup
 // recovery). What the routes' services do with a run that graph stored is in
-// test/agent-stored-unified-graph-runs.test.mjs.
+// test/agent-execution-graph-checkpoint.test.mjs.
 //
 // The on-demand imports of both LangGraph schedulers are redirected to the
 // phase-2/3 counting taps, so each request also proves what LangGraph really

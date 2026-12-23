@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import express from "express";
 import { bindDatabaseTenant } from "../auth.js";
+import { withEnvironmentOverrides as withEnv } from "../evaluation/agent-eval-harness.js";
 import { createAgentRunRecoveryService } from "../rag/agent-run-recovery.js";
 import {
   getPostgresRowLevelSecurityMode,
@@ -27,32 +28,6 @@ import { createUploadsRouter } from "../routes/uploads.js";
 
 const ALICE = { userId: "alice", workspaceId: "ws-a" };
 const BOB = { userId: "bob", workspaceId: "ws-b" };
-
-const withEnv = async (overrides, callback) => {
-  const previous = Object.fromEntries(
-    Object.keys(overrides).map((key) => [key, process.env[key]])
-  );
-
-  Object.entries(overrides).forEach(([key, value]) => {
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  });
-
-  try {
-    return await callback();
-  } finally {
-    Object.entries(previous).forEach(([key, value]) => {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    });
-  }
-};
 
 test("a tenant is a trimmed user/workspace pair; an empty scope is no tenant", () => {
   assert.deepEqual(toDatabaseTenant({ userId: " alice ", workspaceId: "" }), {

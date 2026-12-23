@@ -80,15 +80,6 @@ const withEnv = (t, values) => {
   });
 };
 
-const createDeferred = () => {
-  let resolve;
-  const promise = new Promise((settle) => {
-    resolve = settle;
-  });
-
-  return { promise, resolve };
-};
-
 // A server that takes every request and never answers. Each request is
 // recorded with its headers and a promise that settles when the caller drops
 // the connection.
@@ -96,7 +87,7 @@ const startHangingServer = async (t) => {
   const requests = [];
   const open = new Set();
   const server = http.createServer((req, res) => {
-    const closed = createDeferred();
+    const closed = Promise.withResolvers();
     const entry = { closed: closed.promise, closedAt: null, headers: req.headers, path: req.url };
 
     open.add(res);
@@ -356,8 +347,8 @@ test("with AGENT_CANCEL_ON_DISCONNECT on, a client that left before the route bo
   // The route binds after the middleware chain; a client that leaves while an
   // earlier middleware still awaits (auth, rate limiting) has closed the
   // response already, and close is never emitted again.
-  const received = createDeferred();
-  const seen = createDeferred();
+  const received = Promise.withResolvers();
+  const seen = Promise.withResolvers();
   const server = http.createServer((req, res) => {
     req.resume();
     received.resolve();
@@ -406,7 +397,7 @@ test("bindServiceCallDeadline binds the caller's deadline for the rest of the re
 test("a task scheduled from inside a request runs without the request's deadline or signal", async () => {
   const accessScope = { userId: "alice", workspaceId: "ws-a" };
   const taskService = createTaskService();
-  const ran = createDeferred();
+  const ran = Promise.withResolvers();
   const orchestrator = createJobOrchestrator({
     runners: {
       probe: {
@@ -432,7 +423,7 @@ test("a task scheduled from inside a request runs without the request's deadline
     },
   });
 
-  const inherited = createDeferred();
+  const inherited = Promise.withResolvers();
 
   await runWithRequestDeadline({ deadlineAt: Date.now() + 20 }, async () => {
     // A plain timer would inherit the request (the control) ...

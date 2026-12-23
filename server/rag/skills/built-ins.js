@@ -85,13 +85,16 @@ export const buildArxivImportSkillInput = (question) => ({
 const URL_PATTERN = /https?:\/\/[^\s)]+/i;
 
 const ACTION_TASK_PATTERN =
-  /(?:create|add|generate|make)\s+(?:a\s+)?(?:task|todo|to-do|follow[-\s]?up)(?:\s+to|:)?\s*(.+)$/i;
+  /(?:create|add|generate|make)\s+(?:a\s+)?(?:task|todo|to-do|follow[-\s]?up)(?:(?:\s+to\b|:)\s*(.+)|.+)$/i;
 
 const stripActionCommand = (question, capabilityId) => {
   const normalizedQuestion = normalizeText(question);
 
   if (capabilityId === CAPABILITY_IDS.taskCreate) {
-    return normalizedQuestion.match(ACTION_TASK_PATTERN)?.[1] ?? normalizedQuestion;
+    const text = normalizedQuestion.match(ACTION_TASK_PATTERN)?.[1];
+
+    // Only what "to" or ":" introduces is a title: "create a task for me" and "create a task now." leave the request.
+    return /[\p{L}\p{N}]/u.test(text ?? "") ? text : normalizedQuestion;
   }
 
   return normalizedQuestion;

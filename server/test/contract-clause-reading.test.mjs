@@ -57,6 +57,30 @@ test("ordinary clause wordings are read with their figure, or left unread on pur
     ["notice_days", "missing", "Customer may terminate this Agreement immediately if Supplier fails to remedy a material breach after receiving 30 days written notice."],
     ["notice_days", "missing", "If the breach is not cured, the other party may terminate this Agreement upon 30 days' written notice."],
     ["notice_days", 60, "Either party may terminate this Agreement upon 60 days' written notice. Customer may terminate this Agreement immediately if Supplier fails to remedy a material breach after receiving 30 days written notice."],
+    ["notice_days", "missing", "Upon a material breach by either party, the other party may terminate this Agreement on 10 days' written notice."],
+    ["notice_days", "missing", "Either party may terminate this Agreement upon thirty (30) days' written notice if the other party materially breaches this Agreement."],
+    ["notice_days", "missing", "If Supplier fails to pay then, without prejudice to any other remedy, Customer may terminate this Agreement on 10 days' written notice."],
+    ["notice_days", "missing", "The non-breaching Party may terminate this Agreement upon ten (10) days' written notice."],
+    ["notice_days", "missing", "Either party may terminate this Agreement upon 15 days' written notice of a material breach."],
+    ["notice_days", "missing", "If Customer does not pay an invoice when due, Supplier may terminate this Agreement upon 10 days' written notice."],
+    ["notice_days", "missing", "If Customer is in arrears, Supplier may terminate this Agreement upon 10 days' written notice."],
+    ["notice_days", "missing", "甲方不付款的，乙方可提前10日书面通知解除合同。"],
+    ["notice_days", 30, "Customer may terminate this Agreement upon 30 days' prior written notice and shall not pay any early termination fee."],
+    ["notice_days", "missing", "Either party may terminate this Agreement upon 15 days' written notice, if the other party materially breaches this Agreement."],
+    ["notice_days", 30, "Either party may terminate this Agreement upon 30 days' written notice. Customer may terminate this Agreement upon 90 days' written notice following a material breach by Supplier."],
+    ["notice_days", "missing", "甲方逾期付款的，乙方有权提前7日书面通知甲方解除本合同。"],
+    ["notice_days", "missing", "乙方未按约定交付的，甲方有权解除本合同，但应提前5日书面通知乙方。"],
+    ["payment_days", "missing", "逾期付款的，甲方应在收到发票催告后5日内支付违约金。"],
+    // A breach word that states no condition is boilerplate: the general clause is read.
+    ["notice_days", 30, "Either party may terminate this Agreement upon 30 days' written notice even if the other party is not in breach."],
+    ["notice_days", 30, "任何一方如需提前终止本合同，应提前30日书面通知对方，否则应承担违约责任。"],
+    ["notice_days", 30, "Without prejudice to any other rights or remedies, the Customer may terminate this Agreement at any time by giving 30 days' written notice to the Supplier."],
+    ["notice_days", 30, "Either party may terminate this Agreement, without prejudice to its other remedies, upon 30 days' written notice."],
+    ["notice_days", 60, "Except in the case of a material breach, either party may terminate this Agreement upon sixty (60) days' prior written notice."],
+    ["notice_days", 45, "12 Default and Termination Either party may terminate this Agreement for any reason upon 45 days' written notice."],
+    ["notice_days", 30, "Either party may terminate this Agreement upon 30 days' written notice, or immediately if the other party breaches this Agreement."],
+    // "the last day notice may be given" is no period beside the real one.
+    ["notice_days", 30, "Either party may terminate this Agreement upon 30 days' written notice. Termination takes effect on the last day notice may be given."],
     ["notice_days", "missing", "本合同终止后30日内，乙方应以书面形式通知甲方账户余额。"],
     ["notice_days", "missing", "本协议终止之日书面通知对方。"],
     ["notice_days", "missing", "如需解除合同，应在当月15日前书面通知对方。"],
@@ -73,7 +97,17 @@ test("ordinary clause wordings are read with their figure, or left unread on pur
     ["notice_days", 30, "如需解除合同，应在当月十五日前书面通知对方。任何一方可提前30日书面通知对方解除本合同。"],
     ["payment_days", "missing", "Fees are payable every 30 days in arrears."],
     ["liability_months", "missing", "乙方承担赔偿责任，并在3个月内支付违约金及相关费用。"],
+    ["liability_months", 12, "The Supplier's total liability shall be limited to the contract value for the preceding 12 months."],
+    ["liability_months", 12, "乙方承担的赔偿责任以前十二（12）个月的合同金额为限。"],
+    ["liability_months", 12, "Supplier's liability is limited to the fees paid in the first 12 months following the Effective Date."],
+    ["liability_months", 12, "Supplier's liability is limited to 12 months' payments."],
+    // Months after an event are a duration, and insurance is no cap.
+    ["liability_months", "missing", "Customer's liability to pay the amounts due shall survive for 12 months after termination."],
+    ["liability_months", "missing", "Supplier shall maintain public liability insurance in an amount of not less than five million pounds for 12 months."],
+    ["liability_months", "missing", "乙方的赔偿责任以合同金额为限，质保期为12个月，以验收为限。"],
+    ["liability_months", "missing", "Supplier shall maintain general liability coverage in amounts customary in the industry for at least 24 months."],
     // A warranty period names no fees.
+    ["liability_months", "missing", "Supplier's liability for defective Goods is limited to repair or replacement within 24 months or refund of the price."],
     ["liability_months", "missing", "Warranty liability is limited to 12 months from delivery."],
     ["liability_months", "missing", "保修责任以交付后12个月为限。"],
     ["liability_months", "missing", "保修责任以交付后12个月为限，维修费用由乙方承担。"],
@@ -140,4 +174,21 @@ test("the same value twice is one value, the same unread clause twice is missing
   assert.deepEqual(row.conflictRanks, [1, 2]);
   bindContractEvidence({ evidence: [row] }, page("Terminate on 30 days notice."), []);
   assert.deepEqual([row.status, row.value, row.sourceRank, "conflictRanks" in row], ["verified", 30, 1, false]);
+});
+
+test("a page of numerals or of termination words does not hold the event loop", () => {
+  // Tens of milliseconds each; more than 5 s with unbounded numeral runs, or with a lookbehind tried at every character.
+  for (const page of ["终止".repeat(60) + "十".repeat(400_000), "终止".repeat(100_000)]) {
+    const startedAt = performance.now();
+    assert.equal(read("notice_days", page), "missing");
+    assert.ok(performance.now() - startedAt < 2000, page.slice(0, 4));
+  }
+});
+
+test("a contract that lists figure after figure is a conflict with five quotes, not a source per figure", () => {
+  const row = { field: "notice_days", docId: "A", fileName: "a.pdf" };
+  const sources = [];
+  const text = Array.from({ length: 40 }, (_, i) => `Customer may terminate order ${"x".repeat(i)} on ${i + 1} days notice.`).join(" ");
+  bindContractEvidence({ evidence: [row] }, [{ docId: "A", pageNumber: 1, text }], sources);
+  assert.deepEqual([row.status, row.conflictRanks, sources.length], ["conflict", [1, 2, 3, 4, 5], 5]);
 });

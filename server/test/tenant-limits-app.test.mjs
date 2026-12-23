@@ -72,15 +72,6 @@ const authEnv = (extra = {}) => ({
 // A window no test run crosses, so no count restarts mid-test.
 const NEVER_ENDING_WINDOW_MS = String(10 ** 12);
 
-const createDeferred = () => {
-  let resolve;
-  const promise = new Promise((resolvePromise) => {
-    resolve = resolvePromise;
-  });
-
-  return { promise, resolve };
-};
-
 const okHealthService = {
   buildHealthReport: async () => ({ checks: {}, status: "ok" }),
   runStartupHealthChecks: async () => ({ checks: {}, status: "ok" }),
@@ -229,7 +220,7 @@ test("TENANT_MAX_CONCURRENT_RUNS caps a tenant's agent-run actions and frees the
       return Promise.resolve(pending.shift());
     }
 
-    const deferred = createDeferred();
+    const deferred = Promise.withResolvers();
 
     waiters.push(deferred);
     return deferred.promise;
@@ -237,7 +228,7 @@ test("TENANT_MAX_CONCURRENT_RUNS caps a tenant's agent-run actions and frees the
 
   const agentRunStepExecutor = {
     applyApprovalAction: async ({ accessScope, runId }) => {
-      const outcome = createDeferred();
+      const outcome = Promise.withResolvers();
       const signal = getRequestSignal();
       const call = { accessScope, finish: outcome.resolve, runId, signal };
       const waiter = waiters.shift();
@@ -313,7 +304,7 @@ test("TENANT_MAX_CONCURRENT_RUNS caps a tenant's agent-run actions and frees the
       abandoned.end("{}");
 
       const abandonedCall = await nextCall();
-      const cancelled = createDeferred();
+      const cancelled = Promise.withResolvers();
 
       abandonedCall.signal.addEventListener("abort", () => cancelled.resolve(), { once: true });
       assert.equal(concurrencyLimiter.getInFlight("workspace:acme"), 1);

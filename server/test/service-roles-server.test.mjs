@@ -7,6 +7,7 @@ import path from "node:path";
 
 import express from "express";
 
+import { withEnvironmentOverrides as withEnvironment } from "../evaluation/agent-eval-harness.js";
 import { buildHealthReport } from "../health.js";
 import { createAgentApp } from "../rag/agent-service/app.js";
 import {
@@ -50,15 +51,6 @@ const okHealthService = {
   runStartupHealthChecks: async () => ({ checks: {}, status: "ok" }),
 };
 
-const createDeferred = () => {
-  let resolve;
-  const promise = new Promise((settle) => {
-    resolve = settle;
-  });
-
-  return { promise, resolve };
-};
-
 const createStubRagService = ({ chat } = {}) => {
   const documents = new Map([["doc-1", { docId: "doc-1", fileName: "notes.pdf" }]]);
 
@@ -80,32 +72,6 @@ const appOptions = (overrides = {}) => ({
   ragService: createStubRagService(),
   ...overrides,
 });
-
-const withEnvironment = async (overrides, work) => {
-  const previous = Object.fromEntries(
-    Object.keys(overrides).map((key) => [key, process.env[key]])
-  );
-
-  for (const [key, value] of Object.entries(overrides)) {
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
-
-  try {
-    return await work();
-  } finally {
-    for (const [key, value] of Object.entries(previous)) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
-  }
-};
 
 const findClosedPort = async () => {
   const server = createServer();
@@ -138,8 +104,8 @@ const askAgent = (baseUrl) =>
   });
 
 test("role agent starts, reports its role, and drains in-flight requests on SIGTERM", async () => {
-  const release = createDeferred();
-  const chatStarted = createDeferred();
+  const release = Promise.withResolvers();
+  const chatStarted = Promise.withResolvers();
   const exitSpy = createExitSpy();
   const signals = new (await import("node:events")).EventEmitter();
 
@@ -157,13 +123,13 @@ test("role agent starts, reports its role, and drains in-flight requests on SIGT
       }),
       exit: exitSpy.exit,
       graceMs: 5000,
-      host: "127.0.0.1",
       logger: quietLogger,
       port: 0,
       role: "agent",
       signals,
     });
     const baseUrl = `http://127.0.0.1:${started.port}`;
+    const { address } = started.server.address();
 
     assert.deepEqual(await (await fetch(`${baseUrl}/livez`)).json(), {
       role: "agent",
@@ -188,12 +154,14 @@ test("role agent starts, reports its role, and drains in-flight requests on SIGT
     assert.equal(answer.status, 200);
     await started.shutdown("SIGTERM");
     assert.deepEqual(exitSpy.codes, [0]);
+    // A caller that names no host opens the role to this machine only.
+    assert.equal(address, "127.0.0.1");
   });
 });
 
 test("requests still running when the grace period ends are cut, then the process exits", async () => {
-  const release = createDeferred();
-  const chatStarted = createDeferred();
+  const release = Promise.withResolvers();
+  const chatStarted = Promise.withResolvers();
   const exitSpy = createExitSpy();
 
   await withEnvironment({ ARCHIVE_RAG_ROLE: "agent" }, async () => {
@@ -526,8 +494,8 @@ test("graceful shutdown runs workers alongside the drain and finalizers after it
 
 test("a split role writes its tenant usage before a span flush that does not settle", async () => {
   const order = [];
-  const flushStarted = createDeferred();
-  const collectorAnswers = createDeferred();
+  const flushStarted = Promise.withResolvers();
+  const collectorAnswers = Promise.withResolvers();
   const exitSpy = createExitSpy();
 
   configureTenantUsageLedger(

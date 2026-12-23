@@ -4,10 +4,6 @@ import { AGENT_RUN_STEP_KINDS } from "./agent-run-steps.js";
 import { EXECUTION_GRAPH_CHECKPOINT_RESULT_KEY } from "./agent-execution-graph-checkpoint.js";
 import { assertStandaloneGraphReplayAllowed } from "./agent-run-graph-replay-guard.js";
 import {
-  isRemovedUnifiedGraphApprovalPause,
-  refuseRemovedUnifiedGraphRun,
-} from "./agent-removed-unified-graph.js";
-import {
   buildCapabilityResumeResponse,
   createDefaultAgentRunStepHandlerRegistry,
 } from "./agent-run-step-handlers/index.js";
@@ -170,19 +166,6 @@ export const createAgentRunStepExecutor = ({
     } = {}) {
       const normalizedAction = normalizeAction(action);
       const normalizedGateId = normalizeText(gateId) || normalizeText(payload?.gateId);
-      const loadedGraph = await agentRunService.getExecutionGraphCheckpoint?.({
-        accessScope,
-        runId,
-      });
-
-      // A run of the removed v3 unified graph parked at its approval gate:
-      // its gate can no longer be decided. Neither an approval nor a denial
-      // is recorded. (A run that has ended is not refused here: the replay
-      // guard below refuses any action on it.)
-      if (isRemovedUnifiedGraphApprovalPause(loadedGraph?.checkpoint)) {
-        await refuseRemovedUnifiedGraphRun({ accessScope, agentRunService, runId });
-      }
-
       const existingRun = await agentRunService.getRun({ accessScope, runId });
 
       await assertStandaloneReplayAllowed({

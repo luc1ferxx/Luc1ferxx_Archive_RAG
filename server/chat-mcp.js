@@ -93,11 +93,12 @@ const withRetry = async (operation) => {
     } catch (error) {
       lastError = error;
 
-      // A search that already took its whole timeout is not sent again.
+      // A search that already took its whole timeout is not sent again. One second
+      // less: its timer can fire a millisecond before the clock says 60 s.
       if (
         attempt === RETRY_DELAYS_MS.length ||
         getRequestSignal()?.aborted ||
-        Date.now() - startedAt >= SEARCH_TOOL_TIMEOUT_MS
+        Date.now() - startedAt >= SEARCH_TOOL_TIMEOUT_MS - 1000
       ) {
         break;
       }

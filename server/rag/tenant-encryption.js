@@ -8,7 +8,8 @@
 // embeddings), and the upload session chunk files on disk. The working files
 // of one request or ingest attempt are covered by rag/working-files.js. Chunk
 // text, embeddings and tsvectors in the chunk tables, run snapshots, feedback
-// and memory stay plaintext: search and the agent read them (see AGENTS.md).
+// and memory stay plaintext: search and the agent read them (see
+// docs/implementation-notes.md, "Tenant encryption at rest").
 //
 // Every object gets its own random 256-bit data key; the payload is
 // AES-256-GCM under it, and the data key is wrapped by the tenant's key

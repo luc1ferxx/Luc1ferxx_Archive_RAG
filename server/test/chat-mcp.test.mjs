@@ -16,15 +16,6 @@ import { configureOpenAIProvider, resetOpenAIProvider } from "../rag/openai.js";
 
 const SERPAPI_ERROR_PRELOAD = new URL("./chat-mcp/serpapi-error-answer.mjs", import.meta.url).href;
 
-const createDeferred = () => {
-  let resolve;
-  const promise = new Promise((settle) => {
-    resolve = settle;
-  });
-
-  return { promise, resolve };
-};
-
 const useEnvironment = (t, values) => {
   const saved = Object.fromEntries(Object.keys(values).map((name) => [name, process.env[name]]));
 
@@ -90,8 +81,8 @@ const useModel = (t, completeText) => {
 };
 
 test("a search whose own model call fails leaves the shared client to the searches still in flight", async (t) => {
-  const slowSearchStarted = createDeferred();
-  const slowSearchAnswers = createDeferred();
+  const slowSearchStarted = Promise.withResolvers();
+  const slowSearchAnswers = Promise.withResolvers();
 
   useEnvironment(t, { OPENAI_API_KEY: "test-key" });
   const connections = useSearchServer(t, async (query) => {
@@ -121,7 +112,7 @@ test("a search whose own model call fails leaves the shared client to the search
 });
 
 test("a search in flight when its connection closes is sent again on a new one", async (t) => {
-  const firstSearchStarted = createDeferred();
+  const firstSearchStarted = Promise.withResolvers();
   let searches = 0;
 
   useEnvironment(t, { OPENAI_API_KEY: "test-key" });
@@ -148,7 +139,7 @@ test("a search in flight when its connection closes is sent again on a new one",
 });
 
 test("a search that fails after its whole timeout has passed is not sent again", async (t) => {
-  const firstSearchStarted = createDeferred();
+  const firstSearchStarted = Promise.withResolvers();
   let searches = 0;
 
   useEnvironment(t, { OPENAI_API_KEY: "test-key" });
@@ -163,7 +154,8 @@ test("a search that fails after its whole timeout has passed is not sent again",
   const search = chatMCP("question");
 
   await firstSearchStarted.promise;
-  t.mock.timers.tick(60_000);
+  // The timeout's timer can fire a millisecond early on this clock.
+  t.mock.timers.tick(59_999);
   await connections[0].server.close();
 
   await assert.rejects(search);
@@ -220,6 +212,7 @@ test("a SerpAPI error fails the search with the reason of its kind, never SerpAP
     ['{"search_metadata":{"status":"Error"}}', "SerpAPI answered with an error."],
     ["<html><body>502 Bad Gateway</body></html>", "SerpAPI answered with an error."],
     ["error:getaddrinfo ENOTFOUND serpapi.internal.example", "the request to SerpAPI failed."],
+    ["no answer", "the request to SerpAPI failed."],
   ]) {
     await assert.rejects(chatMCP(query), { message: `Error performing web search: ${reason}`, status: 409 });
   }

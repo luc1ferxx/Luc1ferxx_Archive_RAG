@@ -147,8 +147,8 @@ test("a split role started through server.js listens on 127.0.0.1 by default", T
   assert.equal(await accepts(outsideAddress, match[1]), false, "a connection to this machine's network address");
 });
 
-// A role's start-up line names only its port, so the proof that the role is
-// handed the variable is an address it cannot bind: the start must fail on it.
+// The proof that the role is handed the variable is an address it cannot
+// bind: the start must fail on it.
 test("a split role started through server.js binds the address ARCHIVE_RAG_LISTEN_HOST names", TIMEOUT, async () => {
   const { exitCode, match, output } = await startServer(
     { ...ROLE_ENVIRONMENT, ARCHIVE_RAG_LISTEN_HOST: UNASSIGNED_ADDRESS },

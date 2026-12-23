@@ -5,6 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
+import { withEnvironmentOverrides as withEnv } from "../evaluation/agent-eval-harness.js";
 import { createAdminAuditService, createInMemoryAdminAuditStore } from "../rag/admin-audit.js";
 import {
   configureDocumentRegistryStore,
@@ -19,24 +20,6 @@ const TOKENS = {
   "bob-token": { userId: "bob", workspaceId: "ws-b" },
 };
 const PDF = Buffer.from("%PDF-1.4\nquota route test\n%%EOF\n");
-
-const withEnv = async (values, run) => {
-  const saved = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
-
-  for (const [key, value] of Object.entries(values)) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
-
-  try {
-    return await run();
-  } finally {
-    for (const [key, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  }
-};
 
 const startServer = async (app) => {
   const server = createServer(app);

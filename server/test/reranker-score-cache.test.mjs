@@ -1,5 +1,6 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { withEnvironmentOverrides as withEnv } from "../evaluation/agent-eval-harness.js";
 import {
   CROSS_ENCODER_SCORE_CACHE_MAX_ENTRIES,
   CROSS_ENCODER_SCORE_CACHE_TTL_MS,
@@ -14,32 +15,6 @@ import { runWithDatabaseTenant } from "../rag/postgres-tenant.js";
 // misses are sent, and a cached run orders exactly like an uncached one.
 
 const originalFetch = globalThis.fetch;
-
-const withEnv = async (overrides, callback) => {
-  const originalValues = new Map(
-    Object.keys(overrides).map((key) => [key, process.env[key]])
-  );
-
-  for (const [key, value] of Object.entries(overrides)) {
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
-
-  try {
-    return await callback();
-  } finally {
-    for (const [key, originalValue] of originalValues) {
-      if (originalValue === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = originalValue;
-      }
-    }
-  }
-};
 
 const CROSS_ENCODER_ENV = {
   MODEL_GATEWAY_URL: undefined,

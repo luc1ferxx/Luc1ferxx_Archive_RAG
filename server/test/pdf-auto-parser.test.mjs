@@ -77,17 +77,6 @@ afterEach(async () => {
   }
 });
 
-const createDeferred = () => {
-  let resolve;
-  let reject;
-  const promise = new Promise((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-
-  return { promise, reject, resolve };
-};
-
 // A DoclingDocument with one body text per page; "" lists the page with
 // nothing on it.
 const doclingDocument = (textsByPage) => {
@@ -148,7 +137,7 @@ const createDoclingServe = ({ respond } = {}) => {
 
   const fetchImpl = (url, options) => {
     const call = {
-      deferred: createDeferred(),
+      deferred: Promise.withResolvers(),
       form: options.body,
       method: options.method,
       pageRange: options.body.getAll("page_range").map(Number),
@@ -180,7 +169,7 @@ const createDoclingServe = ({ respond } = {}) => {
       return maxInFlight;
     },
     waitForCalls: (count) => {
-      const waiter = createDeferred();
+      const waiter = Promise.withResolvers();
 
       waiters.push({ count, resolve: waiter.resolve });
       notify();

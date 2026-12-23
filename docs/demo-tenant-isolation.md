@@ -93,7 +93,7 @@ npm run demo:seed && npm run demo:walkthrough             # 终端 3
 read -rs OPENAI_API_KEY && export OPENAI_API_KEY
 ```
 
-本地方式：不用起假模型，在同一个终端里启动服务。已经在环境里的变量优先于 `hardened.env`。**`node server.js` 监听所有网卡，而演示 token 是公开的，同网段的人能用它们花掉这个 key 的额度**：只在本机防火墙挡住 5001 端口、或在可信网络里时这样用，否则用 compose 方式（默认只绑 `127.0.0.1`）。
+本地方式：不用起假模型，在同一个终端里启动服务。已经在环境里的变量优先于 `hardened.env`。`node server.js` 默认只监听 `127.0.0.1`。**演示 token 是公开的：这样跑时不要用 `ARCHIVE_RAG_LISTEN_HOST` 把服务开放到网络，否则同网段的人能用这些 token 花掉这个 key 的额度。**
 
 ```bash
 OPENAI_BASE_URL=https://api.openai.com/v1 OPENAI_CHAT_MODEL=gpt-5 OPENAI_CHAT_FALLBACK_MODEL= \

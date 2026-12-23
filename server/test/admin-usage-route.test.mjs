@@ -7,6 +7,7 @@ import path from "node:path";
 import express from "express";
 
 import { bindDatabaseTenant, requireApiAuth } from "../auth.js";
+import { withEnvironmentOverrides as withEnv } from "../evaluation/agent-eval-harness.js";
 import { createAdminAuditService, createInMemoryAdminAuditStore } from "../rag/admin-audit.js";
 import { ADMIN_PERMISSION_IDS, getAdminRoleContract } from "../rag/admin-permissions.js";
 import { getDatabaseTenantContext } from "../rag/postgres-tenant.js";
@@ -21,24 +22,6 @@ const TOKENS = {
   "ws-admin-token": { roles: ["admin.viewer"], userId: "olga", workspaceId: "ws-a" },
 };
 const NOW = Date.UTC(2026, 9, 17, 12, 30);
-
-const withEnv = async (values, run) => {
-  const saved = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
-
-  for (const [key, value] of Object.entries(values)) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
-
-  try {
-    return await run();
-  } finally {
-    for (const [key, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  }
-};
 
 const startServer = async (app) => {
   const server = createServer(app);

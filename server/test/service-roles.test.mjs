@@ -8,6 +8,7 @@ import path from "node:path";
 import express from "express";
 
 import { createApp as createProductionApp } from "../app.js";
+import { withEnvironmentOverrides as withEnvironment } from "../evaluation/agent-eval-harness.js";
 import { createAgentApp as createProductionAgentApp } from "../rag/agent-service/app.js";
 import {
   ADMIN_PERMISSION_CLAIM,
@@ -64,15 +65,6 @@ const CITED_ANSWER = {
   text: "The allocation amount is 5 units [Source 1].",
 };
 
-const createDeferred = () => {
-  let resolve;
-  const promise = new Promise((settle) => {
-    resolve = settle;
-  });
-
-  return { promise, resolve };
-};
-
 const createStubRagService = ({ chat, chatCalls = [], scopes = [] } = {}) => {
   const documents = new Map([["doc-1", { docId: "doc-1", fileName: "notes.pdf" }]]);
 
@@ -104,32 +96,6 @@ const baseOptions = (overrides = {}) => ({
   intentPlannerAdapter: deterministicIntentPlannerAdapter,
   ...overrides,
 });
-
-const withEnvironment = async (overrides, work) => {
-  const previous = Object.fromEntries(
-    Object.keys(overrides).map((key) => [key, process.env[key]])
-  );
-
-  for (const [key, value] of Object.entries(overrides)) {
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
-
-  try {
-    return await work();
-  } finally {
-    for (const [key, value] of Object.entries(previous)) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
-  }
-};
 
 const startServer = async (app) => {
   const server = createServer(app);
@@ -403,8 +369,8 @@ test("the edge relays /chat/stream event by event, ending with the /chat result"
 });
 
 test("a client leaving /chat/stream aborts the upstream request while the run still finishes", async () => {
-  const release = createDeferred();
-  const chatStarted = createDeferred();
+  const release = Promise.withResolvers();
+  const chatStarted = Promise.withResolvers();
   const split = await startSplitDeployment({
     agentOptions: {
       ragService: createStubRagService({
@@ -660,7 +626,7 @@ test("a slow client that leaves /chat/stream mid-relay releases the upstream str
   // The upstream always has another event ready, as a busy agent does; the
   // public client stops reading so the edge's writes back up, then leaves.
   const event = `event: trace_step\ndata: ${JSON.stringify({ pad: "x".repeat(64 * 1024) })}\n\n`;
-  const cancelled = createDeferred();
+  const cancelled = Promise.withResolvers();
   let pulls = 0;
   const client = {
     stream: async () =>

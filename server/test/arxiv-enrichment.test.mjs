@@ -1173,15 +1173,6 @@ const alterOfferedPdfUrl = (selectionToken) => {
   return `${version}.${Buffer.from(JSON.stringify(offer)).toString("base64url")}`;
 };
 
-const createDeferred = () => {
-  let resolve;
-  const promise = new Promise((settle) => {
-    resolve = settle;
-  });
-
-  return { promise, resolve };
-};
-
 // PostgreSQL's task table behind createPostgresTaskStore, kept in a Map: the
 // statements a search, a confirmed import and a document delete send, with
 // the conditions they carry (an upsert's DO UPDATE ... WHERE, a transition's
@@ -1408,8 +1399,8 @@ const createSearchRace = (createTaskStore) => {
     // A search held at its arXiv call, after it read the document's task.
     startHeldSearch: async () => {
       const held = {
-        released: createDeferred(),
-        started: createDeferred(),
+        released: Promise.withResolvers(),
+        started: Promise.withResolvers(),
       };
 
       heldSearch = held;

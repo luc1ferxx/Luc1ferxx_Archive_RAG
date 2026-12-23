@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { Annotation, END, MemorySaver, START, StateGraph } from "@langchain/langgraph";
 import { Pregel } from "@langchain/langgraph/pregel";
 
+import { withEnvironmentOverrides as withEnv } from "../evaluation/agent-eval-harness.js";
 import { createAgentBudget } from "../rag/agent-budget.js";
 import { resumeAgentExecutionGraphRun } from "../rag/agent.js";
 import { runCustomSkillStage } from "../rag/agent-custom-skill-stage.js";
@@ -145,20 +146,9 @@ const assertMatchesNativeGolden = (caseName, maskedValue) =>
 // Harness
 // ---------------------------------------------------------------------------
 
-const createDeferred = () => {
-  let resolve;
-  let reject;
-  const promise = new Promise((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-
-  return { promise, reject, resolve };
-};
-
 const createBarrier = (size) => {
   const arrivals = [];
-  const opened = createDeferred();
+  const opened = Promise.withResolvers();
 
   return {
     arrivals,
@@ -177,32 +167,6 @@ const createBarrier = (size) => {
 const turns = async (count = 20) => {
   for (let index = 0; index < count; index += 1) {
     await new Promise((resolve) => setImmediate(resolve));
-  }
-};
-
-const withEnv = async (overrides, work) => {
-  const previous = Object.fromEntries(
-    Object.keys(overrides).map((name) => [name, process.env[name]])
-  );
-
-  for (const [name, value] of Object.entries(overrides)) {
-    if (value === undefined) {
-      delete process.env[name];
-    } else {
-      process.env[name] = value;
-    }
-  }
-
-  try {
-    return await work();
-  } finally {
-    for (const [name, value] of Object.entries(previous)) {
-      if (value === undefined) {
-        delete process.env[name];
-      } else {
-        process.env[name] = value;
-      }
-    }
   }
 };
 
@@ -826,7 +790,7 @@ test("parity: parallel-safe nodes run at once and a join waits for both", async 
     build: () => {
       const probe = createProbe();
       const barrier = createBarrier(2);
-      const firstSaved = createDeferred();
+      const firstSaved = Promise.withResolvers();
       const skills = [
         createScriptedSkill({
           id: "risk_review",
@@ -1027,7 +991,7 @@ test("parity: a continue failure skips only its dependants while siblings finish
     golden: "continue-failure-skips-dependants",
     build: () => {
       const probe = createProbe();
-      const failedSaved = createDeferred();
+      const failedSaved = Promise.withResolvers();
       const skills = [
         createScriptedSkill({
           id: "risk_review",
@@ -1247,7 +1211,7 @@ test("known difference: a fail_fast failure in a superstep skips a dependant the
   // LangGraph decides it after `risk` failed, so it is skipped. Native took
   // the same branch whenever the failure landed before `timeline` settled.
   const probe = createProbe();
-  const timelineSaved = createDeferred();
+  const timelineSaved = Promise.withResolvers();
   const skills = [
     createScriptedSkill({
       id: "risk_review",
@@ -1974,8 +1938,8 @@ test("parity: a request cancelled before the graph starts launches nothing", asy
 });
 
 test("parity: a cancelled node at the gate drains while its sibling in flight settles first", async () => {
-  const releaseTimeline = createDeferred();
-  const cancelled = createDeferred();
+  const releaseTimeline = Promise.withResolvers();
+  const cancelled = Promise.withResolvers();
   // Both Skills are running before the request ends: a node that has not
   // reached its Skill yet would stop at that safe point instead.
   const barrier = createBarrier(2);
@@ -3005,7 +2969,7 @@ test("known difference: a dependant starts only after the slowest node of the su
   // per-Skill budgetDelta, which counts the budget other nodes reserved
   // while that Skill ran.
   const probe = createProbe();
-  const summaryDone = createDeferred();
+  const summaryDone = Promise.withResolvers();
   const skills = [
     createScriptedSkill({
       id: "risk_review",
@@ -3108,7 +3072,7 @@ test("known difference: a budget that cannot fund every node funds what the supe
   // expectation, and native's went with it: escalate skipped, summary
   // completed.)
   const probe = createProbe();
-  const summaryDone = createDeferred();
+  const summaryDone = Promise.withResolvers();
   const skills = [
     createScriptedSkill({
       id: "risk_review",
@@ -3309,8 +3273,8 @@ test("a recovery claim between supersteps stops the stale worker before its next
   // before risk can be entered, and that write is fenced on the same claim.
   // risk never starts.
   const probe = createProbe();
-  const compareSaved = createDeferred();
-  const release = createDeferred();
+  const compareSaved = Promise.withResolvers();
+  const release = Promise.withResolvers();
   const skills = [
     createScriptedSkill({ id: "compare_documents", probe }),
     createScriptedSkill({ id: "risk_review", probe }),
@@ -3355,8 +3319,8 @@ test("parity: manual recovery while a node runs fences that node's settlement, a
   // completion is the stale worker's next write, the fenced step settlement
   // (as it was natively); LangGraph never records the superstep.
   const probe = createProbe();
-  const compareStarted = createDeferred();
-  const release = createDeferred();
+  const compareStarted = Promise.withResolvers();
+  const release = Promise.withResolvers();
   const skills = [
     createScriptedSkill({
       id: "compare_documents",

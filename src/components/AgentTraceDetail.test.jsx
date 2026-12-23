@@ -49,7 +49,7 @@ test("the repair record reads in Chinese and lists no raw document ids", () => {
   render(
     <AgentTraceDetail
       step={{
-        detail: { docIds: ["doc-a"], reason: "missing_evidence", status: "unresolved" },
+        detail: { docIds: ["doc-a"], field: "payment_days", reason: "missing_evidence", status: "unresolved" },
         type: "gap_analysis",
       }}
       t={createTranslator("zh")}
@@ -58,5 +58,6 @@ test("the repair record reads in Chinese and lists no raw document ids", () => {
 
   expect(screen.getByText("状态").nextSibling).toHaveTextContent("未解决");
   expect(screen.getByText("原因")).toBeInTheDocument();
+  expect(screen.getByText("字段").nextSibling).toHaveTextContent("付款期限");
   expect(screen.queryByText(/doc-a/)).toBeNull();
 });

@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { withEnvironmentOverrides as withEnv } from "../evaluation/agent-eval-harness.js";
 import {
   DEFAULT_VECTOR_STORE_PROVIDER,
   VECTOR_STORE_PROVIDERS,
@@ -36,32 +37,6 @@ const serverDirectory = path.resolve(__dirname, "..");
 // the two things that must never drift: pgvector is the default, and a value
 // outside the allowlist is an error rather than a quiet trip to the local
 // JSON index.
-
-const withEnv = async (overrides, callback) => {
-  const originalValues = new Map(
-    Object.keys(overrides).map((key) => [key, process.env[key]])
-  );
-
-  for (const [key, value] of Object.entries(overrides)) {
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
-
-  try {
-    return await callback();
-  } finally {
-    for (const [key, value] of originalValues.entries()) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
-  }
-};
 
 const noDatabase = {
   LONG_MEMORY_DATABASE_URL: undefined,

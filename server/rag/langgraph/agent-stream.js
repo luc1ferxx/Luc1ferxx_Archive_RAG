@@ -14,14 +14,13 @@ import { assertLangSmithTracingDisabled } from "./langsmith-guard.js";
 //
 // One event sink (agent-event-stream.js) is bound around the whole run, so
 // the planner steps before any graph, the finalizer step after it and the
-// steps of whichever graph answers the request (the V1 outer plan, a guarded
-// v3 graph) all reach the client. A graph that streams with the "custom" mode
-// needs a bridge to that sink, which this module also provides: inside a node
-// the sink's events go to LangGraph's config.writer, come out of
-// graph.stream() as custom chunks in emission order, and the graph's consumer
-// loop hands them to the outer sink. A graph invoked without the relay
-// (invoke, or a stream without "custom") leaves the outer sink in place and
-// loses nothing.
+// steps of the outer-plan graph that answers the request all reach the client.
+// A graph that streams with the "custom" mode needs a bridge to that sink,
+// which this module also provides: inside a node the sink's events go to
+// LangGraph's config.writer, come out of graph.stream() as custom chunks in
+// emission order, and the graph's consumer loop hands them to the outer sink.
+// A graph invoked without the relay (invoke, or a stream without "custom")
+// leaves the outer sink in place and loses nothing.
 //
 // Raw answer tokens never leave the server: the only events are compact step
 // summaries and the verified answer drafts of answer-drafts.js. "messages" is

@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
+import { withEnvironmentOverrides as withEnv } from "../evaluation/agent-eval-harness.js";
 import { buildTextPdf } from "../evaluation/load-bench-pdf.mjs";
 import {
   getIngestJobOutputsPostgresTable,
@@ -82,30 +83,6 @@ const BOB = { userId: "bob", workspaceId: "ws-b" };
 const silentLogger = { error() {}, log() {}, warn() {} };
 const SPACE = Object.freeze({ key: "test-space|3" });
 
-const withEnv = async (overrides, callback) => {
-  const previous = Object.fromEntries(Object.keys(overrides).map((key) => [key, process.env[key]]));
-
-  for (const [key, value] of Object.entries(overrides)) {
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
-
-  try {
-    return await callback();
-  } finally {
-    for (const [key, value] of Object.entries(previous)) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
-  }
-};
-
 const createClock = (start = Date.parse("2026-09-27T10:00:00.000Z")) => {
   let current = start;
 
@@ -117,20 +94,9 @@ const createClock = (start = Date.parse("2026-09-27T10:00:00.000Z")) => {
   };
 };
 
-const createDeferred = () => {
-  let resolve;
-  let reject;
-  const promise = new Promise((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-
-  return { promise, reject, resolve };
-};
-
 // Resolves once `count` callers are waiting, then lets them all through.
 const createBarrier = (count) => {
-  const release = createDeferred();
+  const release = Promise.withResolvers();
   let waiting = 0;
 
   return {
@@ -726,8 +692,8 @@ for (const crashStage of INGEST_STAGES) {
     const clock = createClock();
     const store = createInMemoryIngestJobStore({ now: clock.now });
     const scripted = createScriptedPipeline();
-    const started = createDeferred();
-    const release = createDeferred();
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
 
     // The first worker hangs inside the stage as if its process had died.
     scripted.behaviour[crashStage] = [{ error: new Error("process killed"), hang: { release: release.promise, started: started.resolve } }];

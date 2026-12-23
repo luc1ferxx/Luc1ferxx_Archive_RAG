@@ -119,28 +119,11 @@ const {
 const { createRunUsage, getRunPromptUsage, runWithRunUsage } = await import("../rag/run-usage.js");
 const { parseFirstJsonValue } = await import("../rag/structured-output.js");
 const { withSpan } = await import("../rag/tracing.js");
+const { withEnvironmentOverrides: withEnv } = await import("../evaluation/agent-eval-harness.js");
 
 // Each scenario's one side is keyed by the path it ran on: the chat model
 // (LangGraph's adapter). The golden is the deleted direct path's.
 const SIDE = "langgraph";
-
-const withEnv = async (values, action) => {
-  const saved = Object.fromEntries(Object.keys(values).map((name) => [name, process.env[name]]));
-  const apply = (entries) => {
-    for (const [name, value] of Object.entries(entries)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  };
-
-  apply(values);
-
-  try {
-    return await action();
-  } finally {
-    apply(saved);
-  }
-};
 
 // Settings that move the openai.js path elsewhere (a gateway, Redis, other
 // limits, prompt-only JSON); cleared so the developer's shell cannot.
@@ -625,9 +608,10 @@ const PROVIDER_FAILURES = Object.freeze([
 // A LangSmith tracing variable keeps the planner call on the direct path, so
 // the LLM planners (the default dials) still plan with the model and a
 // request that builds no LangGraph graph answers as it did before the
-// migration (AGENTS.md, "Deliberate difference"); nothing goes through
-// LangChain, so there is no run a tracer could attach to. First in the file,
-// so it can show that this path loads no LangChain module at all.
+// migration (docs/implementation-notes.md, "LangSmith and the goldens");
+// nothing goes through LangChain, so there is no run a tracer could attach to.
+// First in the file, so it can show that this path loads no LangChain module
+// at all.
 test("a LangSmith tracing variable keeps every planner on the direct call: it decides as natively and loads no LangChain", async () => {
   for (const planner of PLANNERS) {
     for (const [kind, call] of [

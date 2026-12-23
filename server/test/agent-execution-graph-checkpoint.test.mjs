@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 
 import { createAgentBudget } from "../rag/agent-budget.js";
 import { resumeAgentExecutionGraphRun, runAgentRag } from "../rag/agent.js";
@@ -18,6 +17,7 @@ import {
 } from "../rag/agent-execution-graph-checkpoint.js";
 import { createAgentRunStepLifecycle } from "../rag/agent-run-step-lifecycle.js";
 import { createAgentRunRecoveryService } from "../rag/agent-run-recovery.js";
+import { createAgentRunStepExecutor } from "../rag/agent-run-step-executor.js";
 import {
   createAgentRunService,
   createInMemoryAgentRunStore,
@@ -438,50 +438,156 @@ test("verifyExecutionGraphCheckpoint names a broken shape, a changed body and a 
 });
 
 // What the removed v3 unified graph stored (ADR 0001 phases 10 and 11): a v2
-// checkpoint of a v3 graph, here one a run of that graph left behind
-// (test/fixtures/stored-unified-graph-runs.json). Nothing in this module
-// creates, seals, verifies or reconciles one as a custom-Skill checkpoint; a
-// run that holds one is recognized by the version alone and handled in
-// agent-removed-unified-graph.js (test/agent-stored-unified-graph-runs.test.mjs).
-test("a checkpoint of the removed unified graph is never taken for a custom-Skill checkpoint", () => {
-  const stored = JSON.parse(
-    readFileSync(new URL("./fixtures/stored-unified-graph-runs.json", import.meta.url), "utf8")
-  ).runs.completed;
-  const checkpoint = stored.result.__skillGraphCheckpoint;
+// checkpoint of a v3 graph. No module is left for a run that holds one. This
+// runtime cannot reseal the checkpoint, so the checks every stored checkpoint
+// goes through refuse it: it is never taken for a custom-Skill checkpoint,
+// startup recovery never resumes its run, no node step starts under it, and
+// nothing decides its gate or retries its step.
+test("a stored run of the removed unified graph is never resumed, starts no node step and has no gate decided", async () => {
   const unsupported = /Unsupported execution graph checkpoint version/;
+  const checkpoint = {
+    digest: "sealed-by-the-removed-graph",
+    graph: { nodes: [{ nodeId: "document", skillId: "document_rag" }], version: "v3" },
+    nodeRuns: [],
+    owner: { budget: { limits: {}, usedAtEntry: {} } },
+    phase: "running",
+    sequence: 1,
+    version: "v2",
+  };
+  const step = { id: "agent_graph_node:document", status: "completed", type: "graph_node" };
+  const gate = { id: "graph-approval:1", status: "pending", type: "graph_capability_approval" };
+  const verifyAs = (overrides) =>
+    verifyExecutionGraphCheckpoint({
+      accessScope,
+      checkpoint: { ...checkpoint, ...overrides },
+      docIds,
+      question,
+    }).reason;
 
-  assert.equal(checkpoint.version, "v2");
-  assert.equal(checkpoint.graph.version, "v3");
   assert.throws(
     () => createExecutionGraphCheckpoint({ graph: checkpoint.graph, owner: checkpoint.owner, version: "v2" }),
     unsupported
   );
   assert.throws(() => sealExecutionGraphCheckpoint(checkpoint), unsupported);
   assert.throws(() => updateExecutionGraphCheckpoint(checkpoint, { phase: "running" }), unsupported);
-  assert.deepEqual(
-    verifyExecutionGraphCheckpoint({ accessScope, checkpoint, docIds, question }),
-    { ok: false, reason: "invalid_checkpoint_shape" }
-  );
+  assert.equal(verifyAs({}), "invalid_checkpoint_shape");
   // The graph contract alone is refused too, whatever version the checkpoint
-  // around it claims.
+  // around it claims. Nothing else in the record's shape is: as a custom-Skill
+  // checkpoint it gets as far as its digest.
+  assert.equal(verifyAs({ version: "v1" }), "invalid_checkpoint_shape");
+  assert.equal(
+    verifyAs({ graph: { ...checkpoint.graph, version: "v2" }, version: "v1" }),
+    "checkpoint_digest_mismatch"
+  );
   assert.deepEqual(
-    verifyExecutionGraphCheckpoint({
-      accessScope,
-      checkpoint: { ...checkpoint, version: "v1" },
-      docIds,
-      question,
-    }),
+    reconcileExecutionGraphCheckpoint({ checkpoint, steps: [step] }),
     { ok: false, reason: "invalid_checkpoint_shape" }
   );
-  // It is never reconciled either, whatever state its run was stored in.
-  for (const run of Object.values(
-    JSON.parse(readFileSync(new URL("./fixtures/stored-unified-graph-runs.json", import.meta.url), "utf8")).runs
-  )) {
+
+  // The run as a store holds it. Its outer plan reads as a custom-Skill
+  // stage, the one thing startup recovery continues.
+  const seed = async (overrides = {}) => {
+    const store = createInMemoryAgentRunStore();
+
+    await store.create({
+      accessScope,
+      run: {
+        events: [{ payload: { planner: { stepIds: ["custom_skills"] } }, type: "execution_planned" }],
+        goal: question,
+        plan,
+        result: { __skillGraphCheckpoint: checkpoint },
+        runId,
+        status: "running",
+        steps: [step],
+        ...overrides,
+      },
+    });
+
+    return {
+      agentRunService: createAgentRunService({ agentRunStore: store }),
+      read: () => store.get({ accessScope, runId }),
+    };
+  };
+
+  for (const [mode, reason] of [
+    ["auto", "checkpoint_digest_mismatch"],
+    ["manual", "server_startup_recovery"],
+  ]) {
+    const { agentRunService, read } = await seed();
+    const resumed = [];
+    const outcome = await createAgentRunRecoveryService({
+      agentRunService,
+      recordRecoveryTrace: async () => {},
+      resumeExecutionGraph: async (resume) => {
+        resumed.push(resume.runId);
+      },
+    }).recoverOnStartup({ mode });
+    const run = await read();
+
+    assert.deepEqual(resumed, [], mode);
+    assert.deepEqual([outcome.autoRecoveredCount, outcome.manualRecoveredCount], [0, 1], mode);
+    assert.deepEqual([run.status, run.result.recovery.reason], ["waiting_for_user", reason], mode);
+    assert.deepEqual(run.result.__skillGraphCheckpoint, checkpoint, mode);
+  }
+
+  // The fences a graph's worker goes through refuse it too, each with its own
+  // answer rather than the reseal's throw: no claim, no LangGraph thread
+  // write, no node step, claimed or not.
+  {
+    const { agentRunService, read } = await seed();
+    const stored = await read();
+    const fenced = { code: "AGENT_GRAPH_EXECUTION_FENCED", status: 409 };
+
     assert.deepEqual(
-      reconcileExecutionGraphCheckpoint({ checkpoint: run.result.__skillGraphCheckpoint, steps: run.steps }),
-      { ok: false, reason: "invalid_checkpoint_shape" },
-      run.runId
+      await agentRunService.claimExecutionGraphResume({
+        accessScope,
+        checkpointDigest: checkpoint.digest,
+        runId,
+      }),
+      { checkpoint: null, claimed: false }
     );
+    await assert.rejects(
+      agentRunService.mutateLangGraphCheckpointRecord({
+        accessScope,
+        decide: () => ({ record: null }),
+        runId,
+      }),
+      fenced
+    );
+    for (const expectedResumeClaimId of [null, "some-claim"]) {
+      await assert.rejects(
+        createAgentRunStepLifecycle({ accessScope, agentRunService, runId }).startGraphStep({
+          expectedResumeClaimId,
+          id: "custom_skill:document",
+          input: { nodeId: "document", skillId: "document_rag" },
+          label: "Document RAG",
+          type: "custom_skill",
+        }),
+        fenced,
+        String(expectedResumeClaimId)
+      );
+    }
+    assert.deepEqual(await read(), stored);
+  }
+
+  // Parked at the graph's approval gate, or settled with a gate still open.
+  for (const phase of ["awaiting_approval", "completed"]) {
+    const { agentRunService, read } = await seed({
+      approvalGates: [gate],
+      result: { __skillGraphCheckpoint: { ...checkpoint, phase } },
+      status: "waiting_for_user",
+    });
+    const stored = await read();
+    const executor = createAgentRunStepExecutor({ agentRunService });
+
+    for (const act of [
+      () => executor.applyApprovalAction({ accessScope, action: "approve", gateId: gate.id, runId }),
+      () => executor.applyApprovalAction({ accessScope, action: "deny", gateId: gate.id, runId }),
+      () => executor.retryStep({ accessScope, runId, stepId: step.id }),
+    ]) {
+      await assert.rejects(act, { code: "AGENT_GRAPH_STEP_REQUIRES_GRAPH_RECOVERY", status: 409 }, phase);
+      assert.deepEqual(await read(), stored, phase);
+    }
   }
 });
 

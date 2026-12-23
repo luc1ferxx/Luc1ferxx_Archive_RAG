@@ -37,6 +37,10 @@ test("an ordinary to-do is not a contract task, whatever everyday words it holds
     ["Create a task: refund the customer if the amount is above 100 dollars", []],
     ["Add a task: buy more paper", docIds],
     ["帮我创建一个待办：如果周五前没收到回复就催一下供应商", docIds],
+    // It names a clause and both parties, but asks for no comparison.
+    ["Create a to-do: remind both vendors about the payment terms.", docIds],
+    ["创建一个待办：提醒双方确认付款期限。", docIds],
+    ["If the client wants a different date, create a to-do to call them", docIds],
     // "contractor" and "disagreement" only contain a contract word.
     ["Add a task: pay the contractor when the invoice arrives", []],
     ["Add a todo: escalate if there is a disagreement between the two teams", docIds],
@@ -46,10 +50,25 @@ test("an ordinary to-do is not a contract task, whatever everyday words it holds
     assert.equal(first.plan.contractTask, undefined, question);
     assert.equal(first.plan.actionCapabilityId, "task.create", question);
   }
-  // A to-do about two contracts still is one.
-  for (const question of ["对比两份合同，然后创建一条复核待办。", "If the two agreements differ, create a review task."]) {
-    assert.equal(buildIntentPlanCandidates({ question, docIds })[0].id, "compound_contract", question);
+  // A to-do about two contracts still is one, and so is a bare "if …, create a to-do" beside two selected documents:
+  // nothing checks such a condition, so it is asked about instead of offered for approval.
+  for (const [question, ambiguous] of [
+    ["对比两份合同，然后创建一条复核待办。", true],
+    ["If the two agreements differ, create a review task.", true],
+    ["If the two MSAs have different governing law, create a to-do.", true],
+    ["如果两份文件的保密期限不同，就创建待办", true],
+    ["Create a to-do if the two MSAs differ.", true],
+    ["如果两份文件不同，就创建一个跟进待办", true],
+    // A named clause of both documents needs no word such as "compare".
+    ["Check the notice periods across both vendors and create a to-do.", false],
+    ["看一下双方的通知期，再建个待办。", false],
+  ]) {
+    const [first] = buildIntentPlanCandidates({ question, docIds });
+    assert.equal(first.id, "compound_contract", question);
+    assert.equal(first.plan.contractTask.ambiguous, ambiguous, question);
   }
+  // With no documents selected the same words are an ordinary to-do.
+  assert.equal(buildIntentPlanCandidates({ question: "If the build fails, create a task.", docIds: [] })[0].id, "workspace_action");
 });
 
 test("opted-in fact fast path runs both validators without spending planner calls", async () => {

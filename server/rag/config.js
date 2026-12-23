@@ -609,7 +609,8 @@ export const getAgentPlannerRollout = () => {
 //   than a second runtime. Phase 10 deleted the unified graph, and with it
 //   `guarded`, `shadow` and AGENT_UNIFIED_GRAPH_CAPABILITIES (the operator
 //   allowlist of Capabilities that graph could call, which nothing reads any
-//   more). Runs it stored are handled by agent-removed-unified-graph.js.
+//   more). A run it stored is never resumed: its v2 checkpoint is not one
+//   this runtime seals (agent-execution-graph-checkpoint.js).
 //
 // Nothing reads any of them to decide anything. All four are still checked:
 // when a process starts (server.js, and startServiceRole in

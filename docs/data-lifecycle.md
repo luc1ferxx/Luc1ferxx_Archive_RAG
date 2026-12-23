@@ -262,7 +262,7 @@ API 实例不需要重启：它们用短 TTL 缓存指针（`RAG_INDEX_VERSION_P
 
 - 单元测试：
   ```
-  node --test test/vector-store-pgvector-versions.test.mjs test/vector-store-pgvector-version-lifecycle.test.mjs test/vector-index-cli.test.mjs test/index-versions-route.test.mjs test/embedding-cache.test.mjs
+  node --import ./test/keep-event-loop-alive.mjs --test test/vector-store-pgvector-versions.test.mjs test/vector-store-pgvector-version-lifecycle.test.mjs test/vector-index-cli.test.mjs test/index-versions-route.test.mjs test/embedding-cache.test.mjs
   ```
   前四个用 `test/pgvector-version-fake-database.mjs`（辅助文件，不是套件）。`test/embedding-cache.test.mjs` 覆盖按空间分键的 LRU、条数上限和向量的空间标记。
 - PostgreSQL：`test/vector-store-pgvector-versions.integration.test.mjs` 是 `npm run test:pgvector` 的一部分，用 `bash scripts/run-pgvector-integration.sh` 在一次性集群上运行；没有 `PGVECTOR_TEST_DATABASE_URL` 时报告为跳过。套件自建数据库（指针是全局状态），owner 是非超级用户，CLI 和会崩溃的构建者都在子进程里跑。覆盖：

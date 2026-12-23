@@ -32,6 +32,9 @@ Node 自定义评测是主回归，因为它能覆盖产品行为：
 | `cd server && npm run coverage:targets` | 把目标覆盖率作为硬门控运行。 |
 | `cd server && npm run eval:synthetic` | 运行默认 synthetic RAG eval。 |
 | `cd server && npm run eval:trajectory` | 评测 AgentRAG 执行轨迹。 |
+| `cd server && npm run eval:agent-benchmark` | 两份生成的合同 PDF 上的 Agent 回归场景，见 [agent-benchmark.md](agent-benchmark.md)。默认用脚本模拟的模型，不需要 key；加 `-- --real` 才调用环境变量里配置的模型。索引建在临时目录里，跑完删除；各组的汇总打印到标准输出，加 `-- --output <文件>` 时把完整报告写进这个文件（文件已存在就拒绝）。 |
+| `cd server && npm run eval:agent-papers` | 固定论文语料上的多步任务，见 [agent-papers.md](agent-papers.md)。默认用模拟模型，加 `-- --real` 才调用环境变量里配置的模型；汇总打印到标准输出，加 `-- --output <文件>` 时写完整报告（文件已存在就拒绝）。 |
+| `cd server && npm run eval:agent-routing` | 路由挑战，见 [agent-benchmark.md 的这一节](agent-benchmark.md#单独的-20-题路由挑战)。只做意图路由和执行计划，不执行工具；结果是打印到标准输出的一份 JSON，不写文件。默认用确定性的模拟向量和脚本化的选择器，`-- --real-embeddings` 换成真实向量（要 `OPENAI_API_KEY`），再加 `--real-selector` 把多候选的题交给真实的意图模型选一次。 |
 | `cd server && npm run eval:planner` | 用 mock LLM provider 评测 execution planner、validator、fallback 和 guarded 原子 Skill DAG 组合；`-- --provider real` 会让 DAG case 调用真实 LLM planner 并生成 real-provider 报告。 |
 | `cd server && npm run eval:recovery-observability` | 生成 recovery/replay observability report，覆盖转人工的中断 run、自动续跑的图、人工 step retry、planner fallback、guarded replan signal，以及 checkpoint + 重建服务实例的 graph-only startup resume；真实 PostgreSQL 跨进程验证另见 `bash scripts/run-pgvector-integration.sh`。 |
 | `cd server && npm run planner:gate -- --provider real` | 强制检查 real planner report、unexpected fallback rate 和 mock/real planner 分歧。 |
@@ -262,7 +265,7 @@ Trajectory eval 检查 AgentRAG 行为，而不是只看答案文本：
 - Custom skill 是否传递 `accessScope`
 - Budget 是否阻止无限重试
 - Goal lifecycle 是否验证 plan steps、unresolved gaps、deliverables、pending approval 和 research phases
-- Skill graph：`guarded` 下 typed DAG 是否真的执行且 `/chat` 合同不变、非法图是否在任何 node 执行前整体被拒、有界 replan 是否只重跑受影响的 node 并在上限处停下
+- Skill graph：`guarded` 下 typed DAG 是否真的执行且 `/chat` 合同不变、非法图是否在任何 node 执行前整体被拒、有界 replan 是否只应用一次 patch、只执行新增的 node，补到证据后不再触发
 
 ```bash
 cd server
@@ -342,7 +345,7 @@ Trajectory eval 有三个 `skill_graph` case。它们不再设置这个变量；
 | --- | --- | --- |
 | `skill_graph_guarded_execution` | 默认规划器 | `skill_graph_planned` 事件 `executed: true`；node 是原子 skill id 而不是复合 chain id；risk node `dependsOn` summary 并以 typed `priorFindings` 读取上游输出（第二次检索的问题带 "Upstream findings"，不带已删除的 V1 chain 的 "Previous skill outputs"）；每个 node step 持久化了只读 replay contract；`/chat` 响应保持 skill-chain 合同，没有 `graph` / `nodeRuns` / `replans` 字段。 |
 | `skill_graph_illegal_plan_rejected` | 注入的 LLM planner | planner 交出同时带伪造 `approval`、未注册 skill 和越权 `scope.docIds` 的图；整图被拒，三个 reason code 全部记录，伪造 node 没有任何一个执行；deterministic graph 在授权范围内作答；planner 拿到的上下文只有白名单视图，不含 `accessScope` / userId / workspaceId。 |
-| `skill_graph_bounded_replan` | 注入的 replanner，`maxCustomSkillCalls: 3` | 第一次 risk review 空手而归触发 `insufficient_evidence`；一次 patch 被应用，只有新增 node 执行，已完成的两个 node 状态为 `reused` 且不再计费；同范围的补救读已恢复证据，后续检查为 `replan_not_triggered`；replanner 拿到的上下文只有状态和白名单，没有证据文本和调用者身份。 |
+| `skill_graph_bounded_replan` | 注入的 replanner | 第一次 risk review 空手而归触发 `insufficient_evidence`；一次 patch 被应用，只有新增 node 执行，已完成的两个 node 状态为 `reused` 且不再计费；同范围的补救读已恢复证据，后续检查为 `replan_not_triggered`；replanner 拿到的上下文只有状态和白名单，没有证据文本和调用者身份。 |
 
 随 V1 chain 一起删除的两个 case：
 
@@ -351,11 +354,11 @@ Trajectory eval 有三个 `skill_graph` case。它们不再设置这个变量；
 
 默认 suite 因此从 19 个 case、84 项 check 变成 17 个、76 项，`retry` 分类随之消失。其余 case 的 check 一条没动，没有新增 case，没有改任何阈值。预算不够或图被整体拒绝时一次请求的回答，由 `test/agent-custom-skill-budget.test.mjs` 逐字钉住，不在 trajectory 里。
 
-三个 trajectory case 的 id、check id、response 投影，以及 `planner_dynamic_skill_graph` 的同类合同，都钉在 `quality-current-suite-manifest.js`（当时 1.17.0；删掉 v3 统一图的三个 case 之后是 1.18.0，这三个 skill graph case 的合同没有动），`quality:current` 会逐字段校验，多一个 case 或少一个 check 都会失败。`planner_dynamic_skill_graph` 在 mock/real provider 下都跑：Intent 固定为 compare-only，但 graph 必须组合 compare+risk；real provider 才调用真实 LLM DAG planner。这验证了 Skill 选择不再依赖硬编码复合 Intent，同时检查授权文档范围和最终 observability。
+三个 trajectory case 的 id、check id、response 投影，以及 `planner_dynamic_skill_graph` 的同类合同，都钉在 `quality-current-suite-manifest.js`（当时 1.17.0；删掉 v3 统一图的三个 case 之后是 1.18.0，这三个 skill graph case 的合同没有动；现在是 1.20.0，`skill_graph_bounded_replan` 的 response 投影里第二条 replan 记录从 `replan_limit_reached`、trigger `insufficient_evidence` 改成了 `replan_not_triggered`、trigger `null`，case id 和 check id 没变），`quality:current` 会逐字段校验，多一个 case 或少一个 check 都会失败。`planner_dynamic_skill_graph` 在 mock/real provider 下都跑：Intent 固定为 compare-only，但 graph 必须组合 compare+risk；real provider 才调用真实 LLM DAG planner。这验证了 Skill 选择不再依赖硬编码复合 Intent，同时检查授权文档范围和最终 observability。
 
 Recovery 与仍需区分的证据：
 
-- `eval:recovery-observability` 的 `skill_graph_signal` 从一次 guarded `runAgentRag` 的 `skill_graph_planned` 事件统计 replan 内复用与执行后 fallback。新增的 `skill_graph_startup_resume` 不复用这组计数冒充重启证据：它向内存 store 写入部分 graph checkpoint，重建 run/recovery 服务实例，调用生产启动恢复 API 并检查同一 run 完成、已完成写节点只执行一次、待执行节点只执行一次、CAS 只领取一次、第二次扫描不再领取且没有部分执行后回落 V1。这验证续跑协议和调用链，不证明操作系统进程重启或 PostgreSQL 跨进程持久化。该评测仍只覆盖外层 plan 恰为 `custom_skills`、无待审批且 checkpoint/step 对账成功的 guarded run；unknown in-flight 或混合外层 plan 转 manual，已被领取的 run 由其他 worker 跳过，不会自动二次执行。
+- `eval:recovery-observability` 的 `skill_graph_signal` 从一次 guarded `runAgentRag` 的 `skill_graph_planned` 事件统计 replan 内复用与执行后 fallback。新增的 `skill_graph_startup_resume` 不复用这组计数冒充重启证据：它向内存 store 写入部分 graph checkpoint，重建 run/recovery 服务实例，调用生产启动恢复 API 并检查同一 run 完成、已完成写节点只执行一次、待执行节点只执行一次、CAS 只领取一次、第二次扫描不再领取且没有部分执行后回落 V1。这验证续跑协议和调用链，不证明操作系统进程重启或 PostgreSQL 跨进程持久化。该评测仍只覆盖外层 plan 恰为 `custom_skills`、无待审批且 checkpoint/step 对账成功的 guarded run；unknown in-flight 或混合外层 plan 转 manual。已被领取的图，领取者的执行租约还有效时由其他 worker 跳过；租约过期后，带租约 epoch 的领取（run 在领取之后没有停下来等用户）由下一次扫描替换一次、从 checkpoint 接着跑，有 node 停在执行中时转 manual。后一条不在这个评测里，由 `agent-run-recovery.test.mjs` 覆盖。
 - `agent-execution-graph-postgres.integration.test.mjs` 是独立的数据库集成测试：父进程将部分 graph 和已完成写节点落到 PostgreSQL，子 Node 进程重新加载服务并运行启动恢复，然后用数据库 effect 计数证明写节点未重放、后续节点只执行一次。`bash scripts/run-pgvector-integration.sh` 会在临时数据库上运行它；`FULL_SUITE=1 bash scripts/run-pgvector-integration.sh` 会运行整套后端测试，只需要 `PGVECTOR_TEST_DATABASE_URL` 的数据库用例不再跳过（例如读副本套件还要 `PGVECTOR_TEST_REPLICA_URL`，仍会跳过）。此测试不代替真实 LLM 与 clean-SHA 的 release 门禁。
 - `rollout:readiness` 要求 `AGENT_SKILL_GRAPH_ROLLOUT` 未设置或为 `guarded`、real-provider 动态 DAG case 通过、guarded runtime smoke 的两次 HTTP 运行都由 LLM 规划并执行且无 fallback，此外还要求 trajectory/recovery 和原有 planner gate。`release:gate` 再对完整报告集校验新鲜度、clean worktree、同一目标提交及报告合同。这组门禁衡量的是纯 LLM 规划能否零降级、零分歧；typed DAG 成为默认执行器（2026-09-25）和唯一执行器（2026-11-13）的依据是执行语义证据（全量测试、trajectory、recovery、PostgreSQL 跨进程恢复），不以它为前提。
 - “步骤级自动重放”“手动 resume”两项信号在 ADR 0001 阶段 9（2026-11-13）随功能一起删除：它们用的是手写的、不带 `nodeId` 的 `custom_skill` 步骤，只有已删除的 V1 chain 会产生这种步骤。现在 `eval:recovery-observability` 的启动恢复造数是两个没有图可续的中断 run（一个旧 chain 形状的 `custom_skill` 步骤、一个 web search），构建函数先断言两个都转了人工、步骤没有被动过，再产出事件；“自动恢复”这组计数（`autoReplay*`，字段名没改）只由上面那次图启动续跑提供。评测从 29 项 check 变成 27 项（去掉 `resume_after_partial_step_recorded`、`resume_step_recorded`），发布门去掉 `recoveryStepResumeCount` 的下限，其余 check 和阈值没动；manifest 1.16.0 → 1.17.0。每种情形改动前后的行为逐条写在 `test/agent-skill-step-replay.test.mjs`。
@@ -422,7 +425,7 @@ npm run verify:quality
 - claim 检查没有发现不受支持的结论。
 - 差异部分覆盖每份文档。
 
-不采用时，原因写进 RAG trace 的 `modelRejectReason`，只有代码和计数，不进响应。规则见 AGENTS.md。
+不采用时，原因写进 RAG trace 的 `modelRejectReason`，只有代码和计数，不进响应。规则见 docs/implementation-notes.md。
 
 用 qwen2.5:7b 测了两轮：
 
@@ -433,7 +436,7 @@ npm run verify:quality
   - 另一个是不相关文档用例：nomic 检索让它过了覆盖门控，到答案阶段才拒答。拒答本身没错，但没有带引用，所以页码检查失败。
 - 原因是 Summary / Agreements 里没有标来源的概括句，以及差异句换了数值的说法。也就是说，这个模型的瓶颈在词法 claim 检查，不在标题写法。
 
-**结构化输出（2026-10-21，`RAG_COMPARISON_STRUCTURED_OUTPUT`，2026-11-19 已删除）**：既然 7B 的对比答案全部倒在词法 claim 检查上，就不让它写散文。打开开关后对比调用换成 `comparison_answer_structured` 模板并带 strict JSON Schema：模型按差异点返回每份文档一条逐字引文和它的 Source 编号（编号只能是这次给它看过的）；服务端把每条引文定位到所引证据块里的句子（折叠空白、大小写、引号和破折号写法，数字必须一字不差），同一差异点下引文相同的文档归为一组，少于两组的差异点丢掉，然后把每两组之间的每一对写成有依据模板同样的 `- <文档> states <句子> [Source N]` 两行，再过同一个闸门。机制见 AGENTS.md。
+**结构化输出（2026-10-21，`RAG_COMPARISON_STRUCTURED_OUTPUT`，2026-11-19 已删除）**：既然 7B 的对比答案全部倒在词法 claim 检查上，就不让它写散文。打开开关后对比调用换成 `comparison_answer_structured` 模板并带 strict JSON Schema：模型按差异点返回每份文档一条逐字引文和它的 Source 编号（编号只能是这次给它看过的）；服务端把每条引文定位到所引证据块里的句子（折叠空白、大小写、引号和破折号写法，数字必须一字不差），同一差异点下引文相同的文档归为一组，少于两组的差异点丢掉，然后把每两组之间的每一对写成有依据模板同样的 `- <文档> states <句子> [Source N]` 两行，再过同一个闸门。机制见 docs/implementation-notes.md。
 
 同一台机器、qwen2.5:7b + nomic-embed-text、`eval:synthetic -- evaluation/synthetic-corpus-compare-hard.json --openai-provider real` 各跑 3 轮加 `verify:quality` 1 轮，开关关（87a0734c）和开各一组，`RAG_OBSERVABILITY_ENABLED=true` 下按 RAG trace 的 `modelRejectReason` 统计进入闸门的 16 次对比调用（23 次对比里 7 次走近重复短路、不调模型）：
 
@@ -824,7 +827,7 @@ QASPER dev v0.3（281 篇 NLP 论文、1005 个问题，标注者选定了证据
 
 ### 抽取式作答模式：模型选证据、服务端写答案（2026-10-22，`RAG_QA_EXTRACTIVE_OUTPUT`，2026-11-19 已删除）
 
-**动机**：Agent 路径在 QASPER 上几乎不作答（train 50 题 0/41、dev 100 题 0/91），根因是模型的改写过不了词法 claim 校验；rag 面的官方 F1 停在 0.23 左右，主因是答案长（作答中位 33 词）。对比答案的结构化输出（见"对比答案闸门的拒绝原因"）证明"模型只选证据、服务端按证据写答案"能让校验按构造通过。单文档问答照此做：模型返回最短确切答案和最多 4 条逐字引文（带 Source 编号），服务端把引文定位到证据句、渲染成 finalizer 写法的行，直接答案若是引文子串也写成一行，Yes/No 只放在 `directAnswer` 字段。机制见 AGENTS.md。
+**动机**：Agent 路径在 QASPER 上几乎不作答（train 50 题 0/41、dev 100 题 0/91），根因是模型的改写过不了词法 claim 校验；rag 面的官方 F1 停在 0.23 左右，主因是答案长（作答中位 33 词）。对比答案的结构化输出（见"对比答案闸门的拒绝原因"）证明"模型只选证据、服务端按证据写答案"能让校验按构造通过。单文档问答照此做：模型返回最短确切答案和最多 4 条逐字引文（带 Source 编号），服务端把引文定位到证据句、渲染成 finalizer 写法的行，直接答案若是引文子串也写成一行，Yes/No 只放在 `directAnswer` 字段。机制见 docs/implementation-notes.md。
 
 **先核实的前提（2026-10-22，离线、不调模型）**：
 
@@ -1946,7 +1949,7 @@ train 上（400 题）的损失拆解：
 
 **核查后的修正**（结果写完后做了一次独立核查，判定都不变）：
 - 耗时：原先把扩展耗时写成 1072 题总耗时"其中"的一部分。实际上扩展耗时只算扩展过的 1010 题，结果"一部分"反而比总数大；H 那一步还含段落嵌入。已按两种分母分开写。
-- 机制：AGENTS.md 原先写成"丢掉的证据都只被原问题找到"。存档只能证明 22 题里的 6 题，已改。
+- 机制：AGENTS.md（这一条现在在 docs/implementation-notes.md）原先写成"丢掉的证据都只被原问题找到"。存档只能证明 22 题里的 6 题，已改。
 - 规则修订：原先写"在任何扩展组运行前"，实际上 M 组已经启动，只是入库途中停了，没有发出扩展调用，已改为"产出数字之前"。另外补记：规则提交后看过 6 道题的样例输出。
 
 ### 重排在 top-K 10 下重测：交叉编码器和重排概率门控（2026-11-12，规则先于运行）
@@ -2135,7 +2138,7 @@ train 上（400 题）的损失拆解：
 
 **改了什么**：新增 `RAG_ANSWER_TEMPERATURE`（0–2），只加在文档答案的三种调用上（单文档问答、它的抽取式模式、对比）。默认不设、不发送，请求和以前逐字节相同；值不合法时答案调用直接报错，不会悄悄按默认值采样。`eval:qasper-answers` 记为 `config.answerTemperature`，`compare:qasper-answers` 比较时会列出它的差别（没有这个字段的旧报告按“没发送”算，那时应用从不发送）。**应用默认值不在这一轮的决定范围内**：有的模型只接受默认温度（例如 OpenAI 的推理模型），默认发送会让这些部署的请求失败。所以这一轮只决定评测口径，并给能用温度 0 的部署一条建议。
 
-**样本与环境**：dev，`--exclude-report latest-qasper-answers-citations.json --exclude-report latest-qasper-answers-tk-B.json --cases 200 --seed 1`：182 可答 / 18 不可答 / 148 篇，是 AGENTS.md 留给下一次答案侧确认的干净样本，`--list-cases` 离线复现过。rag 面，qwen2.5:7b + nomic-embed-text，Ollama 0.34.4（`OLLAMA_CONTEXT_LENGTH=8192`），local 索引，一次问一题，机器醒着。环境变量同上一节（`env -i` 白名单加 `DOTENV_CONFIG_PATH=/dev/null`），加 `RAG_OBSERVABILITY_ENABLED=true` 和按臂命名的事件路径。
+**样本与环境**：dev，`--exclude-report latest-qasper-answers-citations.json --exclude-report latest-qasper-answers-tk-B.json --cases 200 --seed 1`：182 可答 / 18 不可答 / 148 篇，是 AGENTS.md（这一条现在在 docs/evaluation-commands.md）留给下一次答案侧确认的干净样本，`--list-cases` 离线复现过。rag 面，qwen2.5:7b + nomic-embed-text，Ollama 0.34.4（`OLLAMA_CONTEXT_LENGTH=8192`），local 索引，一次问一题，机器醒着。环境变量同上一节（`env -i` 白名单加 `DOTENV_CONFIG_PATH=/dev/null`），加 `RAG_OBSERVABILITY_ENABLED=true` 和按臂命名的事件路径。
 
 **臂**：Z 设 `RAG_ANSWER_TEMPERATURE=0`，跑两次（Z1、Z2）；B 不设（端点默认 1.0），跑一次。顺序是 Z1、B、Z2，每次各起一个新的 Ollama 进程：上一节发现同一进程里后跑的一臂会复用前一臂的提示缓存。B 夹在中间，机器越跑越慢的漂移在延迟比较里两边对称。报告名 `latest-qasper-answers-temp0-1`、`latest-qasper-answers-temp-default`、`latest-qasper-answers-temp0-2`。
 
@@ -2162,7 +2165,7 @@ train 上（400 题）的损失拆解：
 - **B 跑完了**（端点默认 1.0，6 分 52 秒）。同一道题、同一份提示，B 写了 91 个 token、用时 1.7 秒（答案 66 个词，F1 0）。全部 200 题：官方 F1 0.183，可答题作答 108/182，不可回答题被回答 10/18；作答题的输出最长 209 token。温度 1.0 的五次运行（这一节的 B，加上一节的 R1–R3 和 T6）共 599 次作答，最长的一次是 554 token。
 - **Z2 和 `verify:quality` 没有跑**。Z1 的四次尝试已经说明这道题每次都卡住，Z2 只会在同一处再卡 8 分钟。
 - **判定**：规则没有预料到一臂跑不完。按规则的意思算不过：z1、z2 都无从判定；一个让单道题卡 8 分钟、再让整次运行失败的设置，也不能当评测口径。所以口径不改。`RAG_ANSWER_TEMPERATURE` 保留为可选设置（默认不设），configuration.md 写明这个风险。
-- **这件事本身说明的**：在这个 7B 模型上，贪心解码会让少数题进入停不下来的生成；按 1.0 采样时，599 次作答一次都没出现。如果部署设了 0，遇到这类题的请求会在重试里等约 8 分钟，然后失败。下一步应先给答案调用加输出上限（`max_tokens`），把这类请求的最坏情况从 8 分钟压到几十秒；有了上限，再按新的规则重测温度 0。
+- **这件事本身说明的**：在这个 7B 模型上，贪心解码会让少数题进入停不下来的生成；按 1.0 采样时，599 次作答一次都没出现。如果部署设了 0，遇到这类题的请求会在重试里等约 8 分钟，然后失败（这是当时的代码；现在一次调用用满 60 秒后不再重发，默认 120 秒超时下这类请求等满一次超时就失败，没有重测）。下一步应先给答案调用加输出上限（`max_tokens`），把这类请求的最坏情况从 8 分钟压到几十秒；有了上限，再按新的规则重测温度 0。
 
 ### 答案输出上限（`RAG_ANSWER_MAX_TOKENS`，2026-11-10）
 
@@ -2192,7 +2195,7 @@ train 上（400 题）的损失拆解：
   - 汇总行：`Answer replies cut off at an output limit: answerable 1, unanswerable 0`。
 
 **这说明什么、不说明什么**：
-- 上限把这类请求的最坏情况，从约 8 分钟后失败，压到约 20 秒后返回一个被截断、带标记的答案。
+- 上限把这类请求的最坏情况，从约 8 分钟后失败，压到约 20 秒后返回一个被截断、带标记的答案。（约 8 分钟是当时四次 120 秒超时；现在不设上限时只等一次超时，见上一节的注。）
 - 它不说明温度 0 的答案质量。那要按新规则另做一轮，样本还要排除 `latest-qasper-answers-temp-default.json`。
 - 被截断的散文答案原样保留，评测按作答计分。要不要把被截断的回复改成拒答，留到下一轮看数据再定。
 
@@ -2470,7 +2473,7 @@ node evaluation/run-qasper-answer-eval.mjs --corpus evaluation/generated/qasper-
 
 #### 第二轮：评审 + 答案模型拒答标记（QASPER train → dev，2026-10-03）
 
-**假设**：第一轮里评审放行了证据其实回答不了的问题。`RAG_QA_ANSWER_VERDICT=true`（见 AGENTS.md "Single-document QA abstention"）让答案模型在证据回答不了时以 `NOT_IN_EVIDENCE:` 开头，这样的回复在评审之前就变成拒答。所以评审加拒答标记，也许能保留答题率的提升，又不回答不可答题。
+**假设**：第一轮里评审放行了证据其实回答不了的问题。`RAG_QA_ANSWER_VERDICT=true`（见 docs/implementation-notes.md "Single-document QA abstention"）让答案模型在证据回答不了时以 `NOT_IN_EVIDENCE:` 开头，这样的回复在评审之前就变成拒答。所以评审加拒答标记，也许能保留答题率的提升，又不回答不可答题。
 
 **结论：没有通过，不改任何默认值**。train 上选出了候选 B2（评审 + 拒答标记 + 7 个开关），但 dev 上它答了 2/9 道不可答题，基线是 0/9，超过了"基线 + 1"的上限，按规则停止，没有跑护栏。7 个开关、`RAG_CLAIM_JUDGE` 和 `RAG_QA_ANSWER_VERDICT` 都保持关闭。
 
@@ -3161,7 +3164,7 @@ DOTENV_CONFIG_PATH=/dev/null POSTGRES_DATABASE_URL= LONG_MEMORY_DATABASE_URL= RE
 - 2026-11-22 离线补数（没有跑模型）：按 `buildIntentPlanCandidates`（每题选中一篇文档）计，这 200 题里 198 题只有一个意图候选，所以这一轮测不出 LLM 选意图的能力。
 - 规划器回落（L1）：意图 0/200，执行 0/199，图规划 0/1；考虑过 1 次 replan，因预算用完没有执行。
 - 配对差（10000 次 bootstrap）：L1 减 D1，答题率 0 [−0.017, 0.017]（可答题翻转 +1/−1），F1 −0.0004 [−0.0011, 0]；D1 减 TD1，答题率 +0.0057 [0, 0.017]（多答 1 题），F1 +0.0011 [0, 0.0033]，都不显著。
-- 结论：QASPER 是单篇论文的事实题，LLM 规划器和规则在答题率、引用覆盖上都没有可测出的差别，代价是每题多约 2.8 秒（意图和执行规划各一次模型调用）。报告只记规划器有没有回落，不记选了哪个意图和计划，两臂选的是否一致没有逐题比过。200 题里 197 题结果相同；自定义 Skill 图在两臂各运行了一次，却不在同一道题上（D1 是 `61fb982b`，L1 是 `7486c9d9`），这两题结果都变了：`61fb982b` 在 D1 答了（F1 0.0714），在 L1 补检索没解决、以澄清结束，是唯一少答的一题，也是 F1 −0.0004 的全部来源；`7486c9d9` 在 D1 以澄清结束，在 L1 因 replan 预算用完以有据拒答结束（所以 L1 是 62 / 137）。多答的那题（`a93d4aa8`）两臂的规划器记录相同，答了但 F1 为 0。db6a7d22 以来的代码改动对这组题没有可测出的影响。agent 面仍有约 2/3 的可答题以澄清结束，这是已知的主要缺口。
+- 结论：QASPER 是单篇论文的事实题，LLM 规划器和规则在答题率、引用覆盖上都没有可测出的差别，代价是每题多约 2.8 秒（意图和执行规划各一次模型调用；这是当时的代码，现在只有一个意图候选时不调意图模型，上面数出的 198 题都是这样，耗时没有重测）。报告只记规划器有没有回落，不记选了哪个意图和计划，两臂选的是否一致没有逐题比过。200 题里 197 题结果相同；自定义 Skill 图在两臂各运行了一次，却不在同一道题上（D1 是 `61fb982b`，L1 是 `7486c9d9`），这两题结果都变了：`61fb982b` 在 D1 答了（F1 0.0714），在 L1 补检索没解决、以澄清结束，是唯一少答的一题，也是 F1 −0.0004 的全部来源；`7486c9d9` 在 D1 以澄清结束，在 L1 因 replan 预算用完以有据拒答结束（所以 L1 是 62 / 137）。多答的那题（`a93d4aa8`）两臂的规划器记录相同，答了但 F1 为 0。db6a7d22 以来的代码改动对这组题没有可测出的影响。agent 面仍有约 2/3 的可答题以澄清结束，这是已知的主要缺口。
 
 **多语言端到端**（同一天，ca7184a0 单体 + PostgreSQL/pgvector + OIDC 开发 IdP + 同一模型；`/chat` 走 HTTP，7 份文档全在范围内：3 份英文 PDF、俄文和韩文各 2 份 Word；题目和期望答案在运行前写定，每种 5 道可答 + 1 道不可答）：
 
@@ -3372,7 +3375,7 @@ ML0 与上一节在 PostgreSQL 上的结果逐题一致。
 修正方案：
 - **改动**：改写找到的块凭向量分放行之前，先拿那条改写和块做一次换词否决，有替换就不放行。另修三处小问题：清洗时去掉 "Translated question:" 前缀；补一条走真实接线的集成测试；更新过时的注释。
 - **臂**：ML5，用 ML4 的 28 题和同样的配置。
-- **规则**：m1–m5′ 同 ML4。五条都过就合并 X3′。任一条不过，就合并 ML4 测过的 X3，并在 AGENTS.md 里把相邻话题的缺口写成 shortcut。
+- **规则**：m1–m5′ 同 ML4。五条都过就合并 X3′。任一条不过，就合并 ML4 测过的 X3，并在 AGENTS.md（这一条现在在 docs/implementation-notes.md）里把相邻话题的缺口写成 shortcut。
 
 **X3′ 的结果（ML5）**：提交 2839812c，题目和配置同 ML4（28 题）。
 
@@ -3387,7 +3390,7 @@ ML0 与上一节在 PostgreSQL 上的结果逐题一致。
 
 **判定**：m1 1/5，不过；m2 7、m3 0、m5′ 3/5，都过。
 
-**处理**：按规则，合并 ML4 测过的 X3，去掉否决。相邻话题的缺口写成 shortcut，见 `buildTranslationBypass`、AGENTS.md 和 docs/agent-rag.md。审查的另外几处修正保留，因为它们不改变 ML4 测过的路径：清洗时去掉 "Translated question:"，补一条走真实接线的测试，更新注释。
+**处理**：按规则，合并 ML4 测过的 X3，去掉否决。相邻话题的缺口写成 shortcut，见 `buildTranslationBypass`、docs/implementation-notes.md 和 docs/agent-rag.md。审查的另外几处修正保留，因为它们不改变 ML4 测过的路径：清洗时去掉 "Translated question:"，补一条走真实接线的测试，更新注释。
 
 **只记录**：
 - zh1–zh3 这次以 "I could not verify the answer…" 结束，也就是回答核对没过；门控拒答时的结束语会是"找到相关内容但不能确认"或者联网审批。所以 m1 的下降不像是否决造成的。
@@ -3948,7 +3951,7 @@ RR1 平均每题 3.6 次重排请求（713/200），每次最多 30 个候选。
 | 单体 ×7 | 7 | 398.1–407.8 | 78.2 / 100.2 | 同样 7 个进程，比 agent ×4 快 1.56 倍 |
 
 - 判定规则事先定好：某一层扩到 2 副本，吞吐至少 1.5 倍且 3 次的区间不重叠，才算扩了有效。只有瓶颈层（延迟 0 时是 agent，800 ms 时是网关的并发上限）符合。
-- 一台机器上拆分不提高效率：层间 HTTP 和序列化多花约 21% 的 CPU，同样进程数的单体更快。拆分换来的是按层扩容、故障隔离和集中的模型调用管控。表里的 agent ×2、×4 只是压测拓扑：部署只支持一个 agent，因为每个 agent 启动时的恢复会把别的 agent 正在跑的 run 转人工（见 [deployment.md](deployment.md#给某一层加副本) 的"给某一层加副本"）。
+- 一台机器上拆分不提高效率：层间 HTTP 和序列化多花约 21% 的 CPU，同样进程数的单体更快。拆分换来的是按层扩容、故障隔离和集中的模型调用管控。表里的 agent ×2、×4 只是压测拓扑：部署只支持一个 agent，因为后台任务的调度队列和租户并发上限的检查都只在各自进程里，多个 agent 同时认领任务时可能超过租户上限（见 [deployment.md](deployment.md#给某一层加副本) 的"给某一层加副本"）。
 - 模型并发上限在单体里按实例计，在拆分里按网关进程计；加 `--with-redis` 时都是一个全局上限，800 ms 那一行的差别会消失。
 - 主机在测量期间有约 2 核的后台负载；最后重跑的 1/1/1/1 对照与第一次的吞吐比为 1.00–1.01，没有漂移。
 
@@ -3996,7 +3999,7 @@ RR1 平均每题 3.6 次重排请求（713/200），每次最多 30 个候选。
 
 ### Claim 检查 memo（2026-10-04）
 
-改动：`evaluateClaimSupport` 在一次调用内按精确输入缓存引用拆句、别名、数字归一化等纯函数的结果；一次 `/chat` 内的 primary、follow-up、两个答案的比较和 finalizer 共用一个 context，相同文本和证据的检查只算一次（没有 follow-up 时 2 次调用算 1 次，有 follow-up 时 5 次调用算 2 次）。另外，`normalizeUnicodeDecimalDigits` 遇到不含阿拉伯-印度、天城文、孟加拉数字的字符串直接返回原值。范围和禁止缓存的内容见 AGENTS.md "Claim-check memo"。
+改动：`evaluateClaimSupport` 在一次调用内按精确输入缓存引用拆句、别名、数字归一化等纯函数的结果；一次 `/chat` 内的 primary、follow-up、两个答案的比较和 finalizer 共用一个 context，相同文本和证据的检查只算一次（没有 follow-up 时 2 次调用算 1 次，有 follow-up 时 5 次调用算 2 次）。另外，`normalizeUnicodeDecimalDigits` 遇到不含阿拉伯-印度、天城文、孟加拉数字的字符串直接返回原值。范围和禁止缓存的内容见 docs/implementation-notes.md "Claim-check memo"。这是当时的流程：现在不再比较两个答案，follow-up 通过自己的检查就取代 primary，有 follow-up 时是 3 次调用算 2 次（`test/self-check-memo.test.mjs`）；下面的数字是在那之前测的，没有重测。
 
 判定规则在测量前写好：同一并发下，3 次重复的应用 CPU ms/请求区间不重叠，才算更快；吞吐只有区间不重叠才说更高；p50/p95 只报告。
 

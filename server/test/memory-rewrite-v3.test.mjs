@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { withEnvironmentOverrides as withEnv } from "../evaluation/agent-eval-harness.js";
 import {
   configureSessionMemoryStore,
   resolveQueryWithSessionMemory,
@@ -13,32 +14,6 @@ import { configureOpenAIProvider, resetOpenAIProvider } from "../rag/openai.js";
 // things: the rendered v3 prompt carries clean, correct Chinese with none of the
 // old mojibake tokens, and a Chinese follow-up ("那第二个呢？") actually drives
 // the rewrite path rather than falling back to the raw question.
-
-const withEnv = async (overrides, callback) => {
-  const originalValues = new Map(
-    Object.keys(overrides).map((key) => [key, process.env[key]])
-  );
-
-  for (const [key, value] of Object.entries(overrides)) {
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
-
-  try {
-    return await callback();
-  } finally {
-    for (const [key, value] of originalValues.entries()) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
-  }
-};
 
 // The exact Chinese the v3 example is supposed to contain, and the exact
 // mojibake tokens it must never contain again.

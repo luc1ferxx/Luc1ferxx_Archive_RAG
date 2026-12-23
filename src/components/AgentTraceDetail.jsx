@@ -397,10 +397,11 @@ const GenericTraceDetail = ({ detail, exclude = [], t }) => {
     .filter(([key]) => !excludedKeys.has(key) && !HIDDEN_DETAIL_KEY.test(key))
     .map(([key, value]) => ({
       label: translateCode("trace.field", key, t) ?? formatDetailLabel(key),
-      // A status is a code even as one word ("partial").
-      value: isCode(value) || (key === "status" && typeof value === "string")
-        ? formatStatusLabel(value, t)
-        : formatDetailValue(value, t),
+      // A contract clause reads by its field.* label; a status is a code even as one word ("partial").
+      value: (key === "field" ? translateCode("field", value, t) : null) ??
+        (isCode(value) || (key === "status" && typeof value === "string")
+          ? formatStatusLabel(value, t)
+          : formatDetailValue(value, t)),
     }))
     .filter(({ value }) => value !== null);
 

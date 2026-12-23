@@ -61,16 +61,6 @@ const withEnv = (t, values) => {
   });
 };
 
-const deferred = () => {
-  let resolve;
-  let reject;
-  const promise = new Promise((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, reject, resolve };
-};
-
 // Lets every pending microtask run: guardModelCall awaits the breaker before
 // it joins the queue.
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -84,7 +74,7 @@ test("a tenant that arrives behind another tenant's burst runs after at most one
   withEnv(t, GUARD_ENV);
   const key = "http://fair.test|m";
   const order = [];
-  const holder = deferred();
+  const holder = Promise.withResolvers();
   const first = call(ALICE, key, () => holder.promise);
 
   await settle();
@@ -120,7 +110,7 @@ test("backlogged tenants take turns, one slot each, and calls without a tenant s
   withEnv(t, GUARD_ENV);
   const key = "http://turns.test|m";
   const order = [];
-  const holder = deferred();
+  const holder = Promise.withResolvers();
   const first = call(ALICE, key, () => holder.promise);
 
   await settle();
@@ -154,7 +144,7 @@ test("a waiter whose signal aborts leaves the queue at once, is never sent, and 
   withEnv(t, GUARD_ENV);
   const key = "http://abort.test|m";
   const sent = [];
-  const holder = deferred();
+  const holder = Promise.withResolvers();
   const first = call(ALICE, key, () => holder.promise);
   const controller = new AbortController();
   const cancelled = new RequestCancelledError("client_cancelled");
@@ -199,7 +189,7 @@ test("a waiter whose signal aborts leaves the queue at once, is never sent, and 
 test("RAG_LLM_MAX_QUEUE bounds each tenant's waiting calls with a 429 that never counts against the circuit", async (t) => {
   withEnv(t, { ...GUARD_ENV, RAG_LLM_MAX_QUEUE: "2" });
   const key = "http://bounded.test|m";
-  const holder = deferred();
+  const holder = Promise.withResolvers();
   const first = call(ALICE, key, () => holder.promise);
 
   await settle();
@@ -287,7 +277,7 @@ test("document embeddings wait in their own lane: a saturated ingest lane never 
   withEnv(t, { ...GUARD_ENV, RAG_LLM_INGEST_MAX_CONCURRENCY: "2", RAG_LLM_MAX_CONCURRENCY: "1" });
   const key = "http://lanes.test|embed-model";
   const ingestKey = buildModelCallGuardKey(key, MODEL_CALL_LANES.ingest);
-  const holders = [deferred(), deferred()];
+  const holders = [Promise.withResolvers(), Promise.withResolvers()];
   const ingest = [
     ...holders.map((holder) => call(ALICE, key, () => holder.promise, { lane: MODEL_CALL_LANES.ingest })),
     ...Array.from({ length: 5 }, () =>
@@ -363,7 +353,7 @@ test("without RAG_LLM_INGEST_MAX_CONCURRENCY the ingest lane shares the endpoint
   // embedding and a query embedding in flight at once.
   withEnv(t, { ...GUARD_ENV, RAG_LLM_CIRCUIT_FAILURE_THRESHOLD: "2", RAG_LLM_MAX_CONCURRENCY: "1" });
   const key = "http://shared-lane.test|embed-model";
-  const holder = deferred();
+  const holder = Promise.withResolvers();
   const order = [];
   const ingest = call(ALICE, key, () => holder.promise, { lane: MODEL_CALL_LANES.ingest });
 

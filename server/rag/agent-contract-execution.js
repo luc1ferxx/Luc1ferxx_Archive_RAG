@@ -8,6 +8,7 @@ import {
   evaluateContractTask,
 } from "./contract-task-plan.js";
 import { throwIfRequestCancelled } from "./request-deadline.js";
+import { stampChunkDocumentVersion } from "./vector-store.js";
 
 const temporary = error => error?.code === "ETIMEDOUT" || [429, 502, 503, 504].includes(error?.status);
 const missing = plan => plan.evidence.filter(row => row.status === "missing");
@@ -59,8 +60,12 @@ export const executeContractRead = async ({
       if (!result.ok) throw result.error;
       contexts.push(...(result.value.retrievedContexts ?? []).filter(c => docs.includes(c.docId)));
       bindContractEvidence(taskPlan, contexts, citations);
-      // As on every other citation: without the file path the preview opens no page.
-      for (const citation of citations) citation.filePath = documents.find(d => d.docId === citation.docId)?.publicFilePath ?? "";
+      // As on every other citation: without the file path the preview opens no page, and the
+      // path of a replaced document names its version, so it never opens a newer PDF.
+      for (const citation of citations) {
+        const document = documents.find(d => d.docId === citation.docId);
+        citation.filePath = stampChunkDocumentVersion(document, document?.version).publicFilePath ?? "";
+      }
     } catch (error) {
       await stepLifecycle?.failStep?.({ id, error });
       if (!temporary(error)) throw error;

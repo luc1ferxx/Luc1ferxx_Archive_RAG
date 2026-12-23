@@ -21,7 +21,7 @@ OPENAI_BASE_URL=http://127.0.0.1:11434/v1 OPENAI_API_KEY=ollama \
 OPENAI_EMBEDDING_MODEL=nomic-embed-text OPENAI_CHAT_MODEL=qwen2.5:7b \
 RAG_ANSWER_TEMPERATURE=0 RAG_ANSWER_MAX_TOKENS=600 \
 npm run eval:agent-papers -- --real --output /tmp/papers-real.json
-node --test test/agent-papers.test.mjs test/agent-dynamic-replan.test.mjs
+node --import ./test/keep-event-loop-alive.mjs --test test/agent-papers.test.mjs test/agent-dynamic-replan.test.mjs
 ```
 
 ## 读一条失败记录
@@ -39,7 +39,7 @@ node --test test/agent-papers.test.mjs test/agent-dynamic-replan.test.mjs
 
 ## 2026-12-12 本机诊断
 
-使用上文的本机模型和参数，在基于 `7ff50703` 的开发工作区运行第二版评分。这 27 次运行发生在修正图输入类型和增加暂停专用提示之前。每对论文重复使用九次，只统计观察次数。
+使用上文的本机模型和参数，在基于 `7ff50703` 的开发工作区运行第二版评分。本节的数字（包括下面的复测）都只是诊断：当时的代码没有对应的提交，报告文件也不在仓库里。这 27 次运行发生在修正图输入类型和增加暂停专用提示之前。每对论文重复使用九次，只统计观察次数。
 
 | 观察项目 | 结果 |
 | --- | ---: |

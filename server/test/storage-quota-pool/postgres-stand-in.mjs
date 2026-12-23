@@ -7,15 +7,6 @@
 // Transaction-scoped advisory locks are held until the transaction ends.
 export * from "../../rag/postgres.js";
 
-const deferred = () => {
-  let resolve;
-  const promise = new Promise((res) => {
-    resolve = res;
-  });
-
-  return { promise, resolve };
-};
-
 export const createFakePool = () => {
   const state = {
     advisoryLocks: new Map(),
@@ -36,7 +27,7 @@ export const createFakePool = () => {
       return;
     }
 
-    const turn = deferred();
+    const turn = Promise.withResolvers();
 
     state.waiting.push(turn.resolve);
     await turn.promise;
@@ -58,7 +49,7 @@ export const createFakePool = () => {
       const current = state.advisoryLocks.get(key);
 
       if (!current) {
-        const unlock = deferred();
+        const unlock = Promise.withResolvers();
 
         state.advisoryLocks.set(key, unlock);
         held.push(() => {

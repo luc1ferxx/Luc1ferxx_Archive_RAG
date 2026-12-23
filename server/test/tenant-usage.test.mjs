@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { withEnvironmentOverrides as withEnv } from "../evaluation/agent-eval-harness.js";
 import { recordLlmOpsMetric, LLMOPS_OPERATIONS } from "../rag/llmops-metrics.js";
 import { MODEL_GATEWAY_MIRROR_ANNOTATION } from "../rag/model-gateway/protocol.js";
 import {
@@ -26,24 +27,6 @@ import * as config from "../rag/config.js";
 
 const HOUR = 60 * 60 * 1000;
 const T0 = Date.UTC(2026, 9, 17, 10, 0, 0);
-
-const withEnv = async (values, run) => {
-  const saved = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
-
-  for (const [key, value] of Object.entries(values)) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
-
-  try {
-    return await run();
-  } finally {
-    for (const [key, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  }
-};
 
 // A ledger over a fake database: every statement and the context it ran in.
 const createRecordingLedger = ({ fail = () => false, ...options } = {}) => {

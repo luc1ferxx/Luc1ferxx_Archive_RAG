@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
+import { withEnvironmentOverrides as withEnv } from "../evaluation/agent-eval-harness.js";
 import {
   mergeRetrievedResults,
   tagResultsWithQuery,
@@ -47,32 +48,6 @@ const DOCUMENTS = [
   { id: "doc-1:1", pageContent: "Gamma renewal window is twelve months.", metadata: { docId: "doc-1", chunkIndex: 1, fileName: "alpha.pdf", pageNumber: 2 } },
   { id: "doc-2:0", pageContent: "Beta budget caps meals at forty dollars.", metadata: { docId: "doc-2", chunkIndex: 0, fileName: "beta.pdf", pageNumber: 1 } },
 ];
-
-const withEnv = async (overrides, callback) => {
-  const originalValues = new Map(
-    Object.keys(overrides).map((key) => [key, process.env[key]])
-  );
-
-  for (const [key, value] of Object.entries(overrides)) {
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
-
-  try {
-    return await callback();
-  } finally {
-    for (const [key, value] of originalValues.entries()) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
-  }
-};
 
 const resultKeys = (results) =>
   results.map((result) => `${result.document.metadata.docId}:${result.document.metadata.chunkIndex}`);
