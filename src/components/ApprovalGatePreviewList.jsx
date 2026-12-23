@@ -1,5 +1,5 @@
 import React from "react";
-import { formatStatusLabel } from "./workbenchFormatters";
+import { formatStatusLabel, formatStepLabel } from "./workbenchFormatters";
 
 const toArray = (value) => (Array.isArray(value) ? value : []);
 
@@ -56,7 +56,7 @@ const ApprovalGatePreviewList = ({ ariaLabel, gates = [], t }) => {
           >
             <div className="archive-approval-head">
               <strong>
-                {gate?.capabilityLabel ?? gate?.capabilityId ?? t("run.capability")}
+                {formatStepLabel({ label: gate?.capabilityLabel ?? gate?.capabilityId ?? t("run.capability") }, t)}
               </strong>
               <span>{formatStatusLabel(gate?.status, t)}</span>
             </div>

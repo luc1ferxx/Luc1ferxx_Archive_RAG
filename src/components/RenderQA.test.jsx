@@ -764,7 +764,8 @@ describe("RenderQA", () => {
 
     rerender(<RenderQA conversation={conversation} t={createTranslator("zh")} />);
 
-    expect(getStepRows().getByText("Web Search（能力调用）")).toBeInTheDocument();
+    expect(getStepRows().getByText("网页搜索")).toBeInTheDocument();
+    expect(getStepRows().getByText("网页搜索（能力调用）")).toBeInTheDocument();
     expect(getStepRows().getByText("已跳过")).toBeInTheDocument();
     expect(getStepRows().getByText("失败")).toBeInTheDocument();
   });

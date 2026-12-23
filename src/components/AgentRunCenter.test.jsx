@@ -186,6 +186,7 @@ describe("AgentRunCenter", () => {
             {
               approvalObjectHash: APPROVAL_OBJECT_HASH,
               capabilityId: "web.search",
+              capabilityLabel: "Web Search",
               id: "approval:web.search:1.0.0",
               status: "pending",
             },
@@ -208,6 +209,7 @@ describe("AgentRunCenter", () => {
     expect(screen.getByText("等待用户处理")).toBeInTheDocument();
     expect(screen.getByText("已完成")).toBeInTheDocument();
     expect(screen.getByText("待处理")).toBeInTheDocument();
+    expect(screen.getByText("网页搜索")).toBeInTheDocument();
   });
 
   test("forwards approval actions through the task action callback", () => {
@@ -441,18 +443,15 @@ describe("AgentRunCenter", () => {
     expect(summaries()).toEqual(["已在索引中", "已导入"]);
   });
 
-  test("tells a capability call trace step apart from the step that asked for it", () => {
+  test("a to-do keeps its user's title, also one that reads like a step's name", () => {
     render(
       <AgentRunCenter
-        tasks={[
-          { id: "web_search:primary", label: "Web Search", status: "skipped", type: "web_search" },
-          { id: "capability:web.search", label: "Web Search", status: "failed", type: "capability_call" },
-        ]}
+        t={createTranslator("zh")}
+        tasks={[{ id: "todo-1", label: "Research Plan", status: "pending", type: "agent_action" }]}
       />
     );
 
-    expect(screen.getByText("Web Search")).toBeInTheDocument();
-    expect(screen.getByText("Web Search (capability call)")).toBeInTheDocument();
+    expect(screen.getByText("Research Plan")).toBeInTheDocument();
   });
 });
 

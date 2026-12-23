@@ -121,7 +121,9 @@ const ApprovalGatePanel = ({ gates, isActionPending, onApprovalAction, t, turnIn
         return (
           <div key={gate.id ?? gate.capabilityId ?? gateIndex} className="archive-approval-item">
             <div className="archive-approval-head">
-              <strong>{gate.capabilityLabel ?? gate.capabilityId ?? t("run.capability")}</strong>
+              <strong>
+                {formatStepLabel({ label: gate.capabilityLabel ?? gate.capabilityId ?? t("run.capability") }, t)}
+              </strong>
               <span>{formatStatusLabel(gate.status, t)}</span>
             </div>
             {gate.reason ? (

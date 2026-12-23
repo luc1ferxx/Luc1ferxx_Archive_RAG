@@ -611,9 +611,13 @@ const App = () => {
             ? currentRunStatus
             : runStep?.status;
 
-        return status && status !== "paused" ? { ...step, status } : step;
+        // Named here: the Run Center prints a label as it is, since a task's
+        // is the title its user gave it.
+        const row = { ...step, label: formatStepLabel(step, t) };
+
+        return status && status !== "paused" ? { ...row, status } : row;
       }),
-    [currentRunStatus, currentRunSteps, currentTrace]
+    [currentRunStatus, currentRunSteps, currentTrace, t]
   );
   const hasActiveTaskLog = hasActiveTasks(taskLog);
   let visibleTasks = EMPTY_ARRAY;

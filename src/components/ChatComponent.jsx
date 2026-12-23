@@ -12,6 +12,7 @@ import SpeechRecognition, {
   useSpeechRecognition,
 } from "react-speech-recognition";
 import { streamChatAnswer } from "../archiveApi";
+import { formatStepLabel } from "./workbenchFormatters";
 
 const { Search } = Input;
 
@@ -187,7 +188,7 @@ const ChatComponent = (props) => {
         if (event === "trace_step") {
           setLiveProgress((current) => ({
             drafts: current?.drafts ?? [],
-            step: data?.step?.label ?? data?.step?.type ?? null,
+            step: data?.step ?? null,
           }));
         } else if (event === "answer_draft" && data?.draft?.text) {
           setLiveProgress((current) => ({
@@ -429,7 +430,7 @@ const ChatComponent = (props) => {
         <div className="archive-live-answer" aria-live="polite" data-testid="live-answer">
           {liveProgress.step ? (
             <div className="archive-live-answer-step">
-              {t("chat.liveStep", { step: liveProgress.step })}
+              {t("chat.liveStep", { step: formatStepLabel(liveProgress.step, t) })}
             </div>
           ) : null}
           {liveProgress.drafts.length > 0 ? (

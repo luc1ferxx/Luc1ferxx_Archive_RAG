@@ -87,7 +87,7 @@ describe("ChatComponent", () => {
       });
     });
 
-    renderChat({ t: createTranslator("en") });
+    const { rerender } = renderChat({ t: createTranslator("en") });
 
     const input = screen.getByRole("searchbox");
     await userEvent.type(input, "What is the renewal term?");
@@ -98,6 +98,9 @@ describe("ChatComponent", () => {
       emit({ event: "answer_draft", data: { draft: { index: 0, text: "Renews every 12 months. [Source 1]" } } });
     });
 
+    rerender(chat({ t: createTranslator("zh") }));
+    expect(screen.getByText("进行中：文档 RAG")).toBeInTheDocument();
+    rerender(chat({ t: createTranslator("en") }));
     expect(screen.getByText("Working: Document RAG")).toBeInTheDocument();
     expect(screen.getByText("Renews every 12 months. [Source 1]")).toBeInTheDocument();
     // Drafts are labelled as provisional.

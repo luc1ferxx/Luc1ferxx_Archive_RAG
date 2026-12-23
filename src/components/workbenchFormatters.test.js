@@ -6,7 +6,7 @@ import {
   isStepRetryAllowed,
   listStepReplaySafetyPolicies,
 } from "../../server/rag/agent-run-step-replay-safety.js";
-import { createTranslator } from "../archiveI18n";
+import { TRANSLATIONS, createTranslator } from "../archiveI18n";
 import {
   formatRecoveryActionLabel,
   formatStatusLabel,
@@ -132,7 +132,46 @@ describe("workbench formatters", () => {
     expect(formatStepLabel({ label: "Web Search", type: "web_search" }, en)).toBe("Web Search");
     expect(
       formatStepLabel({ label: "Web Search", type: "capability_call" }, createTranslator("zh"))
-    ).toBe("Web Search（能力调用）");
+    ).toBe("网页搜索（能力调用）");
     expect(formatStepLabel({ type: "self_check" }, en)).toBe("self_check");
+  });
+
+  // The goal steps as server/rag/agent-contract-execution.js adds them: their
+  // labels are Chinese (server/rag/contract-task-plan.js), every other English.
+  test("a step is named in the app's language, a contract goal like its node in the replay", () => {
+    const steps = [
+      { label: "Plan", type: "plan" },
+      { label: "Compare contract clauses", type: "contract_evidence" },
+      // The repair names the goal it repairs, and is no goal itself.
+      { detail: { goalId: "compare" }, label: "Evidence repair", type: "gap_analysis" },
+      { detail: { goalId: "compare", status: "completed" }, label: "逐项比较", type: "self_check" },
+      { detail: { goalId: "risk", status: "completed" }, label: "核对风险", type: "self_check" },
+      { label: "Some New Step", type: "some_new_step" },
+    ];
+    const names = (locale) => steps.map((step) => formatStepLabel(step, createTranslator(locale)));
+
+    expect(names("zh")).toEqual([
+      "计划",
+      "对比合同条款",
+      "补齐证据",
+      "对比文档",
+      "评估风险",
+      "Some New Step",
+    ]);
+    expect(names("en")).toEqual([
+      "Plan",
+      "Compare contract clauses",
+      "Evidence repair",
+      "Compare documents",
+      "Review risk",
+      "Some New Step",
+    ]);
+  });
+
+  test("an English step name is the server's own label", () => {
+    const names = Object.entries(TRANSLATIONS.en).filter(([key]) => key.startsWith("step."));
+
+    expect(names).not.toHaveLength(0);
+    expect(names.map(([key]) => key)).toEqual(names.map(([, name]) => `step.${name}`));
   });
 });
