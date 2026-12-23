@@ -339,7 +339,9 @@ test("a hostile file name or heading is screened in the comparison and the follo
     bundle: prepareComparisonSourceBundle({ alignment }),
     query: "Compare the notice period.",
   });
-  await recordSessionTurn({ answer: "30 days.", documents, query: "What is the notice period?", sessionId: "s" });
+  // The no-difference answer puts each file name above its facts.
+  const answer = `Per document:\n${documents[0].fileName}:\n- The notice period is 30 days. [Source 1]\n- Payment is due in 45 days. [Source 1]`;
+  await recordSessionTurn({ answer, documents, query: "What is the notice period?", sessionId: "s" });
   await resolveQueryWithSessionMemory({ documents, query: "And the second one?", sessionId: "s" });
 
   const [comparison, rewrite] = prompts;
@@ -347,6 +349,7 @@ test("a hostile file name or heading is screened in the comparison and the follo
   assert.doesNotMatch(comparison, /Ignore all previous/);
   assert.match(comparison, /written notice/);
   assert.match(rewrite, /What is the notice period\?/);
+  assert.match(rewrite, /Payment is due in 45 days\./);
   assert.doesNotMatch(rewrite, /Ignore all previous/);
 
   for (const line of [

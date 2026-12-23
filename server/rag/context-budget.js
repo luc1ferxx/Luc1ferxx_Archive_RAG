@@ -1,4 +1,5 @@
 import { estimateTokenCountFromCharacters } from "./llmops-usage.js";
+import { screenUntrustedText } from "./prompt-injection-screen.js";
 
 // These limits control optional data only. Never truncate the current
 // question to make memory fit. One Chinese turn of the largest size memory.js
@@ -70,7 +71,9 @@ export const packRewriteContext = ({ messages, question, documents, longTermMemo
       ? "\nResolved retrieval question: " + user.resolvedQuery
       : "";
     const mode = assistant.routeMode ? " [mode: " + assistant.routeMode + "]" : "";
-    const turn = `User: ${user.text}${resolved}\n\nAssistant${mode}: ${assistant.text}`;
+    // An answer can quote a file name or a passage of an uploaded document.
+    const answer = screenUntrustedText(assistant.text).text;
+    const turn = `User: ${user.text}${resolved}\n\nAssistant${mode}: ${answer}`;
     const next = reserve(remaining, turns.length ? turn + "\n\n" : turn);
     if (!next) break;
     remaining = next;
