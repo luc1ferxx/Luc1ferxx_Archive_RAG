@@ -11,7 +11,9 @@ name: Real Model Eval
 #     answer sample);
 #   - QASPER dev answers on a small sample (report only: a 7B model on a CPU
 #     runner answers about one question a minute), under the answer-side
-#     protocol: temperature 0 with the 1024-token answer limit.
+#     protocol: temperature 0 with the 1024-token answer limit;
+#   - the first 10 of those questions through the agent, under the same
+#     protocol (report only; it cannot fail the job).
 
 on:
   workflow_dispatch:
@@ -155,11 +157,25 @@ jobs:
           # runs (Ollama 0.34.4) but not in two runs here (0.40.3, CPU only):
           # the CI runs of 2026-11-10 differed on at least 9 of 15 answers
           # (docs/deployment.md), so a small change in this report cannot be
-          # read as an effect. Only this step: verify:quality above keeps the
-          # endpoint default.
+          # read as an effect. Only this step and the next: verify:quality
+          # above keeps the endpoint default.
           RAG_ANSWER_TEMPERATURE: "0"
           RAG_ANSWER_MAX_TOKENS: "1024"
         run: npm run eval:qasper-answers -- --corpus evaluation/generated/qasper-dev.json --cases "$QASPER_ANSWER_CASES"
+
+      - name: QASPER agent answers
+        if: env.QASPER_ANSWER_CASES != '0'
+        # Report only. The steps above have needed up to about an hour of the
+        # job's three, so a slow agent run ends at its own limit, not the job's.
+        continue-on-error: true
+        timeout-minutes: 90
+        env:
+          RAG_ANSWER_TEMPERATURE: "0"
+          RAG_ANSWER_MAX_TOKENS: "1024"
+          # The default ends a run's tool use after 5 minutes, which a few
+          # model calls can take on this CPU.
+          AGENT_RUN_MAX_DURATION_MS: "0"
+        run: npm run eval:qasper-answers -- --corpus evaluation/generated/qasper-dev.json --surface agent --cases 10
 
       - name: Upload real-model reports
         if: always()

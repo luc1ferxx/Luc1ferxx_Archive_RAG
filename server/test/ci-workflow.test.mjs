@@ -397,19 +397,36 @@ test("real model eval workflow runs a real local model with no API key and gates
   assert.match(content, /eval:qasper-retrieval -- .*--min-hit-at-all 0\.6/);
   assert.match(content, /if: always\(\)\s*\n\s*uses: actions\/upload-artifact@v7/);
 
-  // The answer sample runs under the answer-side protocol (temperature 0 with
-  // the output limit, docs/evaluation.md), set on its own step: the blocking
-  // steps before it keep the endpoint default.
+  // The answer samples, document RAG's and then the agent's, run under the
+  // answer-side protocol (temperature 0 with the output limit,
+  // docs/evaluation.md), set on their own steps: the blocking steps before
+  // them keep the endpoint default.
   const answerStepStart = content.indexOf("- name: QASPER answers");
-  const answerStepEnd = content.indexOf("- name: Upload real-model reports");
+  const agentStepStart = content.indexOf("- name: QASPER agent answers");
+  const uploadStepStart = content.indexOf("- name: Upload real-model reports");
 
-  assert.ok(answerStepStart > 0 && answerStepEnd > answerStepStart, "the answer step precedes the upload step");
+  assert.ok(
+    answerStepStart > 0 && agentStepStart > answerStepStart && uploadStepStart > agentStepStart,
+    "the answers, the agent's answers, then the upload"
+  );
 
-  const answerStep = content.slice(answerStepStart, answerStepEnd);
+  const answerStep = content.slice(answerStepStart, agentStepStart);
+  const agentStep = content.slice(agentStepStart, uploadStepStart);
 
-  assert.match(answerStep, /\n\s*env:\s*\n(?:\s*#[^\n]*\n)*\s*RAG_ANSWER_TEMPERATURE: "0"\s*\n\s*RAG_ANSWER_MAX_TOKENS: "1024"\s*\n/);
-  assert.match(answerStep, /npm run eval:qasper-answers/);
+  for (const step of [answerStep, agentStep]) {
+    assert.equal(step.match(/- name:/g).length, 1, "no other step among the answer samples");
+    assert.match(step, /\n\s*env:\s*\n(?:\s*#[^\n]*\n)*\s*RAG_ANSWER_TEMPERATURE: "0"\s*\n\s*RAG_ANSWER_MAX_TOKENS: "1024"\s*\n/);
+    assert.match(step, /npm run eval:qasper-answers/);
+  }
   assert.doesNotMatch(content.slice(0, answerStepStart), /RAG_ANSWER_TEMPERATURE|RAG_ANSWER_MAX_TOKENS/);
+
+  // The agent's sample only reports: it cannot fail the job, nor use up the
+  // time the upload needs. Its report has a name of its own
+  // (latest-qasper-answers-agent), which the upload's pattern takes.
+  assert.match(agentStep, /\n\s*continue-on-error: true\n\s*timeout-minutes: 90\n/);
+  assert.match(agentStep, /\n\s*run: npm run eval:qasper-answers -- --corpus evaluation\/generated\/qasper-dev\.json --surface agent --cases 10\n/);
+  assert.equal(content.match(/continue-on-error:/g).length, 1, "every other step still fails the job");
+  assert.match(content.slice(uploadStepStart), /\n\s*server\/evaluation\/results\/latest-qasper-answers\*\n/);
 
   // Right before the answer sample, under the same condition, a probe that the
   // endpoint honours the limit's field (evaluation/probe-output-limit.mjs):
@@ -434,7 +451,7 @@ test("real model eval workflow runs a real local model with no API key and gates
 
   assert.equal(probeStep.match(/- name:/g).length, 1, "no other step between the probe and the unload");
   assert.equal(unloadStep.match(/- name:/g).length, 1, "no other step between the unload and the answers");
-  for (const step of [probeStep, unloadStep, answerStep]) {
+  for (const step of [probeStep, unloadStep, answerStep, agentStep]) {
     assert.match(step, /\n\s*if: env\.QASPER_ANSWER_CASES != '0'\s*\n/);
   }
   assert.match(probeStep, /\n\s*run: npm run probe:output-limit\s*$/);
