@@ -50,7 +50,7 @@ STARTUP_HEALTH_STRICT=false
 | 变量 | 默认值 | 作用 |
 | --- | --- | --- |
 | `VITE_DOMAIN` | `http://localhost:5001` | 后端 API 地址。 |
-| `VITE_API_AUTH_TOKEN` | 空 | 启用 API auth 时，前端通过 `x-api-key` 发送的 token。有 OIDC 会话时不再发送，改发 `Authorization: Bearer`。 |
+| `VITE_API_AUTH_TOKEN` | 空 | 启用 API auth 时，前端通过 `x-api-key` 发送的 token。它在构建时写进前端包，能打开页面的人都能读到它、用它的身份调用 API，所以只适合单个可信用户。有 OIDC 会话时不再发送，改发 `Authorization: Bearer`。 |
 | `VITE_OIDC_ISSUER` | 空 | OIDC issuer。在 `GET /auth/config` 不存在或不可达时，或该端点返回 `mode: "oidc"` 却没给出这一项时作为回退；该端点返回 `mode: "token"` 或 `"disabled"` 时不启用 OIDC。 |
 | `VITE_OIDC_CLIENT_ID` | 空 | SPA 的 public client id（同上，只作回退）。 |
 | `VITE_OIDC_SCOPES` | `openid profile email` | 登录 scope；总会补上 `openid`。 |
@@ -360,6 +360,7 @@ pgvector 稀疏检索最多使用查询里前 64 个不同的词。
 
 - 浏览器发来的改数据请求（带 `Origin` 或 `Sec-Fetch-Site` 头，方法不是 GET、HEAD、OPTIONS）：带 `Origin` 时，它必须与 API 同源或在 `ALLOWED_ORIGINS` 里，`null` 来源一律拒绝；不带 `Origin` 而 `Sec-Fetch-Site` 是 `cross-site` 时也拒绝。拒绝返回 403 `CROSS_SITE_REQUEST_REFUSED`。浏览器对 GET、HEAD 以外的请求都带 `Origin`，所以用户在同一个浏览器里打开的其他网页不能借本机服务清空文档、上传文件或发起提问；提问只有 POST（`/chat`、`/chat/stream`）。curl、脚本、MCP、层间调用和探针不带这两个头，不受这条影响。
 - 鉴权关闭时（本地默认），每个请求的 `Host` 都必须是本机名（`localhost`、`127.0.0.1`、`[::1]`）、IP 地址或 `ALLOWED_ORIGINS` 里某个来源的主机名，否则返回 403 `HOST_NOT_ALLOWED`，用来挡 DNS rebinding：重新解析到 127.0.0.1 的攻击页面只能用它自己的域名，它的同源 GET 不带 `Origin`，浏览器对非本机的 http 地址也不发 `Sec-Fetch-*` 头，所以这条检查不分是不是浏览器。要用别的域名访问（局域网主机名、反向代理的域名），开启鉴权（见 [deployment.md](deployment.md) 的“有意在局域网开放”）。
+- 鉴权开启时不检查 `Host`。重新解析过来的页面读不到真实来源保存的凭据，调用 API 只会得到 401。例外是后端同时托管前端（`FRONTEND_BUILD_DIRECTORY`）、构建时又设了 `VITE_API_AUTH_TOKEN`：静态文件不用鉴权，这个页面可以下载前端包、取出 token，再读写数据；下一条的同源判断也拦不住它，因为它的 `Origin` 和 `Host` 相同。
 - 同源判断比较 `Origin` 的主机和请求的 `Host`；设了 `TRUST_PROXY` 时用反向代理传来的 `X-Forwarded-Host`。放在反向代理后面时，把对外地址（例如 `https://archive.example.com`）写进 `ALLOWED_ORIGINS`：nginx 默认把 `Host` 改成上游地址，不写进去，页面发出的每个写请求都会得到 403 `CROSS_SITE_REQUEST_REFUSED`。
 
 `GET /health` 和 `/ready` 不鉴权、也在限流之前，所以同时到达的请求合并成一次检查，结果再复用 1 秒，高频探测不会占满数据库连接。

@@ -194,9 +194,11 @@ const refuse = (res, code, error) => {
  *   host a request names must be loopback, an IP address or an ALLOWED_ORIGINS
  *   hostname, else 403 HOST_NOT_ALLOWED. Every request, not only one with a
  *   browser header: a rebinding page's same-origin GET carries none. With auth
- *   on, a rebinding page holds no credential (tokens travel in headers the
- *   page cannot read from the real origin), and docs/deployment.md requires
- *   auth before the server answers to other names.
+ *   on no host is checked, so the server can answer to other names
+ *   (docs/deployment.md): a rebinding page then gets the static frontend but no
+ *   credential the real origin holds, so the API answers it 401. The exception
+ *   is a token compiled into that frontend (VITE_API_AUTH_TOKEN): the page can
+ *   read it there and use it, writes included.
  * - a browser request (Origin or Sec-Fetch-Site present; Node's fetch sends
  *   Sec-Fetch-Mode, so that one is no sign of a browser) that changes data
  *   must come from the request's own origin or an allowed one (never "null");
