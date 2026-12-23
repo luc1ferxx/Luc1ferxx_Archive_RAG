@@ -91,7 +91,10 @@ const stripActionCommand = (question, capabilityId) => {
   const normalizedQuestion = normalizeText(question);
 
   if (capabilityId === CAPABILITY_IDS.taskCreate) {
-    return normalizedQuestion.match(ACTION_TASK_PATTERN)?.[1] ?? normalizedQuestion;
+    const text = normalizedQuestion.match(ACTION_TASK_PATTERN)?.[1];
+
+    // "When the build finishes, create a task." leaves only the full stop.
+    return /[\p{L}\p{N}]/u.test(text ?? "") ? text : normalizedQuestion;
   }
 
   return normalizedQuestion;

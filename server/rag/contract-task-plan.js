@@ -90,7 +90,7 @@ const partBoundary = new RegExp(`[,，。；;](?!\\s*${confirmation}$)|\\band\\b
 // about. The `ask` patterns cannot do this: they leave pieces of names behind.
 // shortcut: a whitelist, so a plain request with a word outside it gets the question; add the word when a normal phrasing is refused.
 const clauseNames = /(?:解约|终止)?通知期限?|termination notice(?: periods?)?|notice periods?|责任上限|赔偿上限|limitation of liability|liability (?:caps?|limits?)|付款条[件款]|付款期限?|账期|payment (?:terms?|periods?|deadlines?)/gi;
-const requestWords = /帮我|请|先|再|然后|最后|并|分别|看看|看一下|一下|比较|对比|对照|核对|审阅|审查|检查|这?两份|这?两家|供应商|合同|协议|的|中|和|与|及|找出|列出|说明|给出|指出|其中|风险|\b(?:compare|the|these|two|both|contracts?|agreements?|vendors?|of|in|for|across|between|review|assess|list|flag|risks?|then|please)\b|['’]s?|[\s、]/gi;
+const requestWords = /帮我|请|先|再|然后|最后|并|分别|看看|看一下|一下|比较|对比|对照|核对|审阅|审查|检查|这?两份|这?两家|供应商|合同|协议|的|中|和|与|及|找出|列出|说明|给出|指出|其中|风险|\b(?:compare|the|these|two|both|contracts?|agreements?|vendors?|of|in|for|across|between|review|assess|list|flag|risks?|then|please|check)\b|双方|两边|之间|['’]s?|[\s、]/gi;
 
 const conditionFor = question => {
   const parts = question.split(conditionalMarker);
@@ -114,22 +114,26 @@ export const detectContractTask = ({ question, signals, docIds }) => {
   const compare = signals.wantsCompareDocuments || /比较|对比|对照|相差|两份|两家|compare/i.test(question);
   const risk = signals.wantsRiskReview || /\brisks?\b|有(?:什么|哪些)坑/i.test(question);
   const unsupported = otherClause.test(question);
+  const parts = question.trim().replace(/[。.!！]$/, "").split(partBoundary);
+  const directAction = parts.pop();
   // "if", "more", "两个" are everyday words: a to-do that names no clause and
   // no contract is an ordinary to-do, whatever else it says. Whole words only:
-  // "contractor" and "disagreement" name no contract.
-  if (write && !fields.length && !/合同|协议|\b(?:contract|agreement)s?\b/i.test(question)) return null;
+  // "contractor" and "disagreement" name no contract. "If the two MSAs differ,
+  // create a to-do" beside two documents is asked about: nothing here checks it.
+  if (write && !fields.length && !/合同|协议|\b(?:contract|agreement)s?\b/i.test(question) &&
+      !(conditional && docIds.length === 2 && supportedAction(directAction))) return null;
   if (!write) {
     // Keep open-ended comparisons on the usual Skill path. This reader is
     // only for two-document, unit-bearing clause requests.
     if (docIds.length !== 2 || !compare || !fields.length || unsupported ||
         signals.wantsWeb || signals.wantsTimeline || signals.wantsAction || signals.wantsArxivImport ||
         /(?:不用|不要|无需)|\b(?:without|not)\b/i.test(question)) return null;
-  } else if (!conditional && !compare) {
+  } else if (!conditional && !compare &&
+      // "Check the notice periods across both vendors and create a to-do" compares without the word.
+      !(fields.length && docIds.length === 2 && /双方|两边|之间|\b(?:both|across|between)\b/i.test(question))) {
     return null;
   }
   const condition = write && conditional ? conditionFor(question) : null;
-  const parts = question.trim().replace(/[。.!！]$/, "").split(partBoundary);
-  const directAction = parts.pop();
   const unknown = parts.join(" ").replace(clauseNames, "").replace(requestWords, "");
   const ambiguous = write && (!fields.length || negated.test(question) || unsupported ||
     (conditional ? !condition : !(supportedAction(directAction) && !unknown)));
