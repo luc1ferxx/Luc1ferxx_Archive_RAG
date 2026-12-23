@@ -518,7 +518,11 @@ const shouldRewriteQuestion = ({ query, session }) => {
     return true;
   }
 
-  return tokenize(query).length <= 5;
+  // The tokenizer gives one token per Han character; two of them are a word.
+  const tokens = tokenize(query);
+  const hanCount = tokens.filter((token) => /\p{Script=Han}/u.test(token)).length;
+
+  return tokens.length - hanCount / 2 <= 5;
 };
 
 // The reply of a question rewrite (this one and rag/query-translation.js), or
