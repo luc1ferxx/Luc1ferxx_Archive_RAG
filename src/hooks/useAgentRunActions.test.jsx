@@ -447,13 +447,39 @@ describe("useAgentRunActions after a Capability ran", () => {
     }
   );
 
-  it("shows any other approved answer (a web search) with the evidence it came with", async () => {
+  it("shows any other approved answer (an arXiv import) with the evidence it came with", async () => {
     const { result } = await run("approval", {
       response: THIN_EVIDENCE,
       turnAnswer: READ_ANSWER,
     });
 
     expect(result.current.session.currentTurn.answer).toMatchObject(THIN_EVIDENCE);
+  });
+
+  const WEB = { agentMode: "web", ragSources: [], ragEvidenceSummary: null };
+  WEB.agentAnswer = WEB.mcpAnswer = WEB.ragAnswer = "Net 30 is usual.";
+
+  it.each(Object.keys(RUN_ACTIONS))(
+    "keeps the document answer and its sources beside the web answer after the %s",
+    async (action) => {
+      const read = { agentAnswer: "Approve Web Search?", ragAnswer: "45 days. [Source 1]", ragSources: QUOTED };
+      const { result, setSelectedSource } = await run(action, { response: WEB, turnAnswer: read });
+
+      expect(result.current.session.currentTurn.answer).toMatchObject({
+        agentAnswer: WEB.agentAnswer,
+        mcpAnswer: WEB.mcpAnswer,
+        ragAnswer: read.ragAnswer,
+        ragSources: QUOTED,
+      });
+      expect(setSelectedSource).toHaveBeenLastCalledWith(QUOTED[0]);
+    }
+  );
+
+  it("fills the document card with the web answer when no document was read", async () => {
+    const waiting = { agentAnswer: "Approve Web Search?", ragAnswer: "Approve Web Search?", ragSources: [] };
+    const { result } = await run("approval", { response: WEB, turnAnswer: waiting });
+
+    expect(result.current.session.currentTurn.answer).toMatchObject(WEB);
   });
 });
 
@@ -524,6 +550,26 @@ describe("useAgentRunActions after a decision fails", () => {
     expect(result.current.session.conversation[0].answer.agentAnswer).toBe(
       "app.approvalNotCompletedAnswer"
     );
+  });
+
+  it("shows the finished run's answer when only the reply to the approval was lost", async () => {
+    requestAgentRunActionMock.mockRejectedValue({
+      response: { data: { error: "Agent run is not waiting for user input." }, status: 409 },
+    });
+    fetchAgentRunMock.mockResolvedValue({
+      approvalGates: [{ ...PENDING_GATE, status: "approved" }],
+      result: { answer: "Net 30 is usual." },
+      runId: "run-1",
+      status: "completed",
+      steps: [],
+    });
+    const { result } = renderWithPendingGate();
+
+    await act(() =>
+      result.current.actions.handleAgentApprovalAction({ action: "approve", gate: PENDING_GATE, turnIndex: 0 })
+    );
+
+    expect(result.current.session.currentTurn.answer.agentAnswer).toBe("Net 30 is usual.");
   });
 
   it("keeps a contract task's comparison beside the reason its to-do failed", async () => {

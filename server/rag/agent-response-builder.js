@@ -140,7 +140,7 @@ export const buildClarificationResponse = ({
       ragEvidenceSummary: hasRagResult
         ? ragValue.evidenceSummary ?? null
         : null,
-      mcpAnswer: "Web search not used: clarification needed.",
+      mcpAnswer: "Web search not used.",
       approvalGates: clarification.detail?.approvalGates ?? [],
       clarification: {
         needed: true,

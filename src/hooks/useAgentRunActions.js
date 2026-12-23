@@ -45,6 +45,15 @@ const buildAgentRunActionAnswer = (currentAnswer = {}, result = {}) => {
     });
   }
 
+  // A web search answers beside the documents: their card keeps what it says.
+  // While it only repeats the agent card, it holds no answer of its own.
+  if (nextAnswer.agentMode === "web" && currentAnswer.ragAnswer !== currentAnswer.agentAnswer) {
+    Object.assign(
+      nextAnswer,
+      Object.fromEntries(Object.entries(currentAnswer).filter(([key]) => key.startsWith("rag")))
+    );
+  }
+
   // A decision may return only the run. Both projections must then replace
   // the plan that was waiting for approval on the original turn, and so must
   // the answer, which is the plan's goals in every state: the comparison
@@ -166,12 +175,15 @@ export const useAgentRunActions = ({
             : {
                 ...replaceAnswer(
                   answer,
-                  [
-                    run.result?.agentTaskPlan && answer.agentAnswer,
-                    t("app.approvalNotCompletedAnswer", { reason: backendMessage }),
-                  ]
-                    .filter(Boolean)
-                    .join("\n")
+                  // The first request went through and only its reply was lost:
+                  // the run holds the answer.
+                  (run.status === "completed" && !run.result?.approvalDenied && run.result?.answer) ||
+                    [
+                      run.result?.agentTaskPlan && answer.agentAnswer,
+                      t("app.approvalNotCompletedAnswer", { reason: backendMessage }),
+                    ]
+                      .filter(Boolean)
+                      .join("\n")
                 ),
                 clarification: { ...(answer.clarification ?? {}), needed: false },
               }

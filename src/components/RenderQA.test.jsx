@@ -826,7 +826,7 @@ describe("RenderQA", () => {
               },
               ragAnswer: "Approve Web Search?",
               ragSources: [],
-              mcpAnswer: "Web search not used: clarification needed.",
+              mcpAnswer: "Web search not used.",
             },
           },
         ]}

@@ -2770,7 +2770,7 @@ test("chat endpoint agent gates web fallback when document evidence is insuffici
       question: "What is the latest launch date?",
     });
     assert.equal(body.ragAbstained, true);
-    assert.equal(body.mcpAnswer, "Web search not used: clarification needed.");
+    assert.equal(body.mcpAnswer, "Web search not used.");
     assert.deepEqual(
       body.agentTrace.map((step) => step.type),
       [

@@ -1201,7 +1201,7 @@
           "mcp": null,
           "rag": null
         },
-        "mcpAnswer": "Web search not used: clarification needed.",
+        "mcpAnswer": "Web search not used.",
         "ragAbstainReason": null,
         "ragAbstained": true,
         "ragAnswer": "The documents do not say.",
