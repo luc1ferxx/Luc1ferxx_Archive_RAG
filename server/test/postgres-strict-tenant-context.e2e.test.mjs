@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import pg from "pg";
 
 import { buildTextPdf } from "../evaluation/load-bench-pdf.mjs";
-import { buildFakeChatAnswer, hashEmbedding } from "../evaluation/run-api-load-bench.mjs";
+import { buildFakeChatAnswer, hashEmbedding } from "../demo/fake-model.js";
 
 // POSTGRES_TENANT_CONTEXT=strict on a real monolith: `node server.js` against
 // a real PostgreSQL with pgvector, API auth on with two tenant tokens, a fake

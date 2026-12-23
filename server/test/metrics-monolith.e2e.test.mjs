@@ -9,7 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { buildTextPdf } from "../evaluation/load-bench-pdf.mjs";
-import { buildFakeChatAnswer, hashEmbedding } from "../evaluation/run-api-load-bench.mjs";
+import { buildFakeChatAnswer, hashEmbedding } from "../demo/fake-model.js";
 import { checkHistogram, parseExposition, sampleValue } from "./metrics-exposition.mjs";
 
 // One monolith (`node server.js`, ARCHIVE_RAG_ROLE unset) with

@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { startDevOidcProvider } from "../dev-oidc-provider.mjs";
 import { buildTextPdf } from "../evaluation/load-bench-pdf.mjs";
-import { buildFakeChatAnswer, hashEmbedding } from "../evaluation/run-api-load-bench.mjs";
+import { buildFakeChatAnswer, hashEmbedding } from "../demo/fake-model.js";
 
 // OIDC + RBAC end to end, without a browser: the dev IdP (in this process, on
 // port 0), the real server as a child process (API_AUTH_ENABLED, OIDC on,

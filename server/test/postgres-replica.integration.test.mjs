@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import pg from "pg";
 
 import { buildTextPdf } from "../evaluation/load-bench-pdf.mjs";
-import { buildFakeChatAnswer, hashEmbedding } from "../evaluation/run-api-load-bench.mjs";
+import { buildFakeChatAnswer, hashEmbedding } from "../demo/fake-model.js";
 
 // Read replicas against real streaming replication: a primary and a hot
 // standby fed by it (scripts/run-pgvector-replica-integration.sh provisions

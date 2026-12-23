@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import test from "node:test";
+import { buildFakeChatAnswer, hashEmbedding } from "../demo/fake-model.js";
 import {
   BALANCE_MODES,
   DEFAULT_INGEST_EMBEDDING_LATENCY_MS,
@@ -32,7 +33,6 @@ import {
   summarizeIngestRepeats,
   summarizeUploadSplit,
   buildDocumentsEndpointNote,
-  buildFakeChatAnswer,
   buildIngestNotes,
   buildMethodNotes,
   DATABASE_STATISTICS_NOTE,
@@ -53,7 +53,6 @@ import {
   eventLoopExcessDelayMs,
   formatCpuTopology,
   formatLoadTestMarkdown,
-  hashEmbedding,
   hashWorktreeState,
   idleRatesFromStats,
   jobTimingsMs,
