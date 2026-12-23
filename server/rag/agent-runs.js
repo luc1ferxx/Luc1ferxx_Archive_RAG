@@ -502,9 +502,15 @@ export const createInMemoryAgentRunStore = ({
   const owns = (current, lease) =>
     Boolean(lease?.owner && current?.owner === lease.owner &&
       current.epoch === lease.epoch && current.expiresAt > leaseClock());
-  const assertLease = (key, lease) => {
+  // The rule of leasePredicate (postgres-agent-run-store.js), on the status
+  // the run had before the write.
+  const assertLease = (key, lease, status = runs.get(key)?.status) => {
     const current = leases.get(key);
-    if ((lease || current?.owner) && !owns(current, lease)) throw leaseLost();
+    const allowed = lease
+      ? owns(current, lease)
+      : !current?.owner ||
+        (current.expiresAt <= leaseClock() && TERMINAL_AGENT_RUN_STATUSES.has(status));
+    if (!allowed) throw leaseLost();
   };
   const eventsByRunKey = new Map();
   const approvalSnapshotsByRunKey = new Map();
@@ -967,6 +973,7 @@ export const createInMemoryAgentRunStore = ({
           lease,
           event,
           runId,
+          statusBefore: previousRun?.status,
         });
         const storedEvent =
           eventResult && typeof eventResult.then === "function"
@@ -1003,7 +1010,7 @@ export const createInMemoryAgentRunStore = ({
       }
     },
 
-    appendEvent({ accessScope = {}, event, lease = null, runId } = {}) {
+    appendEvent({ accessScope = {}, event, lease = null, runId, statusBefore } = {}) {
       const existingRun = this.get({
         accessScope,
         runId,
@@ -1017,7 +1024,7 @@ export const createInMemoryAgentRunStore = ({
         accessScope,
         runId,
       });
-      assertLease(runKey, lease);
+      assertLease(runKey, lease, statusBefore);
       const events = getRunEvents(runKey);
       const timestamp = now();
       const storedEvent = normalizeAgentRunEvent({
@@ -1534,10 +1541,9 @@ const readRunFromCursor = ({ accessScope, runCursor, runId } = {}) =>
 
 export const createAgentRunService = ({
   agentRunStore = createInMemoryAgentRunStore(),
-  executionLeases = false,
   leaseTtlMs,
 } = {}) => {
-  const leases = executionLeases
+  const leases = typeof agentRunStore.acquireLease === "function"
     ? createAgentRunLeaseScope({ store: agentRunStore, ttlMs: leaseTtlMs })
     : null;
   // Decide a mutation against one stored run snapshot. Returns null when the

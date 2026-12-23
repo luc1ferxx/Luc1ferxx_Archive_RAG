@@ -38,9 +38,8 @@ export const createAgentRunLeaseScope = ({ store, ttlMs = RUN_LEASE_TTL_MS }) =>
       try {
         if (!await store.renewLease({ ...target, lease })) state.lost = true;
       } catch {
-        // A lost acknowledgement is uncertain. Stop writing, and let expiry
-        // (not an unconditional release) decide when takeover is safe.
-        state.lost = true;
+        // A renewal that throws is no proof of loss: the next tick retries.
+        // The store refuses a write whose lease has expired or changed owner.
       }
       if (!state.closed && !state.lost) schedule();
     };
@@ -96,11 +95,15 @@ export const createAgentRunLeaseScope = ({ store, ttlMs = RUN_LEASE_TTL_MS }) =>
         clearTimeout(state.timer);
         await state.renewal;
         if (state.lease && !state.lost) {
-          // An exception before failRun could settle the run must leave its
-          // row discoverable by the next expiry sweep.
-          state.lost = !await store.releaseLease({
-            ...state.target, lease: state.lease, keepIfRunning: !succeeded,
-          });
+          try {
+            // An exception before failRun could settle the run must leave its
+            // row discoverable by the next expiry sweep.
+            state.lost = !await store.releaseLease({
+              ...state.target, lease: state.lease, keepIfRunning: !succeeded,
+            });
+          } catch {
+            // The result or error of the work stands; the lease expires.
+          }
         }
         if (succeeded && state.lost) throw leaseLost();
       }
@@ -108,7 +111,7 @@ export const createAgentRunLeaseScope = ({ store, ttlMs = RUN_LEASE_TTL_MS }) =>
   };
 };
 
-// Injected services and isolated CAS tests can still run without a lease
-// manager. Both built-in stores enforce outstanding tokens on every write.
+// An injected service, or one over a store without leases, runs the work
+// directly. Both built-in stores enforce outstanding tokens on every write.
 export const withAgentRunLease = (service, options, work) =>
   service?.withRunLease ? service.withRunLease(options, work) : work();

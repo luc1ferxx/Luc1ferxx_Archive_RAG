@@ -620,7 +620,8 @@ const createHarness = async ({ effects = SKILL_EFFECTS.readOnly, seedRun = true 
     createSkill({ calls, id: "risk_review" }),
   ];
   const registry = createSkillRegistry(skills);
-  const store = createInMemoryAgentRunStore();
+  let leaseTime = 0;
+  const store = createInMemoryAgentRunStore({ leaseClock: () => leaseTime });
   const agentRunService = createAgentRunService({ agentRunStore: store });
   if (seedRun) {
     await agentRunService.createRun({
@@ -685,7 +686,13 @@ const createHarness = async ({ effects = SKILL_EFFECTS.readOnly, seedRun = true 
     });
   };
 
-  return { agentRunService, calls, registry, runStage, skills, store };
+  // Another worker gets a run only once the first worker's lease has expired.
+  const takeOver = (work) => {
+    leaseTime += 31_000;
+    return agentRunService.withRunLease({ accessScope, runId }, work);
+  };
+
+  return { agentRunService, calls, registry, runStage, skills, store, takeOver };
 };
 
 const runFullGraph = (harness) => runAgentRag({
@@ -1476,11 +1483,13 @@ test("full agent request loses a claim-before-step race without failing the reco
     accessScope,
     runId,
   });
-  const claim = await harness.agentRunService.claimExecutionGraphResume({
-    accessScope,
-    checkpointDigest: loaded.checkpoint.digest,
-    runId,
-  });
+  const claim = await harness.takeOver(() =>
+    harness.agentRunService.claimExecutionGraphResume({
+      accessScope,
+      checkpointDigest: loaded.checkpoint.digest,
+      runId,
+    })
+  );
   assert.equal(claim.claimed, true);
   await assert.rejects(
     harness.agentRunService.completeRun({ accessScope, runId }),
@@ -1492,8 +1501,9 @@ test("full agent request loses a claim-before-step race without failing the reco
   );
 
   releaseOriginal.resolve();
+  // The store refuses its lease before the graph's own fence is asked.
   await assert.rejects(original, {
-    code: "AGENT_GRAPH_EXECUTION_FENCED",
+    code: "AGENT_RUN_LEASE_LOST",
     status: 409,
   });
   const pending = await harness.agentRunService.getRun({ accessScope, runId });
@@ -1542,15 +1552,17 @@ test("claim racing final checkpoint save fences the old request and reuses settl
     });
     assert.equal(loaded.checkpoint.phase, "running");
     assert.deepEqual(loaded.steps.map((step) => step.status), ["completed", "completed"]);
-    const claim = await harness.agentRunService.claimExecutionGraphResume({
-      accessScope,
-      checkpointDigest: loaded.checkpoint.digest,
-      runId,
-    });
+    const claim = await harness.takeOver(() =>
+      harness.agentRunService.claimExecutionGraphResume({
+        accessScope,
+        checkpointDigest: loaded.checkpoint.digest,
+        runId,
+      })
+    );
     assert.equal(claim.claimed, true);
 
     releaseSave.resolve();
-    await assert.rejects(original, { code: "AGENT_GRAPH_EXECUTION_FENCED" });
+    await assert.rejects(original, { code: "AGENT_RUN_LEASE_LOST" });
     const pending = await harness.agentRunService.getRun({ accessScope, runId });
     assert.equal(pending.status, "running");
     assert.equal(pending.events.some((event) => event.type === "run_failed"), false);

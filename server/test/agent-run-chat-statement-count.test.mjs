@@ -122,9 +122,12 @@ test("one /chat writes its run without reading it back", async () => {
 
   assert.equal(response.status, 200);
   assert.equal(response.body.agentRunStatus, AGENT_RUN_STATUSES.completed);
+  // The run's lease goes in with createWithEvent, so there is no acquireLease;
+  // a renewal is due only after ten seconds.
   assert.deepEqual(counts, {
     appendEvent: 2,
     createWithEvent: 1,
+    releaseLease: 1,
     updateWithEvent: 3,
   });
 
@@ -238,6 +241,17 @@ const createCountingPostgresQuery = () => {
       return { rows: [withRunEvents(row, key)] };
     }
 
+    if (queryText.includes("SET lease_")) {
+      statements.push(
+        queryText.includes("lease_epoch = lease_epoch + 1")
+          ? "acquire_lease"
+          : queryText.includes("lease_owner = NULL")
+            ? "release_lease"
+            : "renew_lease"
+      );
+      return { rows: runs.has(key) ? [{ lease_epoch: 2 }] : [] };
+    }
+
     if (queryText.trimStart().startsWith("UPDATE rag_agent_runs_count")) {
       // The event-less CAS (agentRunStore.update): the LangGraph
       // checkpointer's writes are the only ones on the /chat path.
@@ -312,7 +326,7 @@ const countStatements = (statements) =>
     {}
   );
 
-test("one /chat on the PostgreSQL run store sends six statements and no run or event read", async () => {
+test("one /chat on the PostgreSQL run store sends seven statements and no run or event read", async () => {
   const { agentRunService, agentRunStore, database } =
     createCountingPostgresService();
   const response = await runOneChat(agentRunService);
@@ -322,6 +336,7 @@ test("one /chat on the PostgreSQL run store sends six statements and no run or e
     append_event: 2,
     cas_update_with_event: 3,
     insert_run_with_event: 1,
+    release_lease: 1,
   });
 
   const run = await agentRunStore.get({
@@ -615,7 +630,9 @@ test("a PostgreSQL CAS on a caller-supplied base run rejects a stale revision wi
 // The real server also runs one `SELECT ... FOR NO KEY UPDATE` row lock
 // inside each event-carrying CAS pipeline (9 on both runtimes, none for the
 // plain UPDATE), which the stand-in folds into the CAS. Re-measure before
-// changing a pinned count.
+// changing a pinned count. Both checks are older than the execution leases:
+// the lease release at the end of a request (with a row lock of its own) is
+// counted here only, not yet with pg_stat_statements.
 
 const CONTRACT_DOC_ID = "contract-1";
 const CONTRACT_QUESTION = "Review this contract for risks and key terms.";
@@ -690,7 +707,8 @@ const runOneGuardedGraphChat = (agentRunService) =>
 // before phase 6 deleted it (test/fixtures/graph-goldens/agent-run-chat-
 // statement-count/, see test/langgraph-support/graph-goldens.mjs). It is
 // compared with its own LangGraph additions taken off: its store calls
-// minus the run read and the seven event-less CAS, its revision minus those
+// minus the run read and the seven event-less CAS (and minus the lease
+// release: the golden is older than the leases), its revision minus those
 // seven writes, and the rest unchanged: the committed run (events, steps,
 // result without the private thread record) and the /chat response are the
 // native ones. Masked: UUIDs, ISO timestamps, the wall-clock measurements
@@ -812,7 +830,7 @@ test("one guarded custom-Skill /chat on LangGraph adds one run read and seven ev
   assertMatchesNativeGolden(
     "guarded-custom-skill-chat-in-memory",
     { calls: counts, response, revision: run.revision, run },
-    LANGGRAPH_STORE_CALLS
+    { ...LANGGRAPH_STORE_CALLS, releaseLease: 1 }
   );
 
   // The native counts + the thread load at invoke (get) and LangGraph's four
@@ -824,6 +842,7 @@ test("one guarded custom-Skill /chat on LangGraph adds one run read and seven ev
     appendEvent: 3,
     createWithEvent: 1,
     get: 2,
+    releaseLease: 1,
     update: 7,
     updateWithEvent: 9,
   });
@@ -887,7 +906,7 @@ test("one guarded custom-Skill /chat on the PostgreSQL run store: LangGraph adds
   assertMatchesNativeGolden(
     "guarded-custom-skill-chat-postgres",
     { calls: statements, response, revision: run.revision, run },
-    LANGGRAPH_POSTGRES_STATEMENTS
+    { ...LANGGRAPH_POSTGRES_STATEMENTS, release_lease: 1 }
   );
 
   assert.deepEqual(statements, {
@@ -897,6 +916,7 @@ test("one guarded custom-Skill /chat on the PostgreSQL run store: LangGraph adds
     insert_run_with_event: 1,
     read_events: 2,
     read_run: 2,
+    release_lease: 1,
   });
 });
 

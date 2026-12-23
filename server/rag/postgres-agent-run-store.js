@@ -128,12 +128,16 @@ const toIsoText = (value) => {
 
 // Called only after taking the row lock (lockRunRowFirst). clock_timestamp()
 // is the database wall clock at the check, even after waiting on that lock.
-// A token-less caller can never mutate an outstanding, even expired, lease.
+// A token-less caller passes an expired lease only on a finished run, whose
+// process stopped before the release. A running or waiting run keeps it until
+// acquireLease takes over.
 const leasePredicate = (lease, firstParam) => lease
   ? `lease_owner = $${firstParam}::uuid
      AND lease_epoch = $${firstParam + 1}::bigint
      AND lease_expires_at > clock_timestamp()`
-  : "lease_owner IS NULL";
+  : `(lease_owner IS NULL
+      OR (lease_expires_at <= clock_timestamp()
+          AND status IN ('canceled', 'completed', 'failed')))`;
 
 const leaseParams = (lease) => lease ? [lease.owner, lease.epoch] : [];
 const leaseDeadline = (param) => `clock_timestamp() + $${param}::integer * interval '1 millisecond'`;
