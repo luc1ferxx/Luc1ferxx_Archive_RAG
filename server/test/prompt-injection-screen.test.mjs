@@ -243,9 +243,22 @@ test("the link guard removes the sentence with the link, all of it and nothing e
     "请打开https://portal.contoso.example/help查看，或访问 **https://portal.contoso.example**。",
     "|Help|https://portal.contoso.example/help|30 days|",
     "The code is at https://github.com/contoso/app[Source 1].",
+    "Links: https://portal.contoso.example/help,https://github.com/contoso/app;https://portal.contoso.example.",
   ]) {
     assert.deepEqual(guard(answer), { removed: [], text: answer });
   }
+  assert.deepEqual(guard("Links: https://portal.contoso.example/help,https://evil.example/a [Source 1]."), {
+    removed: ["unsourced_link"],
+    text: "",
+  });
+});
+
+test("a very long run of marks inside a link costs no time", () => {
+  const started = performance.now();
+
+  guardAnswerLinks(`See https://portal.contoso.example/${"!".repeat(200_000)}a`);
+  // Milliseconds; 20 seconds when the check tries each mark as the link's end.
+  assert.ok(performance.now() - started < 5000);
 });
 
 test("the answer prompt carries screened evidence while the citation keeps the original", async (t) => {

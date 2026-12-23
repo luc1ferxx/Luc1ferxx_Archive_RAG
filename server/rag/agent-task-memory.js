@@ -1,4 +1,5 @@
 import { normalizeClampedText } from "../lib/normalize-text.js";
+import { screenUntrustedText } from "./prompt-injection-screen.js";
 
 const MAX_LIST_ITEMS = 8;
 const MAX_TEXT_LENGTH = 300;
@@ -90,7 +91,8 @@ const buildCompletedStep = ({ body = {}, question, responseStatus = 200 } = {}) 
 
   return normalizeStep({
     agentMode: body.agentMode,
-    answer: body.agentAnswer,
+    // It quotes the documents and their file names, and the planners read it.
+    answer: screenUntrustedText(body.agentAnswer).text,
     question,
   });
 };

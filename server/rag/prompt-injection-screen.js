@@ -188,9 +188,10 @@ export const addToInjectionScreenSummary = (summary, removed = []) => {
 };
 
 const MARKDOWN_IMAGE_PATTERN = /!\[[^\]]*\]\([^)]*\)/g;
-// The ASCII part only: Chinese text follows a link without a space. A host in
-// another script takes everything up to the next space or 。.
-const URL_PATTERN = /https?:\/\/(?:[^\s<>()[\]"'`|\u0080-\uffff]+|\[?[^\s[。！？]+)/gi;
+// The ASCII part only: Chinese text follows a link without a space, and so may
+// the next link after a comma. A host in another script takes everything up to
+// the next space or 。.
+const URL_PATTERN = /https?:\/\/(?:(?:(?!https?:\/\/)[^\s<>()[\]"'`|\u0080-\uffff])+|\[?[^\s[。！？]+)/gi;
 // A dot inside a link or a number does not end a sentence; 。！？ do, with or
 // without a space. The quotes and source labels after the end belong to it.
 // shortcut: 。 also ends it inside a host name, which a browser would open
@@ -203,7 +204,8 @@ const ANSWER_SENTENCE_PATTERN = new RegExp(
 );
 
 const holdsLink = (text, url) => {
-  const link = url.toLowerCase().replace(/[^\p{L}\p{N}]+$/u, "");
+  // Up to its last letter or digit; one greedy match, so a run of marks costs nothing.
+  const [link] = url.toLowerCase().match(/^.*[\p{L}\p{N}]/su);
   const rests = text.split(link).slice(1);
 
   // A PDF may have broken the link over two lines.

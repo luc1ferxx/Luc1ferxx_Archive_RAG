@@ -74,7 +74,8 @@ export const buildSelectedDocumentsSection = (documents = []) =>
  * are context for avoiding repeated work, never evidence for a final claim.
  */
 export const buildPriorFindingsSection = (priorFindings) => {
-  const text = normalizeText(priorFindings);
+  // An answer quotes the documents and their file names.
+  const text = normalizeText(screenUntrustedText(priorFindings).text);
 
   if (!text) {
     return "";
