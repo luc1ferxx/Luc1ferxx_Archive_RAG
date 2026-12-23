@@ -639,7 +639,9 @@ const collectSharedFactLines = (docEntries, limit = 3) => {
       );
     });
 
+  // values() makes the chain lazy: checking one sentence reads whole documents.
   return docEntries[0].sentences
+    .values()
     .map((sentence) => ({
       sentence,
       matches: docEntries.map((entry) =>
@@ -647,14 +649,15 @@ const collectSharedFactLines = (docEntries, limit = 3) => {
       ),
     }))
     .filter(({ matches }) => matches.every(Boolean))
-    .slice(0, limit)
+    .take(limit)
     .map(({ sentence, matches }) => {
       const sourceLabels = formatSourceLabels(
         matches.map((match) => match.rank).filter(Boolean)
       );
 
       return `- ${sentence.text}${sourceLabels ? ` ${sourceLabels}` : ""}`;
-    });
+    })
+    .toArray();
 };
 
 const buildPerDocumentFactLines = (docEntries) =>
@@ -728,7 +731,9 @@ const buildGroundedDifferenceLines = (docEntries, analysis) => {
     const otherEntries = docEntries.filter(
       (candidate) => candidate.docId !== entry.docId
     );
+    // Lazy for the same reason as collectSharedFactLines.
     const differentiatingSentences = entry.sentences
+      .values()
       .filter((sentence) =>
         otherEntries.some(
           (otherEntry) =>
@@ -737,7 +742,7 @@ const buildGroundedDifferenceLines = (docEntries, analysis) => {
             )
         )
       )
-      .slice(0, 2);
+      .take(2);
     for (const sentence of differentiatingSentences) {
       lines.push(buildDocumentBoundFactLine(entry, sentence));
     }
