@@ -1,3 +1,4 @@
+import { buildSelectedDocumentsSection } from "../skills/custom/custom-skill-contract.js";
 import { extractMeaningfulTokens, normalizeSearchText } from "../text-utils.js";
 import {
   BUILT_IN_CAPABILITY_VERSION,
@@ -141,15 +142,11 @@ const normalizeCompareBatches = (input = {}) => {
 };
 
 const buildCompareBatchQuestion = ({ batch = {}, documents = [], question }) => {
-  const documentList = documents
-    .map((document) => `- ${document.fileName ?? document.docId}`)
-    .join("\n");
-
   return [
     "Compare the selected documents using only citation-backed document evidence.",
     "Call out common ground, differences, conflicts, missing terms, and evidence limits.",
     "Do not infer unsupported claims. Every substantive comparison point needs citations.",
-    documentList ? `Selected documents:\n${documentList}` : "",
+    buildSelectedDocumentsSection(documents),
     `Batch: ${batch.id}`,
     `Original request: ${normalizeText(batch.question) || normalizeText(question)}`,
   ]

@@ -195,7 +195,7 @@ test("two different values in one contract are a conflict that cites both quotes
     const sources = [];
     bindContractEvidence(plan, [{ docId: "A", pageNumber: 3, text }, { docId: "B", pageNumber: 3, text: other }], sources);
     assert.equal(evaluateContractTask(plan, { canApprove: true }),
-      "解约通知期 — a.pdf 原文存在冲突 [Source 1] [Source 2]，b.pdf 90 天 [Source 3]。\n证据不完整，未提交待办审批。");
+      "解约通知期 — 「a.pdf」 原文存在冲突 [Source 1] [Source 2]，「b.pdf」 90 天 [Source 3]。\n证据不完整，未提交待办审批。");
     assert.deepEqual(plan.evidence.map(row => [row.status, row.value]), [["conflict", null], ["verified", 90]]);
     assert.deepEqual(sources.map(source => [source.rank, source.docId, source.pageNumber]), [[1, "A", 3], [2, "A", 3], [3, "B", 3]]);
     quotes.forEach((quote, i) => assert.match(sources[i].excerpt, quote));

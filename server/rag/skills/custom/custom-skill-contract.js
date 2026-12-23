@@ -1,4 +1,5 @@
 import { normalizeTrimmedText as normalizeText } from "../../../lib/normalize-text.js";
+import { screenUntrustedText } from "../../prompt-injection-screen.js";
 import {
   SKILL_EFFECTS,
   SKILL_IDEMPOTENCY,
@@ -47,6 +48,21 @@ export const CUSTOM_RAG_SKILL_CONTRACT = Object.freeze({
   replaySafe: true,
   retryable: true,
 });
+
+/**
+ * Lists the selected documents by name. Whoever uploads a file chooses its
+ * name, so it is screened like the text of a document.
+ */
+export const buildSelectedDocumentsSection = (documents = []) =>
+  documents.length > 0
+    ? [
+        "Selected documents:",
+        ...documents.map(
+          (document) =>
+            `- ${screenUntrustedText(document.fileName ?? document.docId).text}`
+        ),
+      ].join("\n")
+    : "";
 
 /**
  * Renders an upstream node's findings as one clearly delimited, clearly

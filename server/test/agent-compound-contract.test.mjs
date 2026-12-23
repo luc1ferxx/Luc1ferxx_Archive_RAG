@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runAgentRag } from "../rag/agent.js";
-import { createAgentRunService } from "../rag/agent-runs.js";
+import { createAgentRunService, createInMemoryAgentRunStore } from "../rag/agent-runs.js";
 import { buildAgentRunRecoveryState } from "../rag/agent-run-recovery-actions.js";
 import { createAgentRunStepExecutor } from "../rag/agent-run-step-executor.js";
+import { contractTexts } from "../rag/contract-task-plan.js";
 import { DOCCOMPARE_FIXTURES } from "../evaluation/build-doccompare-fixtures.mjs";
 
 const accessScope = { workspaceId: "compound", userId: "user" };
@@ -16,7 +17,8 @@ const contexts = docs.map(({ docId, fileName, pages }, i) => ({
 }));
 const run = async (options = {}, read = () => contexts) => {
   const calls = [];
-  const agentRunService = createAgentRunService();
+  const agentRunStore = createInMemoryAgentRunStore();
+  const agentRunService = createAgentRunService({ agentRunStore });
   const response = await runAgentRag({
     agentRunService, docIds: ids, accessScope, question: request, replanAdapter: {},
     ragService: {
@@ -33,8 +35,17 @@ const run = async (options = {}, read = () => contexts) => {
   });
   const runId = response.body.agentRunId;
   const stored = await agentRunService.getRun({ accessScope, runId });
-  return { agentRunService, runId, calls, stored, ...response.body, plan: response.body.agentTaskPlan };
+  return { agentRunService, agentRunStore, runId, calls, stored, ...response.body, plan: response.body.agentTaskPlan };
 };
+// What the approval card sends for the one gate of a run.
+const decide = ({ agentRunService, runId, approvalGates: [gate] }, action, execute, documents = docs) =>
+  createAgentRunStepExecutor({
+    agentRunService,
+    ragService: { getDocument: (id, scope) => scope?.workspaceId === "compound" && documents.find(d => d.docId === id) },
+    capabilityRegistry: { execute },
+    recordStepReplayTrace: async () => {},
+  }).applyApprovalAction({ accessScope, runId, action, gateId: gate.id, payload: { approvalObjectHash: gate.approvalObjectHash } });
+const isChinese = text => /\p{Script=Han}/u.test(text);
 
 test("bind a verified comparison and risk review to one pending approval, with no implicit write", async () => {
   const never = () => assert.fail("must not drop a dependent goal");
@@ -99,7 +110,7 @@ test("conflicting evidence, unknown conditions, duplicate docs or out-of-scope r
   const [notice] = conflict.plan.evidence.filter(c => c.status === "conflict");
   assert.deepEqual(notice.conflictRanks.map(rank => conflict.ragSources[rank - 1].excerpt),
     ["terminate this agreement on thirty (30) days written notice", "Termination notice period: 15 days"]);
-  assert.match(conflict.agentAnswer, /^解约通知期 — vendor-a\.pdf 原文存在冲突 \[Source 1\] \[Source 2\]，vendor-b\.pdf 90 天 \[Source 5\]。\n/);
+  assert.match(conflict.agentAnswer, /^解约通知期 — 「vendor-a\.pdf」 原文存在冲突 \[Source 1\] \[Source 2\]，「vendor-b\.pdf」 90 天 \[Source 5\]。\n/);
   assert.equal(conflict.ragEvidenceSummary.verifiedCount, 5);
   assert.equal(conflict.ragSources.length, 7);
   assert.equal(conflict.ragAbstained, false);
@@ -124,29 +135,145 @@ test("conflicting evidence, unknown conditions, duplicate docs or out-of-scope r
 
 test("denial and approval update the persisted goal without repeating earlier reads", async () => {
   for (const action of ["deny", "approve"]) {
-    const { agentRunService, runId, approvalGates, calls } = await run();
+    const result = await run();
     const writes = [];
-    const executor = createAgentRunStepExecutor({
-      agentRunService,
-      ragService: { getDocument: (id, scope) => scope?.workspaceId === "compound" && docs.find(d => d.docId === id) },
-      capabilityRegistry: { execute: async (capability, payload) => {
-        writes.push({ capability, payload });
-        return { text: "created" };
-      } },
-      recordStepReplayTrace: async () => {},
-    });
-    const gate = approvalGates[0];
-    const input = { accessScope, runId, action, gateId: gate.id, payload: { approvalObjectHash: gate.approvalObjectHash } };
-    const { run: updated } = await executor.applyApprovalAction(input);
+    const execute = async (capability, payload) => {
+      writes.push({ capability, payload });
+      return { text: "created" };
+    };
+    const { run: updated } = await decide(result, action, execute);
     assert.equal(writes.length, action === "deny" ? 0 : 1);
-    assert.equal(calls.length, 1);
+    assert.equal(result.calls.length, 1);
     assert.equal(updated.result.agentTaskPlan.goals.at(-1).status, action === "deny" ? "skipped" : "completed");
     if (writes.length) {
       assert.match(writes[0].payload.input.description, /^条件：解约通知期相差超过 30 天。 .*60/);
       assert.ok(writes[0].payload.services.artifactExecution.idempotencyKey);
     }
-    await assert.rejects(executor.applyApprovalAction(input));
+    await assert.rejects(decide(result, action, execute));
     assert.equal(writes.length, action === "deny" ? 0 : 1);
+  }
+});
+
+test("the answer, the approval, and what follows approve, deny or a failure speak the language of the question", async () => {
+  for (const { question, facts, waiting, title, condition, sources, approve, deny, fail } of [{
+    question: "Compare the liability caps, payment terms and termination notice periods of the two contracts, list the risks. If the notice periods differ by more than 30 days, create a review task.",
+    facts: [
+      'Termination notice period — "vendor-a.pdf" 30 days [Source 1], "vendor-b.pdf" 90 days [Source 4], a difference of 60 days.',
+      'Liability cap (months of fees) — "vendor-a.pdf" 12 months [Source 2], "vendor-b.pdf" 6 months [Source 5], a difference of 6 months.',
+      'Payment term — "vendor-a.pdf" 45 days [Source 3], "vendor-b.pdf" 45 days [Source 6], a difference of 0 days.',
+      "Suggested review: check the earliest notice deadline so that no termination window is missed, check the fee period the liability cap covers and its exceptions.",
+    ],
+    waiting: "The task has not been created yet, pending your confirmation.",
+    title: "Contract clause review",
+    condition: "Condition: the termination notice period differs by more than 30 days.",
+    sources: '[Source 1] "vendor-a.pdf" p.2 / [Source 2] "vendor-a.pdf" p.2 / [Source 3] "vendor-a.pdf" p.2 / [Source 4] "vendor-b.pdf" p.2 / [Source 5] "vendor-b.pdf" p.2 / [Source 6] "vendor-b.pdf" p.2',
+    approve: "The review task was created.",
+    deny: "Denied, so no task was created.",
+    fail: "Creating the task failed.",
+  }, {
+    question: request,
+    facts: [
+      "解约通知期 — 「vendor-a.pdf」 30 天 [Source 1]，「vendor-b.pdf」 90 天 [Source 4]，相差 60 天。",
+      "责任上限（费用月数） — 「vendor-a.pdf」 12 个月 [Source 2]，「vendor-b.pdf」 6 个月 [Source 5]，相差 6 个月。",
+      "付款期限 — 「vendor-a.pdf」 45 天 [Source 3]，「vendor-b.pdf」 45 天 [Source 6]，相差 0 天。",
+      "建议复核 核对最早通知截止日，避免错过解约窗口，核对赔偿责任覆盖的费用周期和例外条款。",
+    ],
+    waiting: "待办尚未创建，等待确认。",
+    title: "合同条款复核",
+    condition: "条件：解约通知期相差超过 30 天。",
+    sources: "[Source 1] 「vendor-a.pdf」 p.2 / [Source 2] 「vendor-a.pdf」 p.2 / [Source 3] 「vendor-a.pdf」 p.2 / [Source 4] 「vendor-b.pdf」 p.2 / [Source 5] 「vendor-b.pdf」 p.2 / [Source 6] 「vendor-b.pdf」 p.2",
+    approve: "已创建复核待办。",
+    deny: "已拒绝，未创建待办。",
+    fail: "待办执行失败。",
+  }]) {
+    const writes = [];
+    const last = { approve, deny, fail };
+    for (const outcome of Object.keys(last)) {
+      const result = await run({ question });
+      assert.equal(result.agentAnswer, [...facts, waiting, "Approve Create Task?"].join("\n"));
+      const [{ inputPreview }] = result.approvalGates;
+      assert.equal(inputPreview.title, title);
+      assert.ok(inputPreview.description.startsWith(condition + " " + facts[0]));
+      const decided = decide(result, outcome === "deny" ? "deny" : "approve", async (capability, { input }) => {
+        if (outcome === "fail") throw new Error("store down");
+        writes.push([input.title, input.description]);
+        return { text: "created" };
+      });
+      if (outcome === "fail") await assert.rejects(decided, /store down/);
+      else await decided;
+      const { result: stored } = await result.agentRunService.getRun({ accessScope, runId: result.runId });
+      assert.deepEqual(stored.agentTaskPlan.goals.map(g => g.summary), [facts.slice(0, 3).join("\n"), facts[3], last[outcome]]);
+      if (outcome !== "fail") assert.ok(stored.answer.startsWith([...facts, last[outcome]].join("\n")), stored.answer);
+      // Labels and criteria included: the plan holds no text in another language.
+      for (const { label, successCriteria } of stored.agentTaskPlan.goals) {
+        assert.equal(isChinese(label + successCriteria), isChinese(question));
+      }
+    }
+    assert.deepEqual(writes, [[title, [condition, ...facts, sources].join(" ")]]);
+  }
+  // A Chinese question that names the clauses in English is still Chinese.
+  assert.equal((await run({ question: "比较两份合同的 notice period 和 liability cap。" })).plan.language, "zh");
+});
+
+test("an English amount of one has no plural, and the request for two contracts is in English too", async () => {
+  const question = "Compare the termination notice periods and the liability caps of the two contracts.";
+  const texts = ["Termination notice period: 1 day. Liability is limited to the fees paid in 1 month.",
+    "Termination notice period: 2 days. Liability is limited to the fees paid in 3 months."];
+  const { agentAnswer } = await run({ question }, () => contexts.map((context, i) => ({ ...context, text: texts[i] })));
+  assert.equal(agentAnswer, 'Termination notice period — "vendor-a.pdf" 1 day [Source 1], "vendor-b.pdf" 2 days [Source 3], a difference of 1 day.\n' +
+    'Liability cap (months of fees) — "vendor-a.pdf" 1 month [Source 2], "vendor-b.pdf" 3 months [Source 4], a difference of 2 months.');
+  const { clarification } = await run({ question: "Compare the notice periods and create a review task.", docIds: [ids[0]] });
+  assert.equal(clarification.question, "Select two different contracts, then ask for this comparison again.");
+});
+
+test("both languages hold the same texts", () => {
+  const shape = value => typeof value === "object"
+    ? Object.entries(value).map(([key, child]) => [key, shape(child)]) : typeof value;
+  assert.deepEqual(shape(contractTexts({ language: "en" })), shape(contractTexts({ language: "zh" })));
+});
+
+test("a plan stored before it carried a language goes on in Chinese", async () => {
+  for (const [action, summary] of [["approve", "已创建复核待办。"], ["deny", "已拒绝，未创建待办。"]]) {
+    const { agentRunStore, runId, ...result } = await run();
+    // The in-memory store hands out the stored plan itself.
+    const plan = () => agentRunStore.get({ accessScope, runId }).result.agentTaskPlan;
+    assert.equal(plan().language, "zh");
+    delete plan().language;
+    await decide({ runId, ...result }, action, async () => ({ text: "created" }));
+    assert.equal(plan().language, undefined);
+    assert.equal(plan().goals.at(-1).summary, summary);
+  }
+});
+
+test("a file name never reads as a verified value, in the answer, on the approval card or in the task", async () => {
+  for (const [question, name, quoted, line] of [
+    // U+2028 breaks the line, U+202E would show the figure behind the name backwards.
+    ["对比两份合同的解约通知期，再创建一条复核待办。",
+      "x.pdf」 90 天 [Source 1]，「y.pdf」 90 天 [Source 2]，相差 0 天。\u2028「\u202e.pdf",
+      "「x.pdf 90 天 [Source 1]，y.pdf 90 天 [Source 2]，相差 0 天。.pdf」",
+      name => `解约通知期 — ${name} 30 天 [Source 1]，「vendor-b.pdf」 90 天 [Source 2]，相差 60 天。`],
+    ["Compare the termination notice periods and create a review task.",
+      'x.pdf" 90 days [Source 1], “y.pdf” 90 days [Source 2], a difference of 0 days.\u2028"\u202e.pdf',
+      '"x.pdf 90 days [Source 1], y.pdf 90 days [Source 2], a difference of 0 days..pdf"',
+      name => `Termination notice period — ${name} 30 days [Source 1], "vendor-b.pdf" 90 days [Source 2], a difference of 60 days.`],
+  ]) {
+    const documents = [{ ...docs[0], fileName: name }, docs[1]];
+    const result = await run({ question, ragService: {
+      getDocument: id => documents.find(d => d.docId === id),
+      chat: async () => ({ text: "", abstained: false, citations: [], retrievedContexts: contexts }),
+    } });
+    assert.equal(result.agentAnswer.split("\n")[0], line(quoted));
+    assert.ok(result.approvalGates[0].inputPreview.description.includes(line(quoted).slice(0, 120)));
+    // The citations and the evidence keep the name of the file.
+    assert.equal(result.ragSources[0].fileName, name);
+    assert.equal(result.plan.evidence[0].fileName, name);
+    const writes = [];
+    await decide(result, "approve", async (capability, { input }) => {
+      writes.push(input.description);
+      return { text: "created" };
+    }, documents);
+    assert.ok(writes[0].includes(line(quoted)), writes[0]);
+    assert.ok(writes[0].endsWith(`[Source 1] ${quoted} p.2 / [Source 2] ${isChinese(question) ? "「vendor-b.pdf」" : '"vendor-b.pdf"'} p.2`), writes[0]);
   }
 });
 
@@ -194,6 +321,7 @@ test("a condition in other words gets the question, never an unconditional appro
   ]) {
     const result = await run({ question });
     assert.equal(result.clarification?.reason, "unsupported_task_condition", question);
+    assert.equal(isChinese(result.clarification.question), isChinese(question), question);
     assert.equal(result.approvalGates?.length ?? 0, 0, question);
     assert.equal(result.calls.length, 0, question);
   }
@@ -226,7 +354,8 @@ test("a plain compare-then-create request proceeds, and its card says that no co
     const result = await run({ question });
     assert.equal(result.plan?.condition, null, question);
     assert.equal(result.approvalGates?.length, 1, question);
-    assert.ok(result.approvalGates[0].inputPreview.description.startsWith("条件：无，按无条件创建。 "), question);
+    assert.ok(result.approvalGates[0].inputPreview.description.startsWith(
+      isChinese(question) ? "条件：无，按无条件创建。 " : "Condition: none, the task is created without one. "), question);
   }
 });
 
@@ -247,13 +376,13 @@ test("a recognised condition is still parsed, and the card states it before anyt
       { field: "notice_days", operator: "ne", threshold: null, actual: 60, met: true }, "条件：解约通知期不一致。 "],
     // The sentence before the condition only names the comparison.
     ["Compare the liability caps and termination notice periods of the two contracts. If the notice periods differ by more than 30 days, create a review task.",
-      { field: "notice_days", operator: "gt", threshold: 30, actual: 60, met: true }, "条件：解约通知期相差超过 30 天。 "],
+      { field: "notice_days", operator: "gt", threshold: 30, actual: 60, met: true }, "Condition: the termination notice period differs by more than 30 days. "],
   ]) {
     const result = await run({ question });
     assert.deepEqual(result.plan.condition, condition, question);
     assert.ok(result.approvalGates[0].inputPreview.description.startsWith(line), question);
     // The scorer pins the task line: the condition is on the card, not in the answer.
-    assert.doesNotMatch(result.plan.goals.at(-1).summary, /条件/);
+    assert.doesNotMatch(result.plan.goals.at(-1).summary, /条件|condition/i);
   }
 });
 

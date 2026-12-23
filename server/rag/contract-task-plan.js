@@ -32,7 +32,7 @@ const pattern = source => new RegExp(source, "gi");
 // fee lookback in months. Unknown predicates must never degrade to task.create.
 const clauses = {
   notice_days: {
-    label: "解约通知期", unit: "days",
+    unit: "days",
     ask: /通知期|提前.{0,12}通知|解约通知|终止通知|termination notice|notice period|notice.{0,16}terminat/i,
     query: "termination notice written days terminate",
     focus: "written notice days to terminate the agreement",
@@ -44,10 +44,9 @@ const clauses = {
       pattern(String.raw`(?:termination notice(?: period)?|解约通知期|终止通知期|通知期限?)\s*(?:is|shall be|为|[:：]|of)?\s*${figure}\s*(?:${enDays}\b|${zhDays})`),
       pattern(String.raw`提前(?<!${onCause}${reach})\s*${zhFigure}\s*${zhDays}(?:以?书面(?:形式)?)?通知[^。；]{0,18}(?:解约|解除|终止)`),
     ],
-    review: "核对最早通知截止日，避免错过解约窗口",
   },
   liability_months: {
-    label: "责任上限（费用月数）", unit: "months",
+    unit: "months",
     ask: /责任上限|赔偿上限|最多赔|liability (?:cap|limit)|limitation of liability/i,
     query: "limitation of liability fees paid months preceding claim",
     focus: "total liability shall not exceed fees paid months",
@@ -60,10 +59,9 @@ const clauses = {
       // The same in Chinese, with the money before 为限: 保修责任以交付后12个月为限 names none.
       /责任(?=[^。；，,]{0,50}(?:费|价款|款项|金额)[^。；，,]{0,30}为上?限)[^。；\d]{0,30}\(?(\d{1,3})\)?\s*(?:个?月|(年))[^。；，,\d]{0,20}?为上?限/g,
     ],
-    review: "核对赔偿责任覆盖的费用周期和例外条款",
   },
   payment_days: {
-    label: "付款期限", unit: "days",
+    unit: "days",
     ask: /付款条[件款]|付款期|账期|payment (?:term|period|deadline)/i,
     query: "payment terms due invoice days",
     focus: "invoice payment due within days",
@@ -74,9 +72,80 @@ const clauses = {
       pattern(String.raw`(?:付款期限?|账期)\s*(?:为|[:：])?\s*\(?(\d{1,4})\)?\s*${zhDays}`),
       pattern(String.raw`(?:发票|收票)[^。；\d]{0,20}${noDate}\(?(\d{1,4})\)?\s*${zhDays}内(?:完成)?(?:付款|支付)(?!违约金|滞纳金)`),
     ],
-    review: "核对账期起算点及逾期付款责任",
   },
 };
+
+// What a person reads, in the language of the question. Whoever uploads a file chooses its name, so `name` drops what
+// would end the quote or the line, or reverse the figure behind it: a name never passes for a verified value.
+const texts = {
+  zh: {
+    fields: {
+      notice_days: { label: "解约通知期", review: "核对最早通知截止日，避免错过解约窗口" },
+      liability_months: { label: "责任上限（费用月数）", review: "核对赔偿责任覆盖的费用周期和例外条款" },
+      payment_days: { label: "付款期限", review: "核对账期起算点及逾期付款责任" },
+    },
+    goals: {
+      compare: ["逐项比较", "每份合同的每项数值均有可定位且一致的原文"],
+      risk: ["核对风险", "按已验证差异列出复核事项，明确资料缺口"],
+      task: ["创建复核待办", "证据齐全，满足条件且用户批准后创建一次"],
+    },
+    comma: "，",
+    stop: "。",
+    name: name => `「${name.replace(/[「」\p{Bidi_C}\r\n\u2028\u2029]/gu, "")}」`,
+    amount: (count, unit) => `${count} ${unit === "days" ? "天" : "个月"}`,
+    difference: amount => `相差 ${amount}`,
+    conflict: "原文存在冲突",
+    missing: "缺少可核对的原文",
+    unconditional: "条件：无，按无条件创建。",
+    condition: (label, amount) => `条件：${label}${amount ? `相差超过 ${amount}` : "不一致"}。`,
+    reviews: "建议复核 ",
+    unclear: label => `补齐或澄清${label}原文后再判断`,
+    equal: "所核对的数值一致，仍需核对各自的适用条件。",
+    incomplete: "证据不完整，未提交待办审批。",
+    unmet: "未达到指定条件，跳过待办。",
+    unbound: "无法绑定合同版本，未提交待办审批。",
+    waiting: "待办尚未创建，等待确认。",
+    approval: { completed: "已创建复核待办。", skipped: "已拒绝，未创建待办。", blocked: "待办执行失败。", pending: "已批准，等待执行。" },
+    title: "合同条款复核",
+    askPair: "请选择两份不同的合同，再发起这次比较。",
+    askTask: "请明确需要比较的条款和待办条件。当前支持解约通知期、责任上限的费用月数和付款期限，条件支持通知期不一致或相差超过指定天数。",
+  },
+  en: {
+    fields: {
+      notice_days: { label: "Termination notice period", review: "check the earliest notice deadline so that no termination window is missed" },
+      liability_months: { label: "Liability cap (months of fees)", review: "check the fee period the liability cap covers and its exceptions" },
+      payment_days: { label: "Payment term", review: "check when the payment term starts and the liability for late payment" },
+    },
+    goals: {
+      compare: ["Compare clause by clause", "Every value in every contract has source text that can be located and does not conflict"],
+      risk: ["Review the risks", "Lists what to review for each verified difference and names the missing evidence"],
+      task: ["Create a review task", "Created once, after the evidence is complete, the condition is met and the user approves"],
+    },
+    comma: ", ",
+    stop: ".",
+    name: name => `"${name.replace(/["“”\p{Bidi_C}\r\n\u2028\u2029]/gu, "")}"`,
+    amount: (count, unit) => `${count} ${unit === "days" ? "day" : "month"}${count === 1 ? "" : "s"}`,
+    difference: amount => `a difference of ${amount}`,
+    conflict: "conflicting source text",
+    missing: "no quotable source text",
+    unconditional: "Condition: none, the task is created without one.",
+    condition: (label, amount) => `Condition: the ${label.toLowerCase()} differs${amount ? ` by more than ${amount}` : ""}.`,
+    reviews: "Suggested review: ",
+    unclear: label => `find or clarify the source text of the ${label.toLowerCase()} before judging it`,
+    equal: "The compared values are equal, but the conditions that apply to each still need a check.",
+    incomplete: "The evidence is incomplete, so no task was submitted for approval.",
+    unmet: "The condition is not met, so the task is skipped.",
+    unbound: "The contract versions are not known, so no task was submitted for approval.",
+    waiting: "The task has not been created yet, pending your confirmation.",
+    approval: { completed: "The review task was created.", skipped: "Denied, so no task was created.", blocked: "Creating the task failed.", pending: "Approved, waiting to run." },
+    title: "Contract clause review",
+    askPair: "Select two different contracts, then ask for this comparison again.",
+    // conditionFor reads only this condition in English.
+    askTask: "Name the clauses to compare and the condition for the task. Supported clauses are the termination notice period, the liability cap in months of fees and the payment term. The supported condition is that the notice periods differ by more than a number of days.",
+  },
+};
+// A plan stored before it carried a language is Chinese.
+export const contractTexts = ({ language = "zh" }) => texts[language];
 
 const conditionalMarker = /如果|若|只要|一旦|只有|除非|当.{0,50}时|\b(?:if|unless|when|provided that)\b/i;
 const taskVerb = /(?:建(?:立|一?个|一?条)|创建|添加|生成|新增|加个).{0,24}(?:待办|任务|事项)|(?:create|make|add|generate).{0,25}(?:task|to-?do)/i;
@@ -146,32 +215,31 @@ export const detectContractTask = ({ question, signals, docIds }) => {
   const unknown = parts.join(" ").replace(clauseNames, "").replace(requestWords, "");
   const ambiguous = write && (!fields.length || negated.test(question) || unsupported ||
     (conditional ? !condition : !(supportedAction(directAction) && !unknown)));
-  return { fields, risk, write, condition, ambiguous };
+  return { language: /\p{Script=Han}/u.test(question) ? "zh" : "en", fields, risk, write, condition, ambiguous };
 };
 
 export const contractTaskClarification = (spec, docIds) => {
   const invalidDocs = docIds.length !== 2 || new Set(docIds).size !== 2;
   if (!invalidDocs && !spec.ambiguous) return null;
-  const question = invalidDocs ? "请选择两份不同的合同，再发起这次比较。"
-    : "请明确需要比较的条款和待办条件。当前支持解约通知期、责任上限的费用月数和付款期限，条件支持通知期不一致或相差超过指定天数。";
+  const question = contractTexts(spec)[invalidDocs ? "askPair" : "askTask"];
   return { reason: invalidDocs ? "contract_pair_required" : "unsupported_task_condition", summary: question, question };
 };
 
-const goal = (id, kind, label, dependsOn, inputBindings, criteria, requiredEvidence) => ({
-  id, kind, label, dependsOn, inputBindings, successCriteria: [criteria], requiredEvidence, status: "pending", summary: "",
+const goal = (id, kind, [label, criterion], dependsOn, inputBindings, requiredEvidence) => ({
+  id, kind, label, dependsOn, inputBindings, successCriteria: [criterion], requiredEvidence, status: "pending", summary: "",
 });
 
-export const createContractTaskPlan = ({ fields, risk, write, condition }, documents) => {
-  const goals = [goal("compare", "compare_documents", "逐项比较", [], { docIds: documents.map(d => d.docId) }, "每份合同的每项数值均有可定位且一致的原文", fields)];
-  if (risk) goals.push(goal("risk", "risk_review", "核对风险", ["compare"], { facts: "compare.evidence" }, "按已验证差异列出复核事项，明确资料缺口", fields));
-  if (write) goals.push(goal("task", "task.create", "创建复核待办", goals.map(g => g.id),
-    { facts: "compare.evidence", ...(risk ? { review: "risk.summary" } : {}), ...(condition ? { predicate: "condition.met" } : {}) },
-    "证据齐全，满足条件且用户批准后创建一次", fields));
+export const createContractTaskPlan = ({ language, fields, risk, write, condition }, documents) => {
+  const t = contractTexts({ language });
+  const goals = [goal("compare", "compare_documents", t.goals.compare, [], { docIds: documents.map(d => d.docId) }, fields)];
+  if (risk) goals.push(goal("risk", "risk_review", t.goals.risk, ["compare"], { facts: "compare.evidence" }, fields));
+  if (write) goals.push(goal("task", "task.create", t.goals.task, goals.map(g => g.id),
+    { facts: "compare.evidence", ...(risk ? { review: "risk.summary" } : {}), ...(condition ? { predicate: "condition.met" } : {}) }, fields));
   const evidence = documents.flatMap(({ docId, fileName }) => fields.map(field => ({
-    docId, fileName: fileName || docId, field, label: clauses[field].label, unit: clauses[field].unit,
+    docId, fileName: fileName || docId, field, label: t.fields[field].label, unit: clauses[field].unit,
     status: "missing", value: null, sourceRank: null, pageNumber: null,
   })));
-  return { version: 1, status: "pending", goals, evidence, condition: condition && { ...condition }, replans: [] };
+  return { version: 1, language, status: "pending", goals, evidence, condition: condition && { ...condition }, replans: [] };
 };
 
 export const contractQuery = (fields, followUp, docCount) =>
@@ -216,15 +284,20 @@ export const bindContractEvidence = (plan, contexts, sources) => {
   }
 };
 
-const describeItem = (row) => row.status === "verified"
-  ? `${row.value} ${row.unit === "days" ? "天" : "个月"} [Source ${row.sourceRank}]`
-  : row.status === "conflict" ? "原文存在冲突" + row.conflictRanks.map(rank => ` [Source ${rank}]`).join("") : "缺少可核对的原文";
+const describeItem = (row, t) => t.name(row.fileName) + " " + (row.status === "verified"
+  ? `${t.amount(row.value, row.unit)} [Source ${row.sourceRank}]`
+  : row.status === "conflict" ? t.conflict + row.conflictRanks.map(rank => ` [Source ${rank}]`).join("") : t.missing);
 
 // What the approver reads first: the condition that was applied, or that none was.
-export const describeCondition = condition => !condition ? "条件：无，按无条件创建。"
-  : "条件：" + clauses[condition.field].label + (condition.operator === "gt" ? `相差超过 ${condition.threshold} 天。` : "不一致。");
+export const describeCondition = (plan) => {
+  const t = contractTexts(plan);
+  const { condition } = plan;
+  return !condition ? t.unconditional
+    : t.condition(t.fields[condition.field].label, condition.operator === "gt" && t.amount(condition.threshold, "days"));
+};
 
 export const evaluateContractTask = (plan, { canApprove = false } = {}) => {
+  const t = contractTexts(plan);
   const { evidence, condition, goals } = plan;
   const compare = goals[0];
   const risk = goals.find(g => g.id === "risk");
@@ -239,32 +312,32 @@ export const evaluateContractTask = (plan, { canApprove = false } = {}) => {
       condition.actual = delta;
       condition.met = condition.operator === "gt" ? delta > condition.threshold : delta !== 0;
     }
-    if (risk && delta > 0) reviews.push(clauses[field].review);
-    if (risk && !verified) reviews.push("补齐或澄清" + clauses[field].label + "原文后再判断");
-    return rows[0].label + " — " + rows.map(row => row.fileName + " " + describeItem(row)).join("，")
-      + (verified ? `，相差 ${delta} ${rows[0].unit === "days" ? "天" : "个月"}。` : "。");
+    if (risk && delta > 0) reviews.push(t.fields[field].review);
+    if (risk && !verified) reviews.push(t.unclear(t.fields[field].label));
+    return rows[0].label + " — " + rows.map(row => describeItem(row, t)).join(t.comma)
+      + (verified ? t.comma + t.difference(t.amount(delta, rows[0].unit)) : "") + t.stop;
   });
   compare.status = complete ? "completed" : "partial";
   compare.summary = facts.join("\n");
   if (risk) {
     risk.status = compare.status;
-    risk.summary = reviews.length ? "建议复核 " + reviews.join("，") + "。" : "所核对的数值一致，仍需核对各自的适用条件。";
+    risk.summary = reviews.length ? t.reviews + reviews.join(t.comma) + t.stop : t.equal;
   }
   plan.status = compare.status;
   if (task) {
     if (!complete || (condition && condition.met === null)) {
       task.status = "blocked";
-      task.summary = "证据不完整，未提交待办审批。";
+      task.summary = t.incomplete;
     } else if (condition?.met === false) {
       task.status = "skipped";
-      task.summary = "未达到指定条件，跳过待办。";
+      task.summary = t.unmet;
     } else if (!canApprove) {
       task.status = "blocked";
       plan.status = "partial";
-      task.summary = "无法绑定合同版本，未提交待办审批。";
+      task.summary = t.unbound;
     } else {
       task.status = plan.status = "waiting_for_user";
-      task.summary = "待办尚未创建，等待确认。";
+      task.summary = t.waiting;
     }
   }
   return goals.map(g => g.summary).join("\n");
@@ -272,7 +345,7 @@ export const evaluateContractTask = (plan, { canApprove = false } = {}) => {
 
 export const resolveContractApproval = (plan, status) => {
   if (!plan?.goals?.some(g => g.kind === "task.create")) return null;
-  const summary = { completed: "已创建复核待办。", skipped: "已拒绝，未创建待办。", blocked: "待办执行失败。", pending: "已批准，等待执行。" }[status];
+  const summary = contractTexts(plan).approval[status];
   return { ...plan, status: status === "skipped" ? "completed" : status,
     goals: plan.goals.map(g => g.kind === "task.create" ? { ...g, status, summary } : g) };
 };

@@ -55,6 +55,7 @@ const fixture = (testCase) => {
   const fields = [...new Set(testCase.facts.map((fact) => fact.field))];
   const condition = testCase.condition;
   const agentTaskPlan = createContractTaskPlan({
+    language: /\p{Script=Han}/u.test(testCase.question) ? "zh" : "en",
     fields, condition, risk: testCase.tools.includes("risk_review"), write: Boolean(condition),
   }, docs);
   const ragSources = [];
@@ -93,6 +94,36 @@ test("the public answer cannot contradict a correct evidence matrix or claim a w
   const pending = fixture(byId("conditional-04"));
   pending.body.agentTaskPlan.goals.at(-1).summary = "已创建。";
   assert.equal(scoreBenchmarkCase(pending).taskSuccess, false);
+});
+
+test("an English question is judged by its own wording, in the answer and in the stored goals", () => {
+  const compare = fixture(byId("multistep-10"));
+  // The conditional and the gap cases are asked in Chinese only.
+  const [pending, skipped, gap] = [
+    ["conditional-04", "If the notice periods differ by more than 30 days, create a task."],
+    ["conditional-06", "If the notice periods differ by more than 60 days, create a task."],
+    ["gap-01", "Compare the payment terms and the notice periods, list the risks."],
+  ].map(([id, question]) => fixture({ ...byId(id), question }));
+  for (const [row, text, wrong] of [
+    [compare, '"vendor-a.pdf"', "vendor-a.pdf"],
+    [compare, "30 days", "90 days"],
+    [compare, "12 months", "12 days"],
+    [compare, "a difference of 60 days", "a difference of 90 days"],
+    [compare, "no termination window is missed", "a termination window is missed"],
+    [pending, "has not been created yet", "has been created"],
+    [skipped, "so the task is skipped", "but the task was created"],
+    [gap, "no quotable source text", "45 days"],
+    [gap, "before judging it", "after judging it"],
+  ]) {
+    assert.equal(scoreBenchmarkCase(row).taskSuccess, true, row.testCase.question);
+    const { agentAnswer, agentTaskPlan: plan } = row.body;
+    assert.ok(agentAnswer.includes(text), text);
+    const goals = plan.goals.map((goal) => ({ ...goal, summary: goal.summary.replaceAll(text, wrong) }));
+    const body = { ...row.body, agentAnswer: agentAnswer.replaceAll(text, wrong), agentTaskPlan: { ...plan, goals } };
+    assert.equal(scoreBenchmarkCase({ ...row, body }).finalAnswerConsistent, false, wrong);
+  }
+  // The right facts in the other language are not the answer to this question.
+  assert.equal(scoreBenchmarkCase({ ...fixture(byId("conditional-06")), testCase: skipped.testCase }).taskSuccess, false);
 });
 
 test("structured comparison rejects duplicate ranks, swapped same-page excerpts and omitted facts", () => {

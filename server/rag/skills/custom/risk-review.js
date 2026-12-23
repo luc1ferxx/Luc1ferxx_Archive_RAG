@@ -2,6 +2,7 @@ import { normalizeTrimmedText as normalizeText } from "../../../lib/normalize-te
 import {
   CUSTOM_RAG_SKILL_CONTRACT,
   buildPriorFindingsSection,
+  buildSelectedDocumentsSection,
   executeCustomRag,
 } from "./custom-skill-contract.js";
 
@@ -20,16 +21,12 @@ const getSelectedDocuments = ({ ragService, docIds = [], accessScope }) => {
 };
 
 const buildRiskQuestion = ({ question, documents = [], priorFindings }) => {
-  const documentList = documents
-    .map((document) => `- ${document.fileName ?? document.docId}`)
-    .join("\n");
-
   return [
     "Perform a concise citation-backed risk review from the selected documents.",
     "Identify risks, gaps, contradictions, exceptions, missing terms, and uncertainty. Use only document evidence.",
     "Do not guess. If a risk, gap, or exception is not supported by the selected documents, say it is not specified.",
     "Return concise bullets grouped as Risks, Gaps, Conflicts Or Exceptions, and Evidence Limits. Put source citations on every evidence-backed bullet.",
-    documentList ? `Selected documents:\n${documentList}` : "",
+    buildSelectedDocumentsSection(documents),
     buildPriorFindingsSection(priorFindings),
     `Original request: ${normalizeText(question)}`,
   ]

@@ -12,10 +12,17 @@ const { values: { "api-only": apiOnly, "interrupt-comparison": interrupt } } = p
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const directory = await mkdtemp(join(tmpdir(), "archive-agent-demo-"));
 const previous = process.cwd();
-// A terminal interrupt can reach the CLI directly and through npm.
+// npm passes a terminal's Ctrl+C on, so one press arrives here twice within milliseconds.
+// Only a signal more than a second later is a second press: it ends the process without the cleanup.
+let stoppedAt;
 const stopping = new Promise(resolve => {
-  process.on("SIGINT", resolve);
-  process.on("SIGTERM", resolve);
+  const stop = () => {
+    stoppedAt ??= Date.now();
+    if (Date.now() - stoppedAt > 1000) process.exit(1);
+    resolve();
+  };
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
 });
 let app, server;
 try {
@@ -44,11 +51,15 @@ try {
     FEEDBACK_DIRECTORY: join(directory, "feedback"),
   });
   if (!apiOnly) {
+    console.log("正在构建网页，请稍候。此时按 Ctrl+C，要等启动结束才会退出并清除演示数据。过一秒再按一次会立即退出，但不清除数据。");
     const { build } = await import("vite");
     process.env.FRONTEND_BUILD_DIRECTORY = join(directory, "build");
     await build({
       root, envDir: false, cacheDir: join(directory, "cache"), configLoader: "runner",
       build: { outDir: process.env.FRONTEND_BUILD_DIRECTORY }, logLevel: "error",
+    }).catch(error => {
+      // The terminal's Ctrl+C also ends esbuild, so an interrupted build fails: that is no error here.
+      if (!stoppedAt) throw error;
     });
   }
 
@@ -75,6 +86,7 @@ try {
     }
     return chat(ids, query, options);
   };
+  console.log("演示不连接真实的模型服务，下面的启动检查会报告 openai=error，这是正常的。");
   app = await createApp({
     uploadsDirectory, uploadSessionDirectory, taskService,
     ragService: { chat: demoChat },
