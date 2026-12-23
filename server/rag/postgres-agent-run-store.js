@@ -1200,15 +1200,16 @@ export const createPostgresAgentRunStore = ({
         : null;
     },
 
-    async list({ accessScope = {}, status = "", limit, offset } = {}) {
+    async list({ accessScope = {}, status = "", limit, offset, view } = {}) {
       await initialize();
 
+      const isSummary = view === "summary";
       const scope = normalizeTaskAccessScope(accessScope);
       const normalizedStatus = normalizeText(status);
       const pagination = normalizePaginationParams({ limit, offset });
       const result = await query(
         `
-          SELECT ${agentRunSelectColumns}
+          SELECT ${isSummary ? "run_id, status, goal, updated_at" : agentRunSelectColumns}
           FROM ${runsTable}
           WHERE user_id = $1
             AND workspace_id = $2
@@ -1218,8 +1219,16 @@ export const createPostgresAgentRunStore = ({
         `,
         [scope.userId, scope.workspaceId, normalizedStatus, pagination.limit, pagination.offset]
       );
+      const listed = result.rows.map((row) => mapRowToAgentRun(row)).filter(Boolean);
 
-      return result.rows.map((row) => mapRowToAgentRun(row)).filter(Boolean);
+      return isSummary
+        ? listed.map((run) => ({
+            runId: run.runId,
+            status: run.status,
+            goal: run.goal,
+            updatedAt: run.updatedAt,
+          }))
+        : listed;
     },
 
     /**

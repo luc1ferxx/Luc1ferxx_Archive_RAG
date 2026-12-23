@@ -211,6 +211,31 @@ test("history is lazy, read only and scoped to the selected run, including a leg
   await waitFor(() => expect(fetchAgentRuns.mock.calls[0][0].aborted).toBe(true));
 });
 
+test("the run picker tells two runs of one question apart by time, and shows none for a missing or invalid date", async () => {
+  const updatedAt = "2026-12-22T09:30:00.000Z";
+  const run = { goal: "Review the contract", status: "completed" };
+  fetchAgentRuns.mockResolvedValueOnce({
+    runs: [
+      { ...run, runId: "run-00000001", updatedAt },
+      { ...run, runId: "run-00000002", updatedAt: null },
+      { ...run, runId: "run-00000003", updatedAt: "not a date" },
+    ],
+  });
+  fetchAgentRun.mockResolvedValueOnce({ ...run, runId: "run-00000001" });
+  render(<AgentRunCenter />);
+  fireEvent.click(screen.getByText("Run history"));
+  const picker = await screen.findByRole("combobox");
+  expect(
+    within(picker)
+      .getAllByRole("option")
+      .map((option) => option.textContent)
+  ).toEqual([
+    `Completed · ${new Date(updatedAt).toLocaleString()} · 00000001 · Review the contract`,
+    "Completed · 00000002 · Review the contract",
+    "Completed · 00000003 · Review the contract",
+  ]);
+});
+
 test("a late response for a prior selection cannot replace the selected snapshot", async () => {
   fetchAgentRuns.mockResolvedValueOnce({ runs: [{ runId: "a" }, { runId: "b" }] });
   let resolveFirst;

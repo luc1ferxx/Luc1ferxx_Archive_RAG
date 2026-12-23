@@ -721,12 +721,11 @@ export const createInMemoryAgentRunStore = ({
       );
     },
 
-    list({ accessScope = {}, status = "", limit, offset } = {}) {
+    list({ accessScope = {}, status = "", limit, offset, view } = {}) {
       const scopeKey = buildTaskScopeKey(accessScope);
       const normalizedStatus = normalizeText(status);
       const pagination = normalizePaginationParams({ limit, offset });
-
-      return [...runs.values()]
+      const listed = [...runs.values()]
         .filter(
           (run) =>
             run.scopeKey === scopeKey &&
@@ -741,6 +740,15 @@ export const createInMemoryAgentRunStore = ({
             ? undefined
             : pagination.offset + pagination.limit
         );
+
+      return view === "summary"
+        ? listed.map((run) => ({
+            runId: run.runId,
+            status: run.status,
+            goal: run.goal,
+            updatedAt: run.updatedAt,
+          }))
+        : listed;
     },
 
     // The PostgreSQL store's contract (postgres-agent-run-store.js): runs that
@@ -3184,7 +3192,7 @@ export const createAgentRunService = ({
     return run ? stripInternalRunFields(run) : null;
   },
 
-  async listRuns({ accessScope = {}, status = "", limit, offset } = {}) {
+  async listRuns({ accessScope = {}, status = "", limit, offset, view } = {}) {
     return {
       runs: toArray(
         await agentRunStore.list?.({
@@ -3192,6 +3200,8 @@ export const createAgentRunService = ({
           status,
           limit,
           offset,
+          // "summary": { runId, status, goal, updatedAt } per run.
+          view,
         })
       ).map(stripInternalRunFields),
     };

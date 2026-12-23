@@ -1724,6 +1724,37 @@ test("postgres agent run store list() uses parameterized LIMIT/OFFSET (never int
   assert.equal(listQuery.values[4], 25);
 });
 
+test("postgres agent run store list() selects only four columns of the same rows for view \"summary\"", async () => {
+  const updatedAt = "2026-06-14T00:00:00.000Z";
+  const captured = [];
+  const store = createPostgresAgentRunStore({
+    eventsTableName: "rag_agent_run_events_test",
+    query: async (queryText, values = []) => {
+      const [, columns, rest] = /^\s*SELECT([^]*?)(FROM[^]*)$/.exec(queryText);
+      captured.push({ columns: columns.split(",").map((column) => column.trim()), rest, values });
+      return {
+        rows: [{ goal: "Summarize the policy", run_id: "run-1", status: "completed", updated_at: new Date(updatedAt) }],
+      };
+    },
+    runMigrations: async () => ({ appliedMigrations: [], status: "ok" }),
+    tableName: "rag_agent_runs_test",
+  });
+  const options = { accessScope, limit: 50, offset: 25, status: "completed" };
+
+  const [wholeRun] = await store.list(options);
+  const summaries = await store.list({ ...options, view: "summary" });
+  const [whole, summary] = captured;
+
+  assert.deepEqual(summary.columns, ["run_id", "status", "goal", "updated_at"]);
+  assert.ok(whole.columns.includes("steps"));
+  assert.ok(Array.isArray(wholeRun.steps));
+  // The column list is the only difference: same tenant, status, order, page.
+  assert.deepEqual([summary.rest, summary.values], [whole.rest, whole.values]);
+  assert.deepEqual(summaries, [
+    { goal: "Summarize the policy", runId: "run-1", status: "completed", updatedAt },
+  ]);
+});
+
 test("postgres agent run creates are insert-only and reject duplicate run ids", async () => {
   const harness = createFakePostgresAgentRunHarness();
   const store = harness.createStore();
