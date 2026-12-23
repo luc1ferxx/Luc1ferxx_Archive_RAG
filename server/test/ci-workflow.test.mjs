@@ -220,6 +220,27 @@ test("npm test and the coverage gate hand their test children no LangSmith traci
   }
 });
 
+test("quality gate workflow parses the compose files and builds the app image, and starts and pushes nothing", async () => {
+  const workflow = await readFile(workflowPath, "utf8");
+  const containerJob = workflow.match(
+    /\n  container-build:\n([\s\S]*?)(?=\n  [a-zA-Z0-9_-]+:\n|$)/
+  )?.[0];
+
+  assert.ok(containerJob, "container-build must be a top-level job");
+  // A service whose profile is off is left out of the check.
+  for (const files of [
+    '-f docker-compose.yml --profile "*"',
+    '-f docker-compose.yml -f compose.rerank.yml --profile "*"',
+    '-f docker-compose.yml -f compose.demo.yml --profile "*"',
+    '-f docker-compose.yml -f compose.services.yml --profile "*"',
+    "-f server/evaluation/cross-encoder-service/compose.yaml",
+  ]) {
+    assert.ok(containerJob.includes(`\n          docker compose ${files} config --quiet\n`), files);
+  }
+  assert.match(containerJob, /\n        run: docker build \.\n/);
+  assert.doesNotMatch(containerJob, /secrets\.|push|\bup\b/);
+});
+
 test("quality gate workflow regenerates and validates current-commit evidence", async () => {
   const workflow = await readFile(workflowPath, "utf8");
 

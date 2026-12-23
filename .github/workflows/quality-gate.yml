@@ -97,6 +97,30 @@ jobs:
       - name: Run server tests with coverage gate
         run: npm run coverage:gate
 
+  # The server tests only read the compose files and the Dockerfile as text
+  # (deployment-contract.test.mjs). This job parses and builds them; it starts
+  # and pushes nothing.
+  container-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Check the compose files
+        # Every variable in them has a default, so none is set here. The check
+        # leaves out a service whose profile is off, so all profiles are on.
+        run: |
+          docker compose -f docker-compose.yml --profile "*" config --quiet
+          docker compose -f docker-compose.yml -f compose.rerank.yml --profile "*" config --quiet
+          docker compose -f docker-compose.yml -f compose.demo.yml --profile "*" config --quiet
+          docker compose -f docker-compose.yml -f compose.services.yml --profile "*" config --quiet
+          docker compose -f server/evaluation/cross-encoder-service/compose.yaml config --quiet
+
+      - name: Build the app image
+        run: docker build .
+
   quality-gate:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
