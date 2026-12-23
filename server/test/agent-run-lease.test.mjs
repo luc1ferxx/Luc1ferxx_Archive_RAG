@@ -162,6 +162,32 @@ test("only expired leases enter periodic recovery, and an interrupted capability
   assert.equal((await cancel()).run.status, "canceled");
 });
 
+test("a start takes no lease for a run that already waits for an operator; the sweep still releases one left on it", async () => {
+  const { first, second, recovery, store, expire } = fixture();
+  await first.createRun({ ...target, goal: "interrupted" });
+  const start = (options) => recovery.recoverOnStartup({ mode: "auto", ...options });
+  assert.equal((await start()).manualRecoveredCount, 1);
+
+  const marked = await store.get(target);
+  const { acquireLease } = store;
+  store.acquireLease = () => assert.fail("The next start took a lease.");
+  const next = await start();
+  assert.deepEqual([next.skippedCount, next.recoveredCount], [1, 0]);
+  assert.deepEqual(await store.get(target), marked);
+  store.acquireLease = acquireLease;
+
+  // Its worker died after the mark. If the sweep skipped the run as well, it
+  // would list it for good and every write without a lease would be refused.
+  await store.acquireLease({ ...target, ttlMs: 30_000 });
+  expire();
+  assert.equal((await start({ expiredOnly: true })).skippedCount, 1);
+  assert.deepEqual((await second.listRecoverableRuns({ expiredOnly: true })).runs, []);
+
+  // Running again, after an approval or a retry: a new interruption.
+  await first.updateRun({ ...target, patch: { status: "running" } });
+  assert.equal((await start()).manualRecoveredCount, 1);
+});
+
 test("a renewal that throws is retried, and the run goes on under its lease", async () => {
   const { first, second, store } = fixture(30);
   const renewals = scriptRenewals(store);

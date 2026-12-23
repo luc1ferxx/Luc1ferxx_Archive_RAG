@@ -90,6 +90,8 @@ export const runRetriableStep = async ({
 
   let result;
 
+  // Both outcomes replace the summary the step was queued with ("Retry queued
+  // for ..."); a handler's own summary wins.
   try {
     throwIfRequestCancelled();
     result = await execute({
@@ -102,12 +104,15 @@ export const runRetriableStep = async ({
     const runAfterStep = await agentRunService.updateRunStep({
       accessScope,
       eventType: "step_failed",
-      patch: buildStepPatch(buildFailedPatch, {
-        error,
-        input,
-        run,
-        step,
-      }),
+      patch: {
+        summary: `${step.label} failed.`,
+        ...buildStepPatch(buildFailedPatch, {
+          error,
+          input,
+          run,
+          step,
+        }),
+      },
       runId: run.runId,
       status: AGENT_RUN_STEP_STATUSES.failed,
       stepId: step.id,
@@ -128,13 +133,16 @@ export const runRetriableStep = async ({
   const runAfterStep = await agentRunService.updateRunStep({
     accessScope,
     eventType: "step_completed",
-    patch: buildStepPatch(buildCompletedPatch, {
-      citations,
-      input,
-      result,
-      run,
-      step,
-    }),
+    patch: {
+      summary: `${step.label} completed.`,
+      ...buildStepPatch(buildCompletedPatch, {
+        citations,
+        input,
+        result,
+        run,
+        step,
+      }),
+    },
     runId: run.runId,
     status: AGENT_RUN_STEP_STATUSES.completed,
     stepId: step.id,

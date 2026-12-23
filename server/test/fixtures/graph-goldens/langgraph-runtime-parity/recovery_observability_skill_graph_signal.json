@@ -1464,7 +1464,7 @@
           "retryOfStepId": "manual-retry-step",
           "startedAt": "",
           "status": "completed",
-          "summary": "Retry queued for document_rag.",
+          "summary": "document_rag completed.",
           "traceStepId": "",
           "type": "document_rag",
           "updatedAt": "<time>"

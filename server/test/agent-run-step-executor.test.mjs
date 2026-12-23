@@ -611,6 +611,62 @@ test("an approved capability step's summary says how the call ended", async () =
   assert.equal(upstream.step.summary, "Capability call failed: Capability execution failed.");
 });
 
+test("a retried step's summary says how the retry ended", async () => {
+  // It is queued as "Retry queued for ..."; once it has run, that no longer
+  // holds. The capability step above has a summary of its own.
+  const retry = async ({ chat, label, type }) => {
+    const agentRunService = createAgentRunService({
+      agentRunStore: createInMemoryAgentRunStore(),
+    });
+    const runId = "run-retry-summary";
+
+    await createCompletedRunWithSteps(agentRunService, {
+      runId,
+      steps: [{
+        id: "step",
+        input: { docIds: ["doc-1"], question: "Who approves?" },
+        label,
+        status: "failed",
+        type,
+      }],
+    });
+    await createAgentRunStepExecutor({
+      agentRunService,
+      executeDocumentRagStep: createDocumentRagStepExecutor({ ragService: { chat } }),
+      executeResearchQuestionStep: createResearchQuestionStepExecutor({ ragService: { chat } }),
+    })
+      .retryStep({ accessScope, runId, stepId: "step" })
+      .catch(() => null);
+
+    const { steps } = await agentRunService.getRun({ accessScope, runId });
+    const { status, summary } = steps.find((step) => step.retryOfStepId === "step");
+
+    return { status, summary };
+  };
+  const excerpt = "The policy requires manager approval.";
+  const answers = async () => ({
+    citations: [{ docId: "doc-1", excerpt, rank: 1 }],
+    text: `${excerpt} [Source 1]`,
+  });
+  const throws = async () => {
+    throw new Error("The model backend is down.");
+  };
+
+  for (const [type, label] of [
+    ["document_rag", "Document RAG"],
+    ["research_question", "Research Question"],
+  ]) {
+    assert.deepEqual(await retry({ chat: answers, label, type }), {
+      status: "completed",
+      summary: `${label} completed.`,
+    });
+    assert.deepEqual(await retry({ chat: throws, label, type }), {
+      status: "failed",
+      summary: `${label} failed.`,
+    });
+  }
+});
+
 test("agent run step executor has no resume: an interrupted step is never run on its own", () => {
   const executor = createAgentRunStepExecutor({
     agentRunService: createAgentRunService({

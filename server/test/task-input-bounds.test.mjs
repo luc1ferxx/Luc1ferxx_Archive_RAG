@@ -190,6 +190,13 @@ test("task, run and trigger ids, list filters and action payloads are bounded", 
   assert.equal((await accepts("/agent-runs?status=failed")).input.status, "failed");
   await accepts("/agent-triggers?enabledOnly=true");
 
+  // The run list has one other view; any other value is refused, not ignored.
+  for (const query of ["view=full", "view=", "view=summary&view=summary"]) {
+    await refuses(/^view must be "summary"\.$/, `/agent-runs?${query}`);
+  }
+  assert.equal((await accepts("/agent-runs?view=summary")).input.view, "summary");
+  assert.equal((await accepts("/agent-runs")).input.view, undefined);
+
   // Path parameters.
   await refuses(/taskId must be at most 8/, `/tasks/${long}`);
   await refuses(/runId must be at most 8/, `/agent-runs/${long}`);
