@@ -38,9 +38,8 @@ export const createAgentRunLeaseScope = ({ store, ttlMs = RUN_LEASE_TTL_MS }) =>
       try {
         if (!await store.renewLease({ ...target, lease })) state.lost = true;
       } catch {
-        // A lost acknowledgement is uncertain. Stop writing, and let expiry
-        // (not an unconditional release) decide when takeover is safe.
-        state.lost = true;
+        // A renewal that throws is no proof of loss: the next tick retries.
+        // The store refuses a write whose lease has expired or changed owner.
       }
       if (!state.closed && !state.lost) schedule();
     };
