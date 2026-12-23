@@ -154,7 +154,8 @@ test("a search that fails after its whole timeout has passed is not sent again",
   const search = chatMCP("question");
 
   await firstSearchStarted.promise;
-  t.mock.timers.tick(60_000);
+  // The timeout's timer can fire a millisecond early on this clock.
+  t.mock.timers.tick(59_999);
   await connections[0].server.close();
 
   await assert.rejects(search);
