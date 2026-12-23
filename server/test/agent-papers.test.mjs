@@ -71,14 +71,51 @@ test("paper candidate coverage drops unpaired diagnostics and never copies passa
   assert.deepEqual(rejected.patchValidationCodes, ["invalid_node_shape"]);
 });
 
+const runPapers = (dir, args, nodeOptions = []) => promisify(execFile)(process.execPath, [...nodeOptions,
+  fileURLToPath(new URL("../evaluation/run-agent-papers.mjs", import.meta.url)),
+  "--pair", "compare_react_toolformer_tool_use", ...args], {
+  cwd: dir, env: { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE },
+});
+
+test("a paper request that throws is an error row, the next one still runs, and the CLI exits 1", async () => {
+  // Preloaded into the CLI: the model is down for the first question, which
+  // ends that agent request with an error (rag/dependency-outage.js).
+  const simulator = new URL("../evaluation/agent-benchmark-simulator.js", import.meta.url).href;
+  const downOnce = "data:text/javascript," + encodeURIComponent(`
+    const { simulatedProvider } = await import("${simulator}");
+    const { embedQuery } = simulatedProvider;
+    simulatedProvider.embedQuery = async () => {
+      simulatedProvider.embedQuery = embedQuery;
+      throw Object.assign(new Error("Model down"), { code: "CIRCUIT_OPEN" });
+    };
+  `);
+  const dir = await mkdtemp(join(tmpdir(), "paper-error-test-"));
+  const output = join(dir, "report.json");
+  try {
+    await assert.rejects(runPapers(dir, ["--arms", "rules,llm", "--kinds", "compare", "--output", output],
+      ["--import", downOnce]), { code: 1 });
+    const { rows, summary } = JSON.parse(await readFile(output, "utf8"));
+    assert.deepEqual(rows.map(({ arm, error, status }) => ({ arm, error, status })), [
+      { arm: "rules", error: "AGENT_DEPENDENCY_UNAVAILABLE", status: 503 },
+      { arm: "llm", error: null, status: 200 },
+    ]);
+    // Measured like any other row, from the run the request left behind.
+    assert.deepEqual(rows[0].states.map(({ status }) => status), ["failed"]);
+    assert.equal(rows[0].candidateHits, null);
+    assert.equal(rows[0].evidenceAndSteps, false);
+    assert.ok(rows[1].reads[0].pages.length > 0);
+    assert.deepEqual(summary.map(({ candidateTraces, errors, n }) => ({ candidateTraces, errors, n })), [
+      { candidateTraces: 0, errors: 1, n: 1 }, { candidateTraces: 1, errors: 0, n: 1 },
+    ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("pinned paper CLI ingests scoped documents and exercises a dependent retry without a provider", { timeout: 60000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "paper-test-"));
   const output = join(dir, "report.json");
-  const script = fileURLToPath(new URL("../evaluation/run-agent-papers.mjs", import.meta.url));
-  const run = () => promisify(execFile)(process.execPath, [script, "--pair", "compare_react_toolformer_tool_use",
-    "--arms", "rules,llm-replan", "--kinds", "interrupted", "--output", output], {
-    cwd: dir, env: { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE },
-  });
+  const run = () => runPapers(dir, ["--arms", "rules,llm-replan", "--kinds", "interrupted", "--output", output]);
   try {
     await run();
     const report = JSON.parse(await readFile(output, "utf8"));
