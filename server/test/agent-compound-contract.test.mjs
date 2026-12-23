@@ -190,7 +190,7 @@ test("the answer, the approval, and what follows approve, deny or a failure spea
     const last = { approve, deny, fail };
     for (const outcome of Object.keys(last)) {
       const result = await run({ question });
-      assert.equal(result.agentAnswer, [...facts, waiting, "Approve Create Task?"].join("\n"));
+      assert.equal(result.agentAnswer, [...facts, waiting].join("\n"));
       const [{ inputPreview }] = result.approvalGates;
       assert.equal(inputPreview.title, title);
       assert.ok(inputPreview.description.startsWith(condition + " " + facts[0]));
@@ -203,7 +203,7 @@ test("the answer, the approval, and what follows approve, deny or a failure spea
       else await decided;
       const { result: stored } = await result.agentRunService.getRun({ accessScope, runId: result.runId });
       assert.deepEqual(stored.agentTaskPlan.goals.map(g => g.summary), [facts.slice(0, 3).join("\n"), facts[3], last[outcome]]);
-      if (outcome !== "fail") assert.ok(stored.answer.startsWith([...facts, last[outcome]].join("\n")), stored.answer);
+      if (outcome !== "fail") assert.equal(stored.answer, [...facts, last[outcome]].join("\n"));
       // Labels and criteria included: the plan holds no text in another language.
       for (const { label, successCriteria } of stored.agentTaskPlan.goals) {
         assert.equal(isChinese(label + successCriteria), isChinese(question));

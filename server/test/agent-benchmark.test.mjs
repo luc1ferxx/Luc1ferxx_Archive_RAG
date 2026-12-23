@@ -67,7 +67,7 @@ const fixture = (testCase) => {
     arm: "llm-replan", testCase, status: 200, chatCalls: 1,
     body: {
       agentTaskPlan, ragSources,
-      agentAnswer: answer + (condition?.met ? "\nApprove Create Task?" : ""),
+      agentAnswer: answer,
       agentObservability: { intentPlanner: { candidateIntentIds: [testCase.intent], selectedIntentId: "document" } },
       approvalGates: condition?.met ? [{ capabilityId: "task.create", status: "pending" }] : [],
     },

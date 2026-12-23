@@ -109,7 +109,7 @@ export const buildCapabilityResumeResponse = ({
   const sources = taskPlan?.evidence.filter(row => row.status === "verified")
     .map(({ docId, fileName, pageNumber, sourceRank: rank }) => ({ docId, fileName, pageNumber, rank }))
     .sort((a, b) => a.rank - b.rank) ?? answer.citations;
-  const text = taskPlan ? [...taskPlan.goals.map(g => g.summary), answer.text].join("\n") : answer.text;
+  const text = taskPlan ? taskPlan.goals.map(g => g.summary).join("\n") : answer.text;
 
   return {
     ...(taskPlan ? { agentTaskPlan: taskPlan } : {}),

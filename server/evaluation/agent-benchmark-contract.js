@@ -138,8 +138,7 @@ export const inspectContractOutput = ({ testCase, plan, sources, answer }) => {
   }
   if (condition) {
     const expected = condition.met ? phrase.waiting : phrase.skipped;
-    if (normalize(action?.summary) !== expected || rendered[next++] !== expected ||
-        (condition.met && rendered[next++] !== "Approve Create Task?")) issues.add("action_summary");
+    if (normalize(action?.summary) !== expected || rendered[next++] !== expected) issues.add("action_summary");
   }
   if (rendered.length !== next) issues.add("unexpected_content");
   return [...issues];
