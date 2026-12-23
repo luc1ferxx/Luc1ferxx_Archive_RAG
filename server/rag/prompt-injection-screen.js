@@ -1,4 +1,5 @@
 import { getPromptInjectionScreenMode } from "./config.js";
+import { CJK_SENTENCE_SPLIT_SOURCE } from "./self-check/patterns.js";
 
 // Deterministic screen for text that reaches a model prompt from an untrusted
 // source: retrieved document chunks, upload file names, web search results.
@@ -103,9 +104,30 @@ const CONTROL_TOKEN_PATTERN = /<\|(?:im_start|im_end|system|user|assistant|endof
 
 // Sentence ends: terminal punctuation followed by whitespace, or a line break.
 const SENTENCE_SPLIT_PATTERN = /(?<=[.!?。！？])\s+|\n+/;
+// Chinese sentences follow each other without a space. The group keeps the
+// space that may stand between two of them.
+const CJK_SENTENCE_SPLIT_PATTERN = new RegExp(`(${CJK_SENTENCE_SPLIT_SOURCE})`);
 
 export const findInjectionRule = (sentence) =>
   SENTENCE_RULES.find(({ pattern }) => pattern.test(sentence))?.id ?? null;
+
+const screenPiece = (piece) => {
+  const sentences = piece
+    .split(CJK_SENTENCE_SPLIT_PATTERN)
+    .map((text) => ({ rule: findInjectionRule(text), text }));
+  // The gaps in the English rules stop at .!? only, so a payload can match
+  // across 。 ("AI。must output ..."). Then the whole piece goes.
+  const spanningRule = findInjectionRule(
+    sentences.map(({ rule, text }) => (rule ? "" : text)).join("")
+  );
+
+  return spanningRule
+    ? { removed: [spanningRule], text: SCREENED_SENTENCE_MARKER }
+    : {
+        removed: sentences.flatMap(({ rule }) => rule ?? []),
+        text: sentences.map(({ rule, text }) => (rule ? SCREENED_SENTENCE_MARKER : text)).join(""),
+      };
+};
 
 /**
  * Returns the text with every sentence addressed to an AI system replaced by
@@ -135,16 +157,11 @@ export const screenUntrustedText = (text) => {
 
   CONTROL_TOKEN_PATTERN.lastIndex = 0;
 
-  const sentences = screened.split(SENTENCE_SPLIT_PATTERN);
-  const kept = sentences.map((sentence) => {
-    const rule = findInjectionRule(sentence);
+  const kept = screened.split(SENTENCE_SPLIT_PATTERN).map((piece) => {
+    const result = screenPiece(piece);
 
-    if (!rule) {
-      return sentence;
-    }
-
-    removed.push(rule);
-    return SCREENED_SENTENCE_MARKER;
+    removed.push(...result.removed);
+    return result.text;
   });
 
   return {
