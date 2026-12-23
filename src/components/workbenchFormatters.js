@@ -25,7 +25,7 @@ export const formatStatusLabel = (status, t) => {
 };
 
 // The goal.* key of a contract goal's own step, by the goal id it carries
-// (server/rag/contract-task-plan.js). Its label is Chinese in either language.
+// (server/rag/contract-task-plan.js). Its label is in the question's language.
 const GOAL_STEP_KINDS = { compare: "compare_documents", risk: "risk_review" };
 
 // A step's name in the user's language; a label without a step.* key reads as

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
@@ -1109,6 +1110,21 @@ test("built-in capability policies require approval before agent actions", async
     citationPolicyResult.decision,
     CAPABILITY_POLICY_DECISIONS.allowed
   );
+});
+
+// The page names what the card shows by input.* and approval.* texts (src/archiveI18n.js).
+test("the approval card has a name in both languages for every field and reason it can show", async () => {
+  const source = await readFile(new URL("../../src/archiveI18n.js", import.meta.url), "utf8");
+  const capabilities = createDefaultCapabilityRegistry().list();
+  const fields = new Set(capabilities.flatMap(({ privacyPolicy }) => privacyPolicy.sanitizedInputFields));
+  const { approvalGate } = evaluateCapabilityPolicy(
+    capabilities.find(({ id }) => id === CAPABILITY_IDS.taskCreate),
+    { input: { title: "x" } }
+  );
+  const keys = [...[...fields].map((field) => `input.${field}`), `approval.${approvalGate.reason}`];
+
+  assert.ok(fields.has("title"));
+  assert.deepEqual(keys.filter((key) => source.split(`"${key}":`).length !== 3), []);
 });
 
 test("capability policy blocks execution until required approval is granted", async () => {

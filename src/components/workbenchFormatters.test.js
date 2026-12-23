@@ -137,7 +137,8 @@ describe("workbench formatters", () => {
   });
 
   // The goal steps as server/rag/agent-contract-execution.js adds them: their
-  // labels are Chinese (server/rag/contract-task-plan.js), every other English.
+  // labels are in the question's language (server/rag/contract-task-plan.js),
+  // every other English.
   test("a step is named in the app's language, a contract goal like its node in the replay", () => {
     const steps = [
       { label: "Plan", type: "plan" },

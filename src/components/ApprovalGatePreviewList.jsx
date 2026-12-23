@@ -1,5 +1,5 @@
 import React from "react";
-import { formatStatusLabel, formatStepLabel } from "./workbenchFormatters";
+import { formatStatusLabel, formatStepLabel, translateCode } from "./workbenchFormatters";
 
 const toArray = (value) => (Array.isArray(value) ? value : []);
 
@@ -23,7 +23,7 @@ const formatPreviewValue = (value, t) => {
   return String(value);
 };
 
-const ApprovalGatePreviewList = ({ ariaLabel, gates = [], t }) => {
+const ApprovalGatePreviewList = ({ ariaLabel, gates = [], renderActions, t }) => {
   const pendingGates = toArray(gates).filter(
     (gate) => (gate?.status ?? "pending") === "pending"
   );
@@ -61,7 +61,7 @@ const ApprovalGatePreviewList = ({ ariaLabel, gates = [], t }) => {
               <span>{formatStatusLabel(gate?.status, t)}</span>
             </div>
             {gate?.reason ? (
-              <div className="archive-approval-copy">{gate.reason}</div>
+              <div className="archive-approval-copy">{translateCode("approval", gate.reason, t) ?? gate.reason}</div>
             ) : null}
             {previewEntries.length > 0 ? (
               <div className="archive-approval-preview">
@@ -70,7 +70,7 @@ const ApprovalGatePreviewList = ({ ariaLabel, gates = [], t }) => {
                     className="archive-approval-preview-row"
                     key={field}
                   >
-                    <span>{field}</span>
+                    <span>{translateCode("input", field, t) ?? field}</span>
                     <strong>{formatPreviewValue(value, t)}</strong>
                   </div>
                 ))}
@@ -87,6 +87,7 @@ const ApprovalGatePreviewList = ({ ariaLabel, gates = [], t }) => {
                 ))}
               </div>
             ) : null}
+            {renderActions?.(gate)}
           </div>
         );
       })}

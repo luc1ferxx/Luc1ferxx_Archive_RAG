@@ -250,7 +250,7 @@ describe("AgentRunCenter", () => {
       screen.getByRole("region", { name: "Pending capability approvals" })
     ).toBeInTheDocument();
     expect(screen.getByText("Web search")).toBeInTheDocument();
-    expect(screen.getByText("query")).toBeInTheDocument();
+    expect(screen.getByText("Query")).toBeInTheDocument();
     expect(screen.getByText("current renewal rules")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
 
@@ -356,14 +356,14 @@ describe("AgentRunCenter", () => {
       )
     ).toBeInTheDocument();
     expect(screen.getByText("Report export")).toBeInTheDocument();
-    expect(screen.getByText("format")).toBeInTheDocument();
+    expect(screen.getByText("Format")).toBeInTheDocument();
     expect(screen.getByText("markdown")).toBeInTheDocument();
-    expect(screen.getByText("title")).toBeInTheDocument();
+    expect(screen.getByText("Title")).toBeInTheDocument();
     expect(screen.getAllByText("Risk report")).toHaveLength(2);
     expect(screen.getByText("Follow-up task")).toBeInTheDocument();
-    expect(screen.getByText("priority")).toBeInTheDocument();
+    expect(screen.getByText("Priority")).toBeInTheDocument();
     expect(screen.getByText("medium")).toBeInTheDocument();
-    expect(screen.getByText("tags")).toBeInTheDocument();
+    expect(screen.getByText("Tags")).toBeInTheDocument();
     expect(screen.getByText("agent-goal, follow-up")).toBeInTheDocument();
     fireEvent.click(
       screen.getByRole("button", { name: "Approve deliverables" })

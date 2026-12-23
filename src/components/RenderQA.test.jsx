@@ -840,7 +840,7 @@ describe("RenderQA", () => {
       screen.getByText(/Long values and lists may be truncated or hidden/)
     ).toBeInTheDocument();
     expect(screen.getByText("Web Search")).toBeInTheDocument();
-    expect(screen.getByText("question")).toBeInTheDocument();
+    expect(screen.getByText("Question")).toBeInTheDocument();
     expect(
       screen.getAllByText("Search the web for the current launch date.").length
     ).toBeGreaterThan(0);
@@ -855,6 +855,11 @@ describe("RenderQA", () => {
         }),
         turnIndex: 0,
       })
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+    expect(handleApprovalAction).toHaveBeenLastCalledWith(
+      expect.objectContaining({ action: "deny", turnIndex: 0 })
     );
   });
 

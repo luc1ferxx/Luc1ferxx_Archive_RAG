@@ -5,6 +5,7 @@ import { formatDocumentLocation, getLocationUnit } from "../documentLocation";
 import AgentTraceDetail, { formatAgentMode } from "./AgentTraceDetail";
 import AgentTraceOverview from "./AgentTraceOverview";
 import { ChatReplay } from "./AgentExecutionReplay";
+import ApprovalGatePreviewList from "./ApprovalGatePreviewList";
 import EvidenceSummaryPanel from "./EvidenceSummaryPanel";
 import SpotlightCard from "./react-bits/SpotlightCard";
 import {
@@ -105,92 +106,34 @@ const getRetryableSteps = (steps) => {
 
 const isPendingGate = (gate = {}) => (gate.status ?? "pending") === "pending";
 
-const ApprovalGatePanel = ({ gates, isActionPending, onApprovalAction, t, turnIndex }) => {
-  if (!Array.isArray(gates) || gates.length === 0) {
-    return null;
-  }
-
-  return (
-    <div className="archive-approval-panel" aria-label={t("run.pendingApprovals")}>
-      <div className="archive-source-section-label">{t("run.pendingApproval")}</div>
-      <div className="archive-approval-copy">{t("run.previewPolicy")}</div>
-      {gates.map((gate, gateIndex) => {
-        const inputPreview = gate.inputPreview ?? {};
-        const previewEntries = Object.entries(inputPreview);
-        const riskFlags = Array.isArray(gate.riskFlags) ? gate.riskFlags : [];
-
-        return (
-          <div key={gate.id ?? gate.capabilityId ?? gateIndex} className="archive-approval-item">
-            <div className="archive-approval-head">
-              <strong>
-                {formatStepLabel({ label: gate.capabilityLabel ?? gate.capabilityId ?? t("run.capability") }, t)}
-              </strong>
-              <span>{formatStatusLabel(gate.status, t)}</span>
-            </div>
-            {gate.reason ? (
-              <div className="archive-approval-copy">{gate.reason}</div>
-            ) : null}
-            {previewEntries.length > 0 ? (
-              <div className="archive-approval-preview">
-                {previewEntries.map(([field, value]) => (
-                  <div key={field} className="archive-approval-preview-row">
-                    <span>{field}</span>
-                    <strong>{Array.isArray(value) ? value.join(", ") : String(value)}</strong>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="archive-approval-copy">{t("run.inputHidden")}</div>
-            )}
-            {riskFlags.length > 0 ? (
-              <div className="archive-approval-risk-list">
-                {riskFlags.map((flag) => (
-                  <span key={flag} className="archive-answer-chip is-warning">
-                    {formatStatusLabel(flag, t)}
-                  </span>
-                ))}
-              </div>
-            ) : null}
-            {onApprovalAction && gate.status === "pending" ? (
-              <div className="archive-approval-actions">
-                <button
-                  type="button"
-                  className="archive-approval-button is-primary"
-                  disabled={isActionPending}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onApprovalAction({
-                      action: "approve",
-                      gate,
-                      turnIndex,
-                    });
-                  }}
-                >
-                  {t("run.approve")}
-                </button>
-                <button
-                  type="button"
-                  className="archive-approval-button"
-                  disabled={isActionPending}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onApprovalAction({
-                      action: "deny",
-                      gate,
-                      turnIndex,
-                    });
-                  }}
-                >
-                  {t("run.deny")}
-                </button>
-              </div>
-            ) : null}
-          </div>
-        );
-      })}
-    </div>
-  );
-};
+const ApprovalGatePanel = ({ gates, isActionPending, onApprovalAction, t, turnIndex }) => (
+  <ApprovalGatePreviewList
+    ariaLabel={t("run.pendingApprovals")}
+    gates={gates}
+    renderActions={
+      onApprovalAction &&
+      ((gate) => (
+        <div className="archive-approval-actions">
+          {["approve", "deny"].map((action) => (
+            <button
+              key={action}
+              type="button"
+              className={`archive-approval-button ${action === "approve" ? "is-primary" : ""}`}
+              disabled={isActionPending}
+              onClick={(event) => {
+                event.stopPropagation();
+                onApprovalAction({ action, gate, turnIndex });
+              }}
+            >
+              {t(`run.${action}`)}
+            </button>
+          ))}
+        </div>
+      ))
+    }
+    t={t}
+  />
+);
 
 const AgentRunStepDetails = ({ step, stepIndex, t }) => {
   const inputText = stringifyDetailValue(step.input);
