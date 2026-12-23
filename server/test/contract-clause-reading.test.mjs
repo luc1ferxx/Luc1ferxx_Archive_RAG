@@ -69,9 +69,6 @@ test("ordinary clause wordings are read with their figure, or left unread on pur
     ["notice_days", "missing", "Either party may terminate this Agreement for cause upon thirty (30) days' written notice."],
     ["notice_days", "missing", "甲方欠款的，乙方可提前10日书面通知解除合同。"],
     ["notice_days", "missing", "乙方有下列情形之一的，甲方有权提前10日书面通知乙方解除本合同：（一）破产或清算；（二）逾期交货超过15日。"],
-    ["notice_days", "missing", "Either party may terminate this Agreement upon 10 days' written notice, provided that the other party is in material breach."],
-    ["notice_days", "missing", "乙方逾期付款的，除承担违约责任外，甲方可提前10日书面通知解除合同。"],
-    ["notice_days", "missing", "乙方不支付任何一期租金的，甲方可提前10日书面通知解除合同。"],
     // The same words where they state no breach.
     ["notice_days", 30, "Customer may terminate this Agreement upon 30 days' prior written notice and shall not pay any early termination fee."],
     ["notice_days", 30, "Either party may terminate this Agreement upon 30 days' written notice, and immediately if the other party becomes insolvent."],
@@ -148,6 +145,31 @@ test("ordinary clause wordings are read with their figure, or left unread on pur
     // Known limit (the shortcut in bindContractEvidence): a main clause in an unknown wording is not seen, so the side clause gives the value.
     ["notice_days", 5, "A party wishing to end this Agreement must notify the other party in writing 45 days beforehand. Customer may terminate any Statement of Work on 5 days written notice."],
   ]) assert.equal(read(field, text), expected, text);
+});
+
+// The rule was widened and narrowed by single sentences, and each time broke others: cross them in both directions.
+test("a breach that is the condition hides the figure wherever it stands; beside a right to end at will it hides nothing", () => {
+  const conditional = [
+    ...["fails to pay any invoice", "is in material breach", "is in arrears", "becomes insolvent", "does not pay the fees when due", "is not performing its duties"].flatMap(breach => [
+      `If the other party ${breach}, a party may terminate this Agreement upon 10 days' written notice.`,
+      ...["", " to the other party", ", without liability"].flatMap(middle => ["if", "where", "provided that"].map(word =>
+        `Either party may terminate this Agreement upon 10 days' written notice${middle}, ${word} the other party ${breach}.`)),
+    ]),
+    ...["逾期付款", "不支付任何一期租金", "不支付利息", "欠付租金", "未付清款项", "破产", "违约"].flatMap(breach => [
+      `如乙方${breach}，甲方可提前10日书面通知乙方解除本合同。`,
+      `乙方${breach}的，除承担违约责任外，甲方可提前10日书面通知乙方解除本合同。`,
+      `乙方${breach}的，甲方可要求支付违约金，也可提前10日书面通知乙方解除本合同。`,
+    ]),
+  ];
+  const atWill = [
+    ...["", "Other than in the event of insolvency, ", "The Services are invoiced monthly in arrears and "].flatMap(head =>
+      ["", " without paying any termination fee", ", and immediately if the other party becomes insolvent", ", and may terminate immediately if the other party fails to pay", ", or immediately if the other party is in breach", ", provided that it is not in arrears"]
+        .map(tail => `${head}either party may terminate this Agreement upon 30 days' written notice${tail}.`)),
+    ...["", "除一方破产外，", "在不支付任何违约金的情况下，", "在结清全部欠款的前提下，", "无论对方是否违约，"].flatMap(head =>
+      ["", "，双方互不支付违约金", "，一方破产的，另一方可立即解除合同"].map(tail => `${head}任何一方可提前30日书面通知对方解除本合同${tail}。`)),
+  ];
+  assert.deepEqual(conditional.filter(text => read("notice_days", text) !== "missing"), []);
+  assert.deepEqual(atWill.filter(text => read("notice_days", text) !== 30), []);
 });
 
 test("two different values in one contract are a conflict that cites both quotes and blocks the to-do", () => {
