@@ -832,11 +832,14 @@ test("the task sentence does not add a period to a title the action Skill alread
     await sentence("Add a todo: can we renew before May?"),
     "Task recorded: Can we renew before May?"
   );
-  // The action stands last: nothing follows it, so the request itself is the title.
-  assert.equal(
-    await sentence("When the build finishes, create a task."),
-    "Task recorded: When the build finishes, create a task."
-  );
+  // Nothing introduces a title: the request itself is the title, not "Please." or "For me."
+  for (const question of [
+    "When the build finishes, create a task.",
+    "When the build finishes, create a task please.",
+    "If the invoice is late, create a task for me.",
+  ]) {
+    assert.equal(await sentence(question), `Task recorded: ${question}`);
+  }
 });
 
 test("artifact-producing capability reports missing storage as a typed write failure", async () => {
