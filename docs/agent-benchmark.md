@@ -8,14 +8,14 @@ npm run eval:agent-benchmark -- --only gap-06,conditional-04,conditional-06,reco
 node --import ./test/keep-event-loop-alive.mjs --test test/agent-benchmark.test.mjs
 ```
 
-真实模型需显式传 `--real`，直接读取 shell 环境。先用以下命令做本机小样本验证。端口与模型名按本地服务调整。连接计费端点会产生实际费用。
+真实模型需显式传 `--real`，直接读取 shell 环境。先用以下命令做本机小样本验证。其中 single-03 和 compare-04 会调对话模型，其余 6 题由规则完成，最多调向量模型。端口与模型名按本地服务调整。连接计费端点会产生实际费用。
 
 ```sh
 OPENAI_BASE_URL=http://127.0.0.1:11434/v1 OPENAI_API_KEY=ollama \
 OPENAI_EMBEDDING_MODEL=nomic-embed-text OPENAI_CHAT_MODEL=qwen2.5:7b \
 RAG_ANSWER_TEMPERATURE=0 RAG_ANSWER_MAX_TOKENS=256 \
 npm run eval:agent-benchmark -- --real --arms llm,llm-replan \
-  --only single-02,compare-05,multistep-01,gap-01,gap-06,conditional-04,conditional-06,recovery-01 \
+  --only single-03,compare-04,multistep-01,gap-01,gap-06,conditional-04,conditional-06,recovery-01 \
   --output /tmp/contracts-local.json
 ```
 
