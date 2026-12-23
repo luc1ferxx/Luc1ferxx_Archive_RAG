@@ -77,7 +77,7 @@ const buildNodes = (plan, graph, steps, t) => {
       const summary = step?.summary || (execution?.reason && formatStatusLabel(execution.reason, t));
       return {
         id: node.nodeId,
-        label: translateCode("goal", skill, t) || translateCode("mode", skill, t) || step?.label || skill || node.nodeId,
+        label: (step && formatStepLabel(step, t)) || translateCode("goal", skill, t) || translateCode("mode", skill, t) || skill || node.nodeId,
         status: execution?.status ?? (graph.executed === false ? "not_run" : "unknown"),
         dependsOn: node.dependsOn ?? execution?.dependsOn,
         summary: savedEmptyRead ? t("replay.savedEmptyRead")

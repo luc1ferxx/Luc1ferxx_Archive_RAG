@@ -11,6 +11,14 @@ import { getRecoveryActionSuccessMessage } from "../components/workbenchFormatte
 const getBackendMessage = (error, fallbackMessage) =>
   error.response?.data?.error ?? fallbackMessage;
 
+// The document card of a plain to-do holds the approval question: it too must
+// say how the approval ended. Beside a document answer it stays.
+const replaceAnswer = (answer = {}, text) => ({
+  ...answer,
+  agentAnswer: text,
+  ...(answer.ragAnswer && answer.ragAnswer === answer.clarification?.question && { ragAnswer: text }),
+});
+
 const buildAgentRunActionAnswer = (currentAnswer = {}, result = {}) => {
   const run = result?.run;
   const nextAnswer = result?.response
@@ -133,7 +141,7 @@ export const useAgentRunActions = ({
           ...currentTurn,
           answer: {
             ...buildAgentRunActionAnswer(
-              { ...currentTurn.answer, agentAnswer: t("app.approvalDeniedAnswer") },
+              replaceAnswer(currentTurn.answer, t("app.approvalDeniedAnswer")),
               { run: result?.run }
             ),
             agentRunSteps: result?.run?.steps ?? [],
@@ -156,13 +164,15 @@ export const useAgentRunActions = ({
           run.status === "waiting_for_user"
             ? answer
             : {
-                ...answer,
-                agentAnswer: [
-                  run.result?.agentTaskPlan && answer.agentAnswer,
-                  t("app.approvalNotCompletedAnswer", { reason: backendMessage }),
-                ]
-                  .filter(Boolean)
-                  .join("\n"),
+                ...replaceAnswer(
+                  answer,
+                  [
+                    run.result?.agentTaskPlan && answer.agentAnswer,
+                    t("app.approvalNotCompletedAnswer", { reason: backendMessage }),
+                  ]
+                    .filter(Boolean)
+                    .join("\n")
+                ),
                 clarification: { ...(answer.clarification ?? {}), needed: false },
               }
         );

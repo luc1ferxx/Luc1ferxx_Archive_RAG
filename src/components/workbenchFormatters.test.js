@@ -169,7 +169,7 @@ describe("workbench formatters", () => {
     ]);
   });
 
-  test("an English step name is the server's own label", () => {
+  test("an English step name repeats its key", () => {
     const names = Object.entries(TRANSLATIONS.en).filter(([key]) => key.startsWith("step."));
 
     expect(names).not.toHaveLength(0);

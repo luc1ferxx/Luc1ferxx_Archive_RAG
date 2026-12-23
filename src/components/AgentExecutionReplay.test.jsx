@@ -3,7 +3,9 @@ import { vi } from "vitest";
 import { createTranslator } from "../archiveI18n";
 import { fetchAgentRun, fetchAgentRuns } from "../archiveApi";
 import AgentRunCenter from "./AgentRunCenter";
+import { getReplayModel } from "./agentReplayModel";
 import RenderQA from "./RenderQA";
+import { formatStepLabel } from "./workbenchFormatters";
 
 vi.mock("../archiveApi", () => ({ fetchAgentRun: vi.fn(), fetchAgentRuns: vi.fn() }));
 
@@ -358,6 +360,17 @@ test("the normal planner snapshot distinguishes declared nodes from recorded exe
   expect(screen.getByText("Before · A, C")).toBeInTheDocument();
   expect(screen.getByText("After · A, B")).toBeInTheDocument();
   expect(screen.queryByText(/unreviewed model/)).toBeNull();
+});
+
+test("a Skill node has the name its step has in the step list", () => {
+  const step = { id: "s1", label: "Risk Review", status: "completed", type: "skill" };
+  const executionGraph = { nodeRuns: [{ nodeId: "A", skillId: "risk_review", stepId: "s1" }, { nodeId: "B", skillId: "risk_review" }] };
+  const t = createTranslator("zh");
+  const { nodes } = getReplayModel({ answer: { agentObservability: { executionGraph }, agentRunSteps: [step] }, t });
+
+  // A node that never ran has no step.
+  expect(nodes.map((node) => node.label)).toEqual([formatStepLabel(step, t), "评估风险"]);
+  expect(nodes[0].label).toBe("风险审查");
 });
 
 test("a canceled approval cannot be mistaken for a pending user action", async () => {

@@ -205,6 +205,30 @@ describe("useAgentRunActions capability approval binding", () => {
     expect(answer.ragAnswer).toBe(answer.agentAnswer);
   });
 
+  it.each([
+    ["ends the document card's question too", "Approve Create Task?", "app.approvalDeniedAnswer"],
+    ["leaves a document answer as it is", "Payment is due in 30 days.", "Payment is due in 30 days."],
+  ])("a denied to-do %s", async (_name, ragAnswer, expected) => {
+    requestAgentRunActionMock.mockResolvedValue({ run: { status: "completed", steps: [] } });
+    const { result } = renderWithSession({
+      agentAnswer: "Approve Create Task?",
+      agentRunId: "run-1",
+      clarification: { needed: true, question: "Approve Create Task?" },
+      ragAnswer,
+    });
+    await act(async () => {
+      await result.current.actions.handleAgentApprovalAction({
+        action: "deny",
+        gate: { approvalObjectHash: APPROVAL_OBJECT_HASH, id: "task-gate" },
+        turnIndex: 0,
+      });
+    });
+    expect(result.current.session.currentTurn.answer).toMatchObject({
+      agentAnswer: "app.approvalDeniedAnswer",
+      ragAnswer: expected,
+    });
+  });
+
   it.each(["approve", "deny"])(
     "does not send a %s request when the approval object hash is missing",
     async (action) => {

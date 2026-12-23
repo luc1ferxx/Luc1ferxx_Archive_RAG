@@ -516,7 +516,7 @@ const ChatComponent = (props) => {
                   onClick={() => setIsToolsOpen((isOpen) => !isOpen)}
                 >
                   <AppstoreOutlined aria-hidden="true" />
-                  {t("chat.skill")}
+                  {t("chat.tools")}
                 </button>
               ) : null}
 
