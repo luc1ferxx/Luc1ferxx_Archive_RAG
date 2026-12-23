@@ -3,7 +3,7 @@ import { Button } from "antd";
 import { createTranslator } from "../archiveI18n";
 import ApprovalGatePreviewList from "./ApprovalGatePreviewList";
 import AgentRunHistory from "./AgentRunHistory";
-import { formatStatusLabel, formatStepLabel } from "./workbenchFormatters";
+import { formatStatusLabel } from "./workbenchFormatters";
 
 // English unless the app hands in its translator.
 const defaultT = createTranslator("en");
@@ -162,9 +162,10 @@ const AgentTaskPlan = ({ t, task }) => {
   const planItems = getPlanItems(task);
 
   if (planItems.length === 0) {
-    return (
+    // Only a goal reports plan steps: a trace step or a to-do has none to miss.
+    return task.type === "agent_goal" ? (
       <div className="archive-agent-plan-empty">{t("tasks.noPlanSteps")}</div>
-    );
+    ) : null;
   }
 
   return (
@@ -319,9 +320,7 @@ const AgentTaskCard = ({ onTaskAction, t, task }) => {
       <header>
         <div>
           <span>{formatStatusLabel(task.status, t)}</span>
-          <strong>
-            {formatStepLabel({ label: task.label || t("tasks.agentTask"), type: task.type }, t)}
-          </strong>
+          <strong>{task.label || t("tasks.agentTask")}</strong>
           <p>{goalPlan?.goal || task.summary || t("tasks.noTaskSummary")}</p>
         </div>
         {renderPlanMeta(task, t)}

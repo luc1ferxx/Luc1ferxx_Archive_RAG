@@ -113,6 +113,7 @@ const ApprovalGatePanel = ({ gates, isActionPending, onApprovalAction, t, turnIn
   return (
     <div className="archive-approval-panel" aria-label={t("run.pendingApprovals")}>
       <div className="archive-source-section-label">{t("run.pendingApproval")}</div>
+      <div className="archive-approval-copy">{t("run.previewPolicy")}</div>
       {gates.map((gate, gateIndex) => {
         const inputPreview = gate.inputPreview ?? {};
         const previewEntries = Object.entries(inputPreview);
@@ -121,7 +122,9 @@ const ApprovalGatePanel = ({ gates, isActionPending, onApprovalAction, t, turnIn
         return (
           <div key={gate.id ?? gate.capabilityId ?? gateIndex} className="archive-approval-item">
             <div className="archive-approval-head">
-              <strong>{gate.capabilityLabel ?? gate.capabilityId ?? t("run.capability")}</strong>
+              <strong>
+                {formatStepLabel({ label: gate.capabilityLabel ?? gate.capabilityId ?? t("run.capability") }, t)}
+              </strong>
               <span>{formatStatusLabel(gate.status, t)}</span>
             </div>
             {gate.reason ? (

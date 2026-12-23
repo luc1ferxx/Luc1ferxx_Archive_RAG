@@ -1,11 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Button, Input } from "antd";
-import {
-  BookOutlined,
-  DownloadOutlined,
-  ExpandOutlined,
-  SearchOutlined,
-} from "@ant-design/icons";
+import { Button } from "antd";
+import { BookOutlined, DownloadOutlined } from "@ant-design/icons";
 import { createTranslator } from "../archiveI18n";
 import { formatDocumentLocation } from "../documentLocation";
 import {
@@ -94,9 +89,6 @@ const getCitationMeta = (citation, t) =>
 const PdfPreview = ({ source, t = defaultT }) => {
   const [activeTab, setActiveTab] = useState("preview");
   const [displayPage, setDisplayPage] = useState(source?.pageNumber ?? 1);
-  const [isSearchOpen, setIsSearchOpen] = useState(false);
-  const [isExpanded, setIsExpanded] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
 
   const evidence = useMemo(
     () => (source ? buildSourceEvidenceObject(source, { t }) : null),
@@ -133,9 +125,6 @@ const PdfPreview = ({ source, t = defaultT }) => {
   useEffect(() => {
     setActiveTab("preview");
     setDisplayPage(source?.pageNumber ?? 1);
-    setIsSearchOpen(false);
-    setIsExpanded(false);
-    setSearchQuery("");
   }, [source?.docId, source?.chunkIndex, source?.pageNumber]);
 
   if (!source || !evidence) {
@@ -350,30 +339,11 @@ const PdfPreview = ({ source, t = defaultT }) => {
       return renderCitationPanel();
     }
 
-    return (
-      <>
-        {isSearchOpen ? (
-          <div className="archive-preview-search-panel">
-            <Input
-              autoFocus
-              placeholder={t("preview.searchPlaceholder")}
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-            />
-            <span>
-              {searchQuery
-                ? t("preview.searchMatch", { query: searchQuery })
-                : t("preview.searchHint")}
-            </span>
-          </div>
-        ) : null}
-        {renderPagePanel()}
-      </>
-    );
+    return renderPagePanel();
   };
 
   return (
-    <div className={`archive-preview-wrap ${isExpanded ? "is-expanded" : ""}`}>
+    <div className="archive-preview-wrap">
       <div className="archive-preview-document-head">
         <div>
           <div className="archive-preview-file">{evidence.fileName}</div>
@@ -408,15 +378,6 @@ const PdfPreview = ({ source, t = defaultT }) => {
           icon={<BookOutlined />}
           onClick={() => setActiveTab("chunks")}
         />
-        <Button
-          aria-label={t("preview.searchInSource")}
-          className={`archive-icon-button ${isSearchOpen ? "is-active" : ""}`}
-          icon={<SearchOutlined />}
-          onClick={() => {
-            setActiveTab("preview");
-            setIsSearchOpen((isOpen) => !isOpen);
-          }}
-        />
         {hasInlinePreview ? (
           <span className="archive-page-stepper">
             <button
@@ -447,12 +408,6 @@ const PdfPreview = ({ source, t = defaultT }) => {
             {t("preview.open")}
           </Button>
         ) : null}
-        <Button
-          aria-label={t(isExpanded ? "preview.collapse" : "preview.expand")}
-          className={`archive-icon-button ${isExpanded ? "is-active" : ""}`}
-          icon={<ExpandOutlined />}
-          onClick={() => setIsExpanded((expanded) => !expanded)}
-        />
       </div>
 
       <div className="archive-preview-active-panel">{renderActiveTab()}</div>

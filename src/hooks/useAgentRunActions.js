@@ -21,10 +21,20 @@ const buildAgentRunActionAnswer = (currentAnswer = {}, result = {}) => {
         ...currentAnswer,
       };
 
-  // A contract task answers with its plan's evidence rows, which hold no
-  // quote: the turn's own sources are the same documents, pages and ranks.
+  // A contract task's approval reads no document again: it answers with its
+  // plan's evidence rows, which hold no quote, and without the skills, queries
+  // and evidence summary of the reading. The turn has them all.
   if (nextAnswer.agentTaskPlan && currentAnswer?.ragSources?.length) {
-    nextAnswer.ragSources = currentAnswer.ragSources;
+    Object.assign(nextAnswer, {
+      agentObservability: {
+        ...currentAnswer.agentObservability,
+        ...nextAnswer.agentObservability,
+      },
+      agentSkills: currentAnswer.agentSkills,
+      agentWorkingMemory: currentAnswer.agentWorkingMemory,
+      ragEvidenceSummary: currentAnswer.ragEvidenceSummary,
+      ragSources: currentAnswer.ragSources,
+    });
   }
 
   // A decision may return only the run. Both projections must then replace

@@ -75,6 +75,7 @@ const plan = {
 const gate = {
   id: "gate:1",
   capabilityId: "task.create",
+  capabilityLabel: "Create Task",
   status: "pending",
   approvalObjectHash: "bound",
 };
@@ -125,6 +126,11 @@ test("the Chinese chat replay navigates dependencies, opens exact evidence and l
   expect(screen.getByText("证据缺口数 · 调整前 1 → 调整后 0")).toBeInTheDocument();
   expect(screen.getByText(/B.pdf · 通知期 · 缺少证据/)).toBeInTheDocument();
   expect(screen.getByText(/差值 15 天 · 条件 > 10 天 · 满足条件/)).toBeInTheDocument();
+  // The replay and the approval card name the Capability as its step does.
+  expect(screen.getByText("创建任务 · 待处理")).toBeInTheDocument();
+  expect(
+    within(document.querySelector(".archive-approval-panel")).getByText("创建任务")
+  ).toBeInTheDocument();
   expect(screen.getByText("123 / 1024")).toBeInTheDocument();
   expect(screen.getByText("654 ms / 4000 ms")).toBeInTheDocument();
   rerender(chat(answer, true));

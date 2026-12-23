@@ -203,7 +203,7 @@ describe("WorkspaceSidebar recovery card", () => {
 
     expect(card.getAllByText("失败")).toHaveLength(2);
     expect(card.getByText("失败的步骤可以重试")).toBeInTheDocument();
-    expect(card.getByText("Web Search（能力调用）")).toBeInTheDocument();
+    expect(card.getByText("网页搜索（能力调用）")).toBeInTheDocument();
     expect(card.getByText("非幂等")).toBeInTheDocument();
   });
 });

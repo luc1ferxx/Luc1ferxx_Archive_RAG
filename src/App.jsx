@@ -1,12 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Layout, Typography, message } from "antd";
-import {
-  BellOutlined,
-  BranchesOutlined,
-  FileSearchOutlined,
-  QuestionCircleOutlined,
-  SafetyCertificateOutlined,
-} from "@ant-design/icons";
+import { BranchesOutlined, FileSearchOutlined } from "@ant-design/icons";
 import ChatComponent from "./components/ChatComponent";
 import AgentRunCenter from "./components/AgentRunCenter";
 import RenderQA from "./components/RenderQA";
@@ -48,15 +42,6 @@ const CONVERSATION_VIEWS = [
   { id: "tasks", labelKey: "view.tasks" },
 ];
 
-const HOME_NAV_SECTIONS = new Set([
-  "home",
-  "skills",
-  "workflows",
-  "drive",
-  "runs",
-  "more",
-]);
-
 const EMPTY_ARRAY = [];
 
 const getBackendErrorMessage = (error, fallbackMessage) =>
@@ -69,7 +54,6 @@ const App = () => {
   const [isWorkbenchOpen, setIsWorkbenchOpen] = useState(false);
   const [activeHomeSection, setActiveHomeSection] = useState("home");
   const [homeDraftQuestion, setHomeDraftQuestion] = useState("");
-  const [homeComposerResetKey, setHomeComposerResetKey] = useState(0);
   const [pendingHomeTask, setPendingHomeTask] = useState(null);
   const [selectedHomeSkillId, setSelectedHomeSkillId] = useState("document_rag");
   const mainRef = useRef(null);
@@ -82,7 +66,6 @@ const App = () => {
   const hadActiveTasksRef = useRef(false);
   const uploadRef = useRef(null);
   const documentListRef = useRef(null);
-  const qualityRef = useRef(null);
   const { Content } = Layout;
   const { Text } = Typography;
   const t = useMemo(() => createTranslator(locale), [locale]);
@@ -499,19 +482,11 @@ const App = () => {
 
   const handleHomeNavigate = useCallback(
     (target) => {
-      if (HOME_NAV_SECTIONS.has(target)) {
-        setActiveHomeSection(target);
-        setIsWorkbenchOpen(false);
-        resetPageScroll();
-        return;
-      }
-
-      openWorkbench({
-        nav: "workspace",
-        view: "chat",
-      });
+      setActiveHomeSection(target);
+      setIsWorkbenchOpen(false);
+      resetPageScroll();
     },
-    [openWorkbench, resetPageScroll]
+    [resetPageScroll]
   );
 
   const handleHomeNew = useCallback(() => {
@@ -522,9 +497,11 @@ const App = () => {
     setSelectedHomeSkillId("document_rag");
     setSelectedChatDocIds([]);
     setChatScopeMode(CHAT_SCOPE_MODES.uploaded);
-    setHomeComposerResetKey((currentKey) => currentKey + 1);
+    // The server finishes a question canceled here and remembers it: only a
+    // new session keeps it out of the next one.
+    void resetWorkspaceSession();
     resetPageScroll();
-  }, [resetPageScroll, setChatScopeMode, setSelectedChatDocIds]);
+  }, [resetPageScroll, resetWorkspaceSession, setChatScopeMode, setSelectedChatDocIds]);
 
   const handleSidebarNavigate = useCallback(
     async (target) => {
@@ -580,21 +557,6 @@ const App = () => {
 
       if (target === "workspaces") {
         scrollSidebarSection(documentListRef);
-        return;
-      }
-
-      if (target === "agents") {
-        setActiveConversationView("trace");
-        return;
-      }
-
-      if (target === "evaluations") {
-        scrollSidebarSection(qualityRef);
-        return;
-      }
-
-      if (target === "settings") {
-        message.info(t("app.settingsUnavailable"));
       }
     },
     [
@@ -649,9 +611,13 @@ const App = () => {
             ? currentRunStatus
             : runStep?.status;
 
-        return status && status !== "paused" ? { ...step, status } : step;
+        // Named here: the Run Center prints a label as it is, since a task's
+        // is the title its user gave it.
+        const row = { ...step, label: formatStepLabel(step, t) };
+
+        return status && status !== "paused" ? { ...row, status } : row;
       }),
-    [currentRunStatus, currentRunSteps, currentTrace]
+    [currentRunStatus, currentRunSteps, currentTrace, t]
   );
   const hasActiveTaskLog = hasActiveTasks(taskLog);
   let visibleTasks = EMPTY_ARRAY;
@@ -814,7 +780,7 @@ const App = () => {
     );
   };
 
-  const renderAgentComposer = ({ inputId, ref, resetKey, showQuickActions = false } = {}) => (
+  const renderAgentComposer = ({ inputId, ref, showQuickActions = false } = {}) => (
     <div className="archive-composer" ref={ref}>
       <ChatComponent
         chatRequestRef={chatRequestRef}
@@ -830,7 +796,6 @@ const App = () => {
         onChatScopeModeChange={setChatScopeMode}
         onDraftQuestionConsumed={handleHomeDraftQuestionConsumed}
         onAttach={isWorkbenchOpen ? handleComposerAttach : handleHomeUploadClick}
-        resetKey={resetKey}
         setIsLoading={setIsLoading}
         showQuickActions={showQuickActions}
         locale={locale}
@@ -866,7 +831,6 @@ const App = () => {
           {renderAgentComposer({
             inputId: "archive-home-agent-search",
             ref: null,
-            resetKey: homeComposerResetKey,
             showQuickActions: true,
           })}
         </WorkspaceEntryPanel>
@@ -901,15 +865,6 @@ const App = () => {
                 <BranchesOutlined />
                 {t("app.turnShort", { count: conversation.length })}
               </button>
-              <button
-                type="button"
-                aria-label={t("workbench.ready")}
-                className="archive-workbench-tab"
-                onClick={() => message.success(t("app.agentReady"))}
-              >
-                <SafetyCertificateOutlined />
-                {t("workbench.ready")}
-              </button>
             </div>
 
             <div className="archive-header-actions">
@@ -920,20 +875,6 @@ const App = () => {
                 onLocaleChange={handleLocaleChange}
                 t={t}
               />
-              <button
-                type="button"
-                aria-label={t("app.help")}
-                onClick={() => message.info(t("app.helpUnavailable"))}
-              >
-                <QuestionCircleOutlined />
-              </button>
-              <button
-                type="button"
-                aria-label={t("app.notifications")}
-                onClick={() => message.info(t("app.noNotifications"))}
-              >
-                <BellOutlined />
-              </button>
             </div>
           </header>
 
@@ -968,7 +909,6 @@ const App = () => {
             onUploadSuccess={handleUploadSuccess}
             qualityHistory={qualityHistory}
             qualityReport={qualityReport}
-            qualityRef={qualityRef}
             recoveryRuns={recoveryRuns}
             savedArxivSuggestionsByDocId={savedArxivSuggestionsByDocId}
             selectedChatDocIds={selectedChatDocIds}

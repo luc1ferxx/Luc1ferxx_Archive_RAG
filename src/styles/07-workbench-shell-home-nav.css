@@ -33,27 +33,6 @@
   font-size: 1rem;
 }
 
-.archive-header-actions button {
-  display: inline-grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  font: inherit;
-}
-
-.archive-header-actions button:hover,
-.archive-header-actions button:focus-visible {
-  border-color: #dbe4f0;
-  background: #f3f7fc;
-  outline: none;
-}
-
 .archive-workbench-tabs {
   justify-self: end;
 }

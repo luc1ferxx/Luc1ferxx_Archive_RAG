@@ -1,17 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { requestSessionClear } from "../archiveApi";
-import {
-  createSessionId,
-  persistSessionId,
-  readStoredSessionId,
-} from "../archiveSession";
+import { createSessionId } from "../archiveSession";
 
 export const useChatSession = () => {
   const [conversation, setConversation] = useState([]);
   const conversationRef = useRef(conversation);
   const [activeTurnIndex, setActiveTurnIndex] = useState(null);
   const [isLoading, setLoading] = useState(false);
-  const [sessionId, setSessionId] = useState(() => readStoredSessionId());
+  // Held in memory only, like the conversation: a stored id would tie the next
+  // page load's questions to turns it does not show.
+  const [sessionId, setSessionId] = useState(createSessionId);
   const chatRequestRef = useRef(null);
   const currentSessionId = useRef(sessionId);
 
@@ -20,10 +18,6 @@ export const useChatSession = () => {
   // An approval or retry can finish after the new session starts streaming.
   const setIsLoading = useCallback((value) => {
     if (currentSessionId.current === sessionId) setLoading(value);
-  }, [sessionId]);
-
-  useEffect(() => {
-    persistSessionId(sessionId);
   }, [sessionId]);
 
   // A question box that unmounts leaves this request running (Home, when the
@@ -57,7 +51,6 @@ export const useChatSession = () => {
     const nextSessionId = createSessionId();
     currentSessionId.current = nextSessionId;
     setSessionId(nextSessionId);
-    persistSessionId(nextSessionId);
 
     try {
       await requestSessionClear(previousSessionId);

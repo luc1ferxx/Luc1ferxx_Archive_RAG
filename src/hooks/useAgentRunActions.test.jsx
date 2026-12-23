@@ -1,6 +1,8 @@
 import { act, render, renderHook, screen } from "@testing-library/react";
 import { vi } from "vitest";
+import { createTranslator } from "../archiveI18n";
 import RenderQA from "../components/RenderQA";
+import { buildEvidenceSpineModel } from "../components/evidenceSpine";
 import { useAgentRunActions } from "./useAgentRunActions";
 import { useChatSession } from "./useChatSession";
 
@@ -350,13 +352,74 @@ describe("useAgentRunActions after a Capability ran", () => {
     }
   );
 
-  it("shows any other approved answer (a web search) with the sources it came with", async () => {
+  const SKILL = { label: "Document RAG", skillId: "document_rag", skillVersion: "1.0.0" };
+  const WAITING_PLAN = { status: "waiting_for_user" };
+  const COMPLETED_PLAN = { status: "completed" };
+  const READ_ANSWER = {
+    agentObservability: {
+      budget: { used: { documentRagCalls: 1 } },
+      executionLoop: { followUpsRun: 0 },
+      executionPlanner: { selectedPlannerId: "deterministic", status: "selected" },
+      selectedSkills: [SKILL],
+      skills: [{ ...SKILL, attempts: 1, citationCount: 6, status: "completed" }],
+      taskPlan: WAITING_PLAN,
+    },
+    agentSkills: [],
+    agentTaskPlan: WAITING_PLAN,
+    agentWorkingMemory: {
+      checkedQueries: [{ label: "Compare contract clauses", queryId: "contract:read" }],
+    },
+    ragEvidenceSummary: {
+      confident: true,
+      docCoverage: { coveredDocIds: ["doc-a"], selectedDocIds: ["doc-a"] },
+    },
+    ragSources: QUOTED,
+  };
+  // What the approved step answers with in place of these fields.
+  const THIN_EVIDENCE = {
+    agentObservability: {
+      agentMode: "capability",
+      budget: { used: { documentRagCalls: 1 } },
+      taskPlan: COMPLETED_PLAN,
+    },
+    agentSkills: [],
+    agentWorkingMemory: {},
+    ragEvidenceSummary: null,
+    ragSources: PLAN_ROWS,
+  };
+
+  it.each(Object.keys(RUN_ACTIONS))(
+    "shows a contract task's evidence as it was after the %s, with the server's plan and status",
+    async (action) => {
+      const evidencePanel = (answer) =>
+        buildEvidenceSpineModel({
+          answer,
+          evidenceSummary: answer.ragEvidenceSummary,
+          sourceCount: answer.ragSources.length,
+          t: createTranslator("en"),
+        });
+      const { result } = await run(action, {
+        response: { ...THIN_EVIDENCE, agentTaskPlan: COMPLETED_PLAN },
+        turnAnswer: READ_ANSWER,
+      });
+      const { answer } = result.current.session.currentTurn;
+
+      expect(evidencePanel(answer)).toEqual(evidencePanel(READ_ANSWER));
+      expect(answer).toMatchObject({
+        agentObservability: { agentMode: "capability", taskPlan: COMPLETED_PLAN },
+        agentRunStatus: "completed",
+        agentTaskPlan: COMPLETED_PLAN,
+      });
+    }
+  );
+
+  it("shows any other approved answer (a web search) with the evidence it came with", async () => {
     const { result } = await run("approval", {
-      response: { ragSources: PLAN_ROWS },
-      turnAnswer: { ragSources: QUOTED },
+      response: THIN_EVIDENCE,
+      turnAnswer: READ_ANSWER,
     });
 
-    expect(result.current.session.currentTurn.answer.ragSources).toEqual(PLAN_ROWS);
+    expect(result.current.session.currentTurn.answer).toMatchObject(THIN_EVIDENCE);
   });
 });
 

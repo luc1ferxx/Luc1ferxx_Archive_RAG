@@ -312,7 +312,7 @@ const ApprovalHistory = ({ model, t }) => {
       )}
       {gates.map((gate, i) => (
         <div key={gate.id ?? i}>
-          {gate.label ?? t("run.capability")} ·{" "}
+          {gate.label} ·{" "}
           {status === "canceled" && gate.status === "pending"
             ? t("replay.undecided")
             : formatStatusLabel(gate.status, t)}

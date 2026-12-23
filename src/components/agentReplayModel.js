@@ -139,7 +139,7 @@ export const getReplayModel = ({ answer = {}, run, t }) => {
     ],
     gates: list(run?.approvalGates ?? answer.approvalGates).map((gate) => ({
       id: gate.id,
-      label: gate.capabilityLabel ?? gate.capabilityId ?? gate.label,
+      label: formatStepLabel({ label: gate.capabilityLabel ?? gate.capabilityId ?? gate.label ?? t("run.capability") }, t),
       status: gate.status,
       calls: list(steps)
         .filter((step) => gate.id && step.approvalGateId === gate.id && step.type === "capability_call")

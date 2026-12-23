@@ -29,7 +29,6 @@ vi.mock("axios", () => ({
 }));
 
 const t = createTranslator("en");
-const SESSION_STORAGE_KEY = "archive-session-id";
 
 // The static-token path (no OIDC): AuthProvider's state when it is not in
 // OIDC mode.
@@ -101,14 +100,11 @@ const AppProbe = ({ mounts }) => {
   );
 };
 
-const renderWithWorkspaces = ({ auth = DISABLED_AUTH, loadBaselineMe, rotateChatSession } = {}) => {
+const renderWithWorkspaces = ({ auth = DISABLED_AUTH, loadBaselineMe } = {}) => {
   const mounts = [];
   const view = render(
     <AuthContext.Provider value={auth}>
-      <WorkspaceProvider
-        {...(loadBaselineMe ? { loadBaselineMe } : {})}
-        {...(rotateChatSession ? { rotateChatSession } : {})}
-      >
+      <WorkspaceProvider {...(loadBaselineMe ? { loadBaselineMe } : {})}>
         <AppProbe mounts={mounts} />
       </WorkspaceProvider>
     </AuthContext.Provider>
@@ -219,8 +215,8 @@ describe("workspace selection", () => {
 describe("WorkspaceProvider", () => {
   test("switching reloads the documents and clears the chat of the previous workspace", async () => {
     serveApi();
-    const rotate = vi.fn(() => window.localStorage.setItem(SESSION_STORAGE_KEY, `session-${rotate.mock.calls.length}`));
-    const { mounts } = renderWithWorkspaces({ rotateChatSession: rotate });
+    const { mounts } = renderWithWorkspaces();
+    const readSession = () => screen.getByTestId("session").textContent;
 
     // Nothing remembered: the app is not held back, and requests carry no workspace.
     const select = await screen.findByRole("combobox", { name: "Switch workspace" });
@@ -232,11 +228,12 @@ describe("WorkspaceProvider", () => {
     const meCall = axios.get.mock.calls.find(([url]) => url.endsWith("/auth/me"));
 
     expect(headerOf(meCall[1])).toBe("");
+    const firstSession = readSession();
 
     fireEvent.change(select, { target: { value: "ws-a" } });
     expect(await screen.findByText("alpha-contract.pdf")).toBeInTheDocument();
     expect(window.localStorage.getItem(WORKSPACE_STORAGE_KEY)).toBe("ws-a");
-    expect(screen.getByTestId("session")).toHaveTextContent("session-1");
+    const secondSession = readSession();
 
     fireEvent.click(screen.getByRole("button", { name: "ask" }));
     expect(screen.getByText("turns:1")).toBeInTheDocument();
@@ -246,7 +243,8 @@ describe("WorkspaceProvider", () => {
     // Nothing of workspace A is left on screen.
     expect(screen.queryByText("alpha-contract.pdf")).not.toBeInTheDocument();
     expect(screen.getByText("turns:0")).toBeInTheDocument();
-    expect(screen.getByTestId("session")).toHaveTextContent("session-2");
+    // Every workspace's app started a chat session of its own.
+    expect(new Set([firstSession, secondSession, readSession()]).size).toBe(3);
     expect(window.localStorage.getItem(WORKSPACE_STORAGE_KEY)).toBe("ws-b");
     expect(getActiveWorkspaceId()).toBe("ws-b");
     // Each workspace's app mounted with its own header in place.

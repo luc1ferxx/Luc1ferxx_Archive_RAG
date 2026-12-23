@@ -764,7 +764,8 @@ describe("RenderQA", () => {
 
     rerender(<RenderQA conversation={conversation} t={createTranslator("zh")} />);
 
-    expect(getStepRows().getByText("Web Search（能力调用）")).toBeInTheDocument();
+    expect(getStepRows().getByText("网页搜索")).toBeInTheDocument();
+    expect(getStepRows().getByText("网页搜索（能力调用）")).toBeInTheDocument();
     expect(getStepRows().getByText("已跳过")).toBeInTheDocument();
     expect(getStepRows().getByText("失败")).toBeInTheDocument();
   });
@@ -834,6 +835,10 @@ describe("RenderQA", () => {
     );
 
     expect(screen.getByText("Pending approval")).toBeInTheDocument();
+    // The server cuts a long value at 240 characters.
+    expect(
+      screen.getByText(/Long values and lists may be truncated or hidden/)
+    ).toBeInTheDocument();
     expect(screen.getByText("Web Search")).toBeInTheDocument();
     expect(screen.getByText("question")).toBeInTheDocument();
     expect(

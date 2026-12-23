@@ -91,7 +91,6 @@
   color: #526072;
 }
 
-.archive-icon-button.ant-btn.is-active,
 .archive-icon-button.ant-btn:not(:disabled):hover {
   border-color: rgba(39, 110, 241, 0.28);
   background: #edf4ff;
@@ -243,25 +242,11 @@
   color: #0f5fd7;
 }
 
-.archive-preview-search-panel,
 .archive-preview-tab-panel,
 .archive-preview-summary-page {
   display: grid;
   gap: 10px;
   min-width: 0;
-}
-
-.archive-preview-search-panel {
-  grid-template-columns: minmax(0, 1fr);
-  padding: 10px;
-  border: 1px solid #dce4ef;
-  border-radius: 8px;
-  background: #f8fbff;
-}
-
-.archive-preview-search-panel span {
-  color: #66758c;
-  font-size: 0.72rem;
 }
 
 .archive-preview-summary-page,
