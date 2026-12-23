@@ -421,7 +421,8 @@ test("DNS rebinding: with auth off every request must name a loopback, IP-addres
     { serveFrontend: true }
   );
 
-  // With auth on the check is off: the rebinding page holds no credential.
+  // With auth on the check is off: without a credential the rebinding page gets
+  // 401 (it could read a token compiled into the frontend, VITE_API_AUTH_TOKEN).
   await withGuardedApp(AUTH_ENV, async ({ port, send }) => {
     const headers = { host: `attacker.example:${port}`, "sec-fetch-site": "same-origin" };
     let response = await send({ headers: { ...headers, "x-api-key": OWNER_TOKEN }, path: "/documents" });

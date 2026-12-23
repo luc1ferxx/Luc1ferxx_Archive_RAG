@@ -479,7 +479,7 @@ test("storage quota: a refused check is counted for the document's owner pair", 
 
 test("in-process model quota: a refused admission is counted for the tenant it acted for", async () => {
   configureInProcessModelQuotas({
-    quotas: createWorkspaceModelQuotas({ limits: { requestsPerMinute: 1 }, redis: null }),
+    quotas: createWorkspaceModelQuotas({ limits: { requestsPerMinute: 1 }, now: () => 600_000, redis: null }),
   });
 
   try {
