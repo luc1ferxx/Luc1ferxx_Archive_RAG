@@ -265,3 +265,22 @@ test("stale, unrelated, wrong-scope and unverifiable experience cannot enter pla
     assert.equal(result.hitCount, 1);
     assert.doesNotMatch(result.plannerBlock, /UNTRUSTED-PROSE/);
   }));
+
+test("a stored Chinese request matches a rephrased one, not another question about a document", () =>
+  withAgentExperienceMemoryEnabled(async () => {
+    configureAgentExperienceMemoryStore(createInMemoryAgentExperienceStore());
+    await recordAgentExperienceFromRun({
+      accessScope: scope,
+      question: "总结这份合同并检查风险",
+      response: { status: 200, body },
+    });
+    const hit = await recall({ question: "再检查一下这份合同的风险，并总结" });
+    assert.deepEqual(
+      hit.planningHints.map((h) => h.intentId),
+      [AGENT_INTENT_IDS.contractReviewChain]
+    );
+    // The first shares only 这份, the second 这份合同: both under half the signature.
+    for (const other of ["这份报告的发布日期是什么", "这份合同的签署日期是哪天"]) {
+      assert.equal((await recall({ question: other })).hitCount, 0, other);
+    }
+  }));
