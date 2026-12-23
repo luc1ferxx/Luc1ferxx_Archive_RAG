@@ -129,6 +129,21 @@ test("only sentences the claim check supports are sent, in order, as they comple
   );
 });
 
+test("a Chinese draft ends with 。, as the finalizer writes it", async () => {
+  const answer = "续约期为 12 个月 [来源 1]\n合同在巴黎签署 [来源 1]";
+  const { events } = await captureEvents(() =>
+    runWithAnswerDraftChannel(async () => {
+      const drafts = createAnswerDraftReleaser({
+        citations: [{ ...CITATION, excerpt: "本协议的续约期为 12 个月。" }],
+      });
+      stream(drafts.completionOptions, answer);
+      drafts.finish(answer);
+    })
+  );
+
+  assert.deepEqual(draftTexts(events), ["续约期为 12 个月。 [Source 1]"]);
+});
+
 test("a sentence is sent before the rest of the answer has been generated", async () => {
   const seen = [];
 
