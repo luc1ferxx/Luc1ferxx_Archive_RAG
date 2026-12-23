@@ -349,8 +349,14 @@ export const getActiveAnswerPromptDescriptors = () => [
   selectComparisonPrompt().descriptor,
 ];
 
+// The comparison diagnostics go into the prompt, and whoever uploads a file
+// chooses its name.
+const screenedName = (fileName) => screenUntrustedText(fileName).text;
+
 const formatPairLabels = (pairs) =>
-  pairs.map((pair) => `${pair.leftFileName} vs ${pair.rightFileName}`).join(", ");
+  pairs
+    .map((pair) => `${screenedName(pair.leftFileName)} vs ${screenedName(pair.rightFileName)}`)
+    .join(", ");
 
 const formatSourceLabels = (ranks) =>
   ranks.length > 0 ? ranks.map((rank) => `[Source ${rank}]`).join(" ") : "";
@@ -881,7 +887,7 @@ const buildComparisonDiagnostics = ({ analysis, nearDuplicateGuardEnabled }) => 
     `Evidence balance: ${analysis.evidenceBalance}`,
   ];
   if (analysis.missingDocuments.length > 0) {
-    const names = analysis.missingDocuments.map((document) => document.fileName);
+    const names = analysis.missingDocuments.map((document) => screenedName(document.fileName));
     diagnostics.push(`Documents without strong evidence: ${names.join(", ")}`);
   } else if (!gaps.length) {
     diagnostics.push("Documents without strong evidence: none");
@@ -906,16 +912,16 @@ const buildComparisonDiagnostics = ({ analysis, nearDuplicateGuardEnabled }) => 
           .map((pair) => {
             const conflictDetails = [
               pair.numericTokensOnlyInLeft.length > 0
-                ? `${pair.leftFileName} only: ${pair.numericTokensOnlyInLeft.join(", ")}`
+                ? `${screenedName(pair.leftFileName)} only: ${pair.numericTokensOnlyInLeft.join(", ")}`
                 : null,
               pair.numericTokensOnlyInRight.length > 0
-                ? `${pair.rightFileName} only: ${pair.numericTokensOnlyInRight.join(", ")}`
+                ? `${screenedName(pair.rightFileName)} only: ${pair.numericTokensOnlyInRight.join(", ")}`
                 : null,
             ]
               .filter(Boolean)
               .join(" | ");
 
-            return `${pair.leftFileName} vs ${pair.rightFileName}${conflictDetails ? ` (${conflictDetails})` : ""}`;
+            return `${formatPairLabels([pair])}${conflictDetails ? ` (${conflictDetails})` : ""}`;
           })
           .join("; ")}`
       : "Explicit conflict signals: none",
@@ -964,20 +970,22 @@ const buildNoMaterialDifferenceAnswer = ({ bundle, analysis }) => {
   return lines.join("\n");
 };
 
-// Retrieved text and upload file names are untrusted: the model sees them
-// through the injection screen, while citations keep the original text so the
-// user still sees what the document says. So is a sheet's name, the one
-// location label the context section prints ("Sheet: <name>"); a PDF chunk has
-// none, so its screen summary is what it was.
+// Retrieved text, its section heading and upload file names are untrusted: the
+// model sees them through the injection screen, while citations keep the
+// original text so the user still sees what the document says. So is a sheet's
+// name, the one location label the context section prints ("Sheet: <name>"); a
+// PDF chunk has none, so its screen summary is what it was.
 const buildScreenedContextSection = (document, score, rank, screenSummary) => {
   const content = screenUntrustedText(document.pageContent);
   const fileName = screenUntrustedText(document.metadata?.fileName ?? "");
+  const heading = screenUntrustedText(document.metadata?.sectionHeading ?? "");
   const contextLabel = getContextLocationLabel(document.metadata);
   const screenedLabel = contextLabel === null ? null : screenUntrustedText(contextLabel);
 
   addToInjectionScreenSummary(screenSummary, [
     ...content.removed,
     ...fileName.removed,
+    ...heading.removed,
     ...(screenedLabel?.removed ?? []),
   ]);
 
@@ -987,6 +995,7 @@ const buildScreenedContextSection = (document, score, rank, screenSummary) => {
       metadata: {
         ...document.metadata,
         ...(document.metadata?.fileName ? { fileName: fileName.text } : {}),
+        ...(document.metadata?.sectionHeading ? { sectionHeading: heading.text } : {}),
         ...(screenedLabel ? { locationLabel: screenedLabel.text } : {}),
       },
       pageContent: content.text,

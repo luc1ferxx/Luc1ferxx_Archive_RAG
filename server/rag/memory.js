@@ -11,6 +11,7 @@ import { getAnswerMaxTokens, getPromptVersion, getSessionMemoryPostgresTable } f
 import { resolveConversationMemoryTenant } from "./conversation-memory-tenant.js";
 import { runPostgresMigrations } from "./db-migrations.js";
 import { isPostgresConfigured, queryPostgres } from "./postgres.js";
+import { screenUntrustedText } from "./prompt-injection-screen.js";
 import { createPostgresTenantRecordMethods } from "./tenant-records.js";
 import { getActiveDatabaseTenant, runAsDatabaseSystem } from "./postgres-tenant.js";
 import { tokenize } from "./text-utils.js";
@@ -640,7 +641,9 @@ export const resolveQueryWithSessionMemory = async ({
 
   try {
     const rewritePrompt = selectRewritePrompt();
-    const names = documents.map((doc) => trimMemoryText(doc.fileName, 120)).join(", ") || "No active documents";
+    const names = documents
+      .map((doc) => trimMemoryText(screenUntrustedText(doc.fileName).text, 120))
+      .join(", ") || "No active documents";
     const context = packRewriteContext({
       documents: names,
       messages: sameDocumentHistory(session.messages, documents),
