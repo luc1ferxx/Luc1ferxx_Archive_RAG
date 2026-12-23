@@ -7,7 +7,7 @@ import { createAgentRunStepExecutor } from "../rag/agent-run-step-executor.js";
 import { DOCCOMPARE_FIXTURES } from "../evaluation/build-doccompare-fixtures.mjs";
 
 const accessScope = { workspaceId: "compound", userId: "user" };
-const docs = [DOCCOMPARE_FIXTURES.vendorA, DOCCOMPARE_FIXTURES.vendorB];
+const docs = [DOCCOMPARE_FIXTURES.vendorA, { ...DOCCOMPARE_FIXTURES.vendorB, version: 2 }];
 const ids = docs.map(d => d.docId);
 const request = "帮我比较这两份供应商合同的责任上限、付款条件和解约通知期，找出风险。如果解约通知期相差超过 30 天，就生成一条法务复核待办，创建前先让我确认。";
 const contexts = docs.map(({ docId, fileName, pages }, i) => ({
@@ -51,8 +51,9 @@ test("bind a verified comparison and risk review to one pending approval, with n
   assert.deepEqual(plan.condition, { field: "notice_days", operator: "gt", threshold: 30, actual: 60, met: true });
   assert.equal(plan.evidence.length, 6);
   assert.ok(plan.evidence.every(c => c.status === "verified" && result.ragSources[c.sourceRank - 1]?.docId === c.docId));
-  // The preview opens the cited page only for a source that names its file.
-  assert.ok(result.ragSources.every(s => s.filePath === `/files/${s.docId}.pdf`));
+  // The preview opens the cited page only for a source that names its file, and the version of a replaced one.
+  assert.ok(result.ragSources.every(s => s.filePath ===
+    (s.docId === ids[1] ? `documents/${ids[1]}/file?version=2` : `/files/${s.docId}.pdf`)));
   assert.equal(approvalGates.length, 1);
   assert.equal(approvalGates[0].capabilityId, "task.create");
   assert.ok(approvalGates[0].approvalObjectHash);
