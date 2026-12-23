@@ -10,12 +10,17 @@ const inWords = String.raw`(?:\s*\([a-z-]+\))?`;
 const figure = String.raw`(?:[a-z-]+\s+(?=\())?\(?(\d{1,4})\)?${inWords}`;
 const zhNumeral = "[一二三四五六七八九十百两]";
 // Not after 月 or 第: 当月 15 日, 每月的第 15 日 and 每月十五（15）日 are dates, not periods.
-const noDate = String.raw`(?<!(?:月的?|第)\s?${zhNumeral}*\(?)`;
-const zhFigure = String.raw`${noDate}(?:${zhNumeral}*\(?(\d{1,4})\)?|${zhNumeral}+)`;
-// A sentence that names a breach, cure, remedy or default before the figure gives a cure period: it is not read.
-const forCause = String.raw`\b(?:breach|cure|remed|default)`;
+// Eight numerals at most: an uploaded page that is one long run of them held the event loop for 0.2 s.
+const noDate = String.raw`(?<!(?:月的?|第)\s?${zhNumeral}{0,8}\(?)`;
+const zhFigure = String.raw`${noDate}(?:${zhNumeral}{0,8}\(?(\d{1,4})\)?|${zhNumeral}{1,8})`;
+// A period that hangs on a breach or a failure is a cure period, not the contract's notice period: it is not read.
+// The breach is a condition before the verb ("If Supplier fails to …, Customer may terminate"), or stands between
+// the verb and the figure. "Without prejudice to its other remedies" and a "Remedies" heading state no condition.
+const cause = String.raw`\b(?:breach|cure|remed|default|fail)`;
+const onCause = String.raw`\b(?:if|when|where|should|once|after|upon|following|(?<!except )in (?:the )?(?:event|case))\b[^。.;；]{0,80}${cause}`;
+const boilerplate = String.raw`(?<!\bwithout (?:prejudice|limiting|affecting)\b[^,。.;；]{0,80})`;
 // 120: "…, in whole or in part, for any reason or for no reason, at its sole discretion, upon" is 107.
-const termination = String.raw`(?<!${forCause}[^。.;；]{0,120})(?:\bterminat(?:e|ion)|解约|解除|终止)(?:(?!${forCause})[^。.;；\d]){0,120}`;
+const termination = String.raw`(?:\bterminat(?:e|ion)|解约|解除|终止)(?<!${onCause}[^。.;；]{0,130})(?:(?!${boilerplate}${cause})[^。.;；\d]){0,120}`;
 const pattern = source => new RegExp(source, "gi");
 
 // A bounded vocabulary for comparable *units*. An amount in dollars is not a
@@ -27,8 +32,9 @@ const clauses = {
     query: "termination notice written days terminate",
     focus: "written notice days to terminate the agreement",
     extract: [
-      // The figure is optional here: "upon twenty days' written notice" is seen.
-      pattern(String.raw`${termination}(?:\(?(\d{1,4})\)?${inWords}\s*)?${enDays}(?:['’]s?)?\s+(?:(?:prior|advance|written)\s+)*notice`),
+      // The figure is optional here: "upon twenty days' written notice" is seen, "on the day notice is received" is no period.
+      // "…notice if the other party breaches" is a cure period again; "…notice, or at once if …" is not.
+      pattern(String.raw`${termination}(?:\(?(\d{1,4})\)?${inWords}\s*|(?!(?:\w+\s)?day\s))${enDays}(?:['’]s?)?\s+(?:(?:prior|advance|written)\s+)*notice(?!(?:(?!\bor\b)[^,.;]){0,60}\b(?:if|where|in the event)\b[^.;]{0,80}${cause})`),
       pattern(String.raw`${termination}${zhFigure}\s*${zhDays}(?:前)?(?:以?书面(?:形式)?)?通知`),
       pattern(String.raw`(?:termination notice(?: period)?|解约通知期|终止通知期|通知期限?)\s*(?:is|shall be|为|[:：]|of)?\s*${figure}\s*(?:${enDays}\b|${zhDays})`),
       pattern(String.raw`提前\s*${zhFigure}\s*${zhDays}(?:以?书面(?:形式)?)?通知[^。；]{0,18}(?:解约|解除|终止)`),
@@ -41,11 +47,12 @@ const clauses = {
     query: "limitation of liability fees paid months preceding claim",
     focus: "total liability shall not exceed fees paid months",
     extract: [
-      // The sentence names the fees: "Warranty liability is limited to 12 months from delivery" is a warranty period.
-      /liability(?=[^.;]{0,160}\b(?:fees?|amounts?|charges|paid|payable)\b)[^.;\d]{0,75}(?:fees|amounts?|capped|limited|cap)[^.;\d]{0,45}\(?(\d{1,3})\)?\s*(?:months?|(years?))\b/gi,
-      /(?:责任上限|赔偿上限|最多赔)[^。；\d]{0,30}\(?(\d{1,3})\)?\s*(?:个?月|(年))[^。；\d]{0,20}?费/g,
-      // The same in Chinese, with the fees before 为限: 保修责任以交付后12个月为限 names none.
-      /责任(?=[^。；，,]{0,50}费[^。；，,]{0,30}为上?限)[^。；\d]{0,30}\(?(\d{1,3})\)?\s*(?:个?月|(年))[^。；\d]{0,20}?为上?限/g,
+      // The sentence names the money: "Warranty liability is limited to 12 months from delivery" is a warranty period.
+      // Months after an event ("… for 12 months after termination") are a duration, and insurance is no cap.
+      /liability(?!\s+insurance)(?=[^.;]{0,160}\b(?:fees?|amounts?|charges|paid|payable|payments?|price|value|revenues?)\b)[^.;\d]{0,75}(?:fees|amounts?|capped|limited|cap)[^.;\d]{0,45}\(?(\d{1,3})\)?\s*(?:months?|(years?))\b(?!\s+(?:after|from|following))/gi,
+      /(?:责任上限|赔偿上限|最多赔)[^。；\d]{0,30}\(?(\d{1,3})\)?\s*(?:个?月|(年))[^。；\d]{0,20}?(?:费|价款|款项|金额)/g,
+      // The same in Chinese, with the money before 为限: 保修责任以交付后12个月为限 names none.
+      /责任(?=[^。；，,]{0,50}(?:费|价款|款项|金额)[^。；，,]{0,30}为上?限)[^。；\d]{0,30}\(?(\d{1,3})\)?\s*(?:个?月|(年))[^。；，,\d]{0,20}?为上?限/g,
     ],
     review: "核对赔偿责任覆盖的费用周期和例外条款",
   },
