@@ -14,10 +14,12 @@ const zhNumeral = "[一二三四五六七八九十百两]";
 const noDate = String.raw`(?<!(?:月的?|第)\s?${zhNumeral}{0,8}\(?)`;
 const zhFigure = String.raw`${noDate}(?:${zhNumeral}{0,8}\(?(\d{1,4})\)?|${zhNumeral}{1,8})`;
 // A period that hangs on a breach or a failure is a cure period, not the contract's notice period: it is not read.
-// The breach is a condition before the verb ("If Supplier fails to …, Customer may terminate"), or stands between
-// the verb and the figure. "Without prejudice to its other remedies" and a "Remedies" heading state no condition.
+// The breach is a condition before the verb ("If Supplier fails to …, Customer may terminate", "the non-breaching
+// party", 逾期付款的), or stands between the verb and the figure, or follows the notice ("30 days' notice of a breach").
+// "Without prejudice to its other remedies" and a "Remedies" heading state no condition.
 const cause = String.raw`\b(?:breach|cure|remed|default|fail)`;
-const onCause = String.raw`\b(?:if|when|where|should|once|after|upon|following|(?<!except )in (?:the )?(?:event|case))\b[^。.;；]{0,80}${cause}`;
+const zhCause = "守约方|逾期|催告|拖欠|不履行|不符|(?<!不)违反|未(?:能|按|及时|履行|支付|改正|纠正)|违约(?:的|后|时|情形|行为)";
+const onCause = String.raw`(?:${zhCause}|\b(?:(?:non-?)?(?:breach|default)ing\b|(?:if|when|where|should|once|after|upon|following|(?<!except )in (?:the )?(?:event|case))\b[^。.;；]{0,80}${cause}))`;
 const boilerplate = String.raw`(?<!\bwithout (?:prejudice|limiting|affecting)\b[^,。.;；]{0,80})`;
 // 120: "…, in whole or in part, for any reason or for no reason, at its sole discretion, upon" is 107.
 const termination = String.raw`(?:\bterminat(?:e|ion)|解约|解除|终止)(?<!${onCause}[^。.;；]{0,130})(?:(?!${boilerplate}${cause})[^。.;；\d]){0,120}`;
@@ -33,11 +35,11 @@ const clauses = {
     focus: "written notice days to terminate the agreement",
     extract: [
       // The figure is optional here: "upon twenty days' written notice" is seen, "on the day notice is received" is no period.
-      // "…notice if the other party breaches" is a cure period again; "…notice, or at once if …" is not.
-      pattern(String.raw`${termination}(?:\(?(\d{1,4})\)?${inWords}\s*|(?!(?:\w+\s)?day\s))${enDays}(?:['’]s?)?\s+(?:(?:prior|advance|written)\s+)*notice(?!(?:(?!\bor\b)[^,.;]){0,60}\b(?:if|where|in the event)\b[^.;]{0,80}${cause})`),
+      // "…notice of a material breach" is a cure period again; "…notice, or at once if …" and "… even if …" are not.
+      pattern(String.raw`${termination}(?:\(?(\d{1,4})\)?${inWords}\s*|(?!(?:\w+\s)?day\s))${enDays}(?:['’]s?)?\s+(?:(?:prior|advance|written)\s+)*notice(?!(?:(?!\b(?:or|without|even|whether|except)\b)[^.;]){0,120}${cause})`),
       pattern(String.raw`${termination}${zhFigure}\s*${zhDays}(?:前)?(?:以?书面(?:形式)?)?通知`),
       pattern(String.raw`(?:termination notice(?: period)?|解约通知期|终止通知期|通知期限?)\s*(?:is|shall be|为|[:：]|of)?\s*${figure}\s*(?:${enDays}\b|${zhDays})`),
-      pattern(String.raw`提前\s*${zhFigure}\s*${zhDays}(?:以?书面(?:形式)?)?通知[^。；]{0,18}(?:解约|解除|终止)`),
+      pattern(String.raw`(?<!${onCause}[^。.;；]{0,130})提前\s*${zhFigure}\s*${zhDays}(?:以?书面(?:形式)?)?通知[^。；]{0,18}(?:解约|解除|终止)`),
     ],
     review: "核对最早通知截止日，避免错过解约窗口",
   },
@@ -47,9 +49,10 @@ const clauses = {
     query: "limitation of liability fees paid months preceding claim",
     focus: "total liability shall not exceed fees paid months",
     extract: [
-      // The sentence names the money: "Warranty liability is limited to 12 months from delivery" is a warranty period.
-      // Months after an event ("… for 12 months after termination") are a duration, and insurance is no cap.
-      /liability(?!\s+insurance)(?=[^.;]{0,160}\b(?:fees?|amounts?|charges|paid|payable|payments?|price|value|revenues?)\b)[^.;\d]{0,75}(?:fees|amounts?|capped|limited|cap)[^.;\d]{0,45}\(?(\d{1,3})\)?\s*(?:months?|(years?))\b(?!\s+(?:after|from|following))/gi,
+      // The sentence names the money: "Warranty liability is limited to 12 months from delivery" is a warranty period,
+      // and so is "repair within 24 months or refund of the price", so price, value and revenue count only before the figure or right behind it.
+      // Months after an event ("… for 12 months after termination") are a duration, and insurance cover is no cap.
+      /liability(?!\s+(?:insurance|cover))(?=[^.;]{0,160}\b(?:fees?|amounts?|charges|paid|payable)\b|[^.;\d]{0,120}(?:\(?\d+\)?\s*months?['’]?\s+)?\b(?:payments?|price|value|revenues?)\b)[^.;\d]{0,75}(?:fees|amounts?|capped|limited|cap)[^.;\d]{0,45}\(?(\d{1,3})\)?\s*(?:months?|(years?))\b(?!\s+(?:after|from|following)\b(?!\s+the (?:effective|commencement) date))/gi,
       /(?:责任上限|赔偿上限|最多赔)[^。；\d]{0,30}\(?(\d{1,3})\)?\s*(?:个?月|(年))[^。；\d]{0,20}?(?:费|价款|款项|金额)/g,
       // The same in Chinese, with the money before 为限: 保修责任以交付后12个月为限 names none.
       /责任(?=[^。；，,]{0,50}(?:费|价款|款项|金额)[^。；，,]{0,30}为上?限)[^。；\d]{0,30}\(?(\d{1,3})\)?\s*(?:个?月|(年))[^。；，,\d]{0,20}?为上?限/g,
@@ -66,7 +69,7 @@ const clauses = {
       // "net 45" is a count of days by trade usage.
       pattern(String.raw`(?:payment terms?[: ]+|\b(?:due|payable)\s+)net\s*${figure}(?:\s*${enDays})?\b`),
       pattern(String.raw`(?:付款期限?|账期)\s*(?:为|[:：])?\s*\(?(\d{1,4})\)?\s*${zhDays}`),
-      pattern(String.raw`(?:发票|收票)[^。；\d]{0,20}${noDate}\(?(\d{1,4})\)?\s*${zhDays}内(?:完成)?(?:付款|支付)`),
+      pattern(String.raw`(?:发票|收票)[^。；\d]{0,20}${noDate}\(?(\d{1,4})\)?\s*${zhDays}内(?:完成)?(?:付款|支付)(?!违约金|滞纳金)`),
     ],
     review: "核对账期起算点及逾期付款责任",
   },
@@ -118,10 +121,11 @@ export const detectContractTask = ({ question, signals, docIds }) => {
   const directAction = parts.pop();
   // "if", "more", "两个" are everyday words: a to-do that names no clause and
   // no contract is an ordinary to-do, whatever else it says. Whole words only:
-  // "contractor" and "disagreement" name no contract. "If the two MSAs differ,
-  // create a to-do" beside two documents is asked about: nothing here checks it.
+  // "contractor" and "disagreement" name no contract. Beside two documents, a bare "if …, create a to-do"
+  // and a to-do that depends on the two of them differing are asked about: nothing here checks it.
   if (write && !fields.length && !/合同|协议|\b(?:contract|agreement)s?\b/i.test(question) &&
-      !(conditional && docIds.length === 2 && supportedAction(directAction))) return null;
+      !(conditional && docIds.length === 2 && (supportedAction(directAction) ||
+        signals.wantsCompareDocuments && /\bthe two\b|\bboth\b|两[份个家]/i.test(question)))) return null;
   if (!write) {
     // Keep open-ended comparisons on the usual Skill path. This reader is
     // only for two-document, unit-bearing clause requests.
@@ -129,8 +133,10 @@ export const detectContractTask = ({ question, signals, docIds }) => {
         signals.wantsWeb || signals.wantsTimeline || signals.wantsAction || signals.wantsArxivImport ||
         /(?:不用|不要|无需)|\b(?:without|not)\b/i.test(question)) return null;
   } else if (!conditional && !compare &&
-      // "Check the notice periods across both vendors and create a to-do" compares without the word.
-      !(fields.length && docIds.length === 2 && /双方|两边|之间|\b(?:both|across|between)\b/i.test(question))) {
+      // "Check the notice periods across both vendors and create a to-do" compares without the word;
+      // "Create a to-do: remind both vendors about the payment terms" does not.
+      !(fields.length && docIds.length === 2 && supportedAction(directAction) &&
+        /双方|两边|之间|\b(?:both|across|between)\b/i.test(question))) {
     return null;
   }
   const condition = write && conditional ? conditionFor(question) : null;
