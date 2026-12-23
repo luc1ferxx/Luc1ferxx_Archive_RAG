@@ -220,7 +220,7 @@ RAG_EMBEDDING_DIMENSIONS=768
 | `cd server && npm run tenant:export` / `tenant:erase` / `backup:postgres` / `audit:verify` | 租户数据导出、擦除（默认只计数）、PostgreSQL 备份、审计哈希链校验 |
 | `cd server && npm run vector:index -- status` | 查看 pgvector 索引版本 |
 
-**CI**：[Quality Gate](.github/workflows/quality-gate.yml) 在 PR 和推到 main 时跑前端测试和构建，在 pgvector 服务容器上跑 `coverage:gate`，另一个并行的 job 跑确定性评测和 `quality:current`。[Real-model eval](.github/workflows/real-model-eval.yml) 每周一定时运行、也可手动触发，在 CPU runner 上用 Ollama 0.40.3 + `qwen2.5:7b` + `nomic-embed-text` 跑 `verify:quality`、QASPER 召回下限和输出上限探针（任一失败即失败），再跑 40 道 QASPER 答案题（只出报告）。`release:gate`、`robust:gate` 等其余门禁没有 workflow，要在本机手动跑。 [评测与门禁](docs/evaluation.md)
+**CI**：[Quality Gate](.github/workflows/quality-gate.yml) 在 PR 和推到 main 时并行跑四个 job：前端测试和构建；在 pgvector 和 Redis 服务容器上跑 `coverage:gate`；解析各个 Compose 文件并构建应用镜像（不启动，不推送）；跑确定性评测和 `quality:current`。[Real-model eval](.github/workflows/real-model-eval.yml) 每周一定时运行、也可手动触发，在 CPU runner 上用 Ollama 0.40.3 + `qwen2.5:7b` + `nomic-embed-text` 跑 `verify:quality`、QASPER 召回下限和输出上限探针（任一失败即失败），再跑 40 道 QASPER 答案题，并让 Agent 答其中 10 道（都只出报告，不设门槛）。`release:gate`、`robust:gate` 等其余门禁没有 workflow，要在本机手动跑。 [评测与门禁](docs/evaluation.md)
 
 ## 实测结果
 
@@ -277,7 +277,7 @@ embedding 前缀、候选进上下文和答案变短三项测于 2026-10-04 切�
 - **拒答**：判断证据够不够的信号不强：不开重排时，词面和余弦的 AUC 约 0.59–0.66；开重排时，重排概率在 train 上是 0.648、dev 上是 0.724。既会拒掉不少可答题，也会回答一部分不可答题。
 - **Office 文件**：只取文字，页眉页脚、批注、图表、SmartArt 和图片都不提取，也不做 OCR；工作台里没有 Office 内联预览，点到 Office 引用时预览栏给原件下载和被引用的原文；效果只和 Office 自己导出的 PDF 对比过一轮（合成表格上答对率高 0.093，Word 和 PPT 的正文题没检出差别），真实业务文件没有量过。默认的问答和对比答案 prompt 里仍写着 “uploaded PDFs”（改了会改变这几个模板的指纹，要和固定的基线重新对照）。
 - **安全**：鉴权默认关闭；原生启动的后端和 Compose 发布的端口默认都只对本机开放，用 `ARCHIVE_RAG_LISTEN_HOST` 或 `ARCHIVE_RAG_BIND_HOST` 开放到网络而不开鉴权时，连得上的机器不用凭据就能调用上传、删除、审批等接口；没绑定工作区的凭据默认能自选工作区。行级安全只约束切到租户角色的语句，防的是漏写过滤条件，不防 SQL 注入，Docker 默认用 postgres 超级用户连库；提示注入筛查是模式匹配，挡不住刻意改写；加密覆盖原始文件和入库中间产物，检索用的切块文本和向量、运行记录、反馈和记忆都是明文，KMS 只有演示用的本地实现；OIDC 只在内置的开发 IdP 上端到端测过。
-- **规模**：所有压测都在一台机器上、用假模型；`compose.services.yml`（按层拆分）只在一台机器上手动构建并启动过一次（2026-11-20），CI 不构建它；告警规则只做过静态检查，没在真实的 Prometheus 里跑过。多个升级后的进程可通过共享 PostgreSQL 协调 AgentRun 租约，但后台任务调度及租户并发检查仍有进程内状态。arXiv 推荐快照和按 IP 限流按进程各算一份，上传认领按进程 PID 判断，多实例共享上传目录时会误判；拆分部署时 api 和 agent 仍建议各跑一个。
+- **规模**：所有压测都在一台机器上、用假模型；`compose.services.yml`（按层拆分）只在一台机器上手动构建并启动过一次（2026-11-20），CI 只解析它、构建它用的镜像，不启动它；告警规则只做过静态检查，没在真实的 Prometheus 里跑过。多个升级后的进程可通过共享 PostgreSQL 协调 AgentRun 租约，但后台任务调度及租户并发检查仍有进程内状态。arXiv 推荐快照和按 IP 限流按进程各算一份，上传认领按进程 PID 判断，多实例共享上传目录时会误判；拆分部署时 api 和 agent 仍建议各跑一个。
 - **模型调用的重试**：一次模型调用从第一次尝试算起用满 60 秒后不再重发，这个值写在代码里，不能配置。单次调用本身就超过 60 秒的部署（例如 CPU 推理），之后遇到瞬时错误或空回复不会重试。
 
 更细的限制写在各文档里。
