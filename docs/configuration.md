@@ -63,6 +63,7 @@ STARTUP_HEALTH_STRICT=false
 | 变量 | 默认值 | 作用 |
 | --- | --- | --- |
 | `OPENAI_API_KEY` | 无 | 生成 embeddings 和回答所需。 |
+| `OPENAI_BASE_URL` / `OPENAI_API_BASE` | `https://api.openai.com/v1` | chat 和 embedding 请求发往的 OpenAI 兼容服务，地址写到 `/v1`（本机 Ollama 是 `http://127.0.0.1:11434/v1`）。两个都设时用前者。 |
 | `SERPAPI_KEY` | 无 | Web answer 搜索所需；只跑文档 RAG 可先不配。没配时，批准的 Web 搜索以 409 失败，原因是 `Web search is not configured: SERPAPI_KEY is not set.`，不会让模型作答。 |
 | `OPENAI_EMBEDDING_MODEL` | `text-embedding-3-small` | 文档 chunk 与 query 的 embedding 模型。 |
 | `OPENAI_CHAT_MODEL` | `gpt-5` | 文档答案、对比答案、网页摘要使用的模型。 |
@@ -102,6 +103,7 @@ STARTUP_HEALTH_STRICT=false
 | `PDF_PARSE_PAGES_PER_TASK` | `32` | worker 池每个任务的页数，`0` 或非法值按 32。第一个页段单独解析以得到页数，其余页段随后分发。一篇二三十页的论文切小页段收益很小，长文档才有收益。 |
 | `PDF_PARSE_TIMEOUT_MS` | `0` | 单个 worker 任务（一个页段）的超时，`0` 不限。从任务拿到 worker 开始计时，排队不算；超时会终止该 worker，任务以 `PDF_PARSE_TIMEOUT`（504）失败，下一个任务换新 worker。进程内解析没有超时。 |
 | `PDF_PARSE_WORKER_MAX_OLD_GENERATION_MB` | `0` | 每个 worker 的 V8 老生代上限（`resourceLimits.maxOldGenerationSizeMb`），`0` 用 Node 默认值。超出时该任务以 `PDF_PARSE_WORKER_FAILED`（500）失败，worker 被替换。进程带 `--max-old-space-size`（命令行或 `NODE_OPTIONS`）时，Node 把它用到每个 worker 上，这个设置不起作用，池子启动时打一次警告。 |
+| `PORT` | `5001` | 后端监听的端口，留空等同没设置。拆分部署里 `retrieval` 角色默认 5002，模型网关先看 `MODEL_GATEWAY_PORT`。 |
 | `FRONTEND_BUILD_DIRECTORY` | 空 | 设置后 API 服务同时托管前端构建产物，单容器部署会用到。静态文件挂在限流和 API 鉴权之前；前端没有客户端路由，所以不做 `index.html` 回退，不会挡住 API 路径。 |
 | `RAG_SHARED_STATE` | `memory` | 熔断器、模型并发上限和 claim 评审缓存的状态存在哪里。`memory` 按进程保存，适合单实例；`redis` 让所有指向同一 `REDIS_URL` 的实例共享：一个实例打开的熔断对所有实例生效，并发上限按整个部署计算，评审结论跨实例复用。Redis 不可达时每个实例退回进程内状态，不会让模型调用失败，健康检查的 `checks.sharedState` 会报 `error`。 |
 | `REDIS_URL` | `redis://127.0.0.1:6379` | `RAG_SHARED_STATE=redis` 时使用的 Redis。本地可用 `docker compose --profile shared-state up -d` 启动。 |
@@ -149,7 +151,7 @@ Web 界面只在用户点击文档列表里某份文档的“查找相关 arXiv 
 
 每个 model contract 记录 stable model id、provider model name、capabilities、latency、pricing 和 workspace policy tags。Route resolution 支持 primary/fallback model，以及 workspace policy 的 allowed/blocked model/provider ids 和 required policy tags。后续接线多 provider 或 fallback 时，应复用这个 registry，而不是在 OpenAI、planner、embedding、rerank 模块各自解析一套模型配置。
 
-公开 `modelRoute` metadata 只包含 route/model/provider id、状态、candidate/fallback/rejected model ids，不包含 API key、secret ref value、transport、prompt、pricing rate 或内部 model name。当前 registry 负责模型选择，LLMOps metric contract 负责把公开 route、latency、status、输入/输出规模、token usage/source、estimated cost/pricing source 和 report-only latency SLO 写入 observability；annotation、alerts 和 budget enforcement 属于后续集成。
+公开 `modelRoute` metadata 只包含 route/model/provider id、状态、candidate/fallback/rejected model ids，不包含 API key、secret ref value、transport、prompt、pricing rate 或内部 model name。当前 registry 负责模型选择，LLMOps metric contract 负责把公开 route、latency、status、输入/输出规模、token usage/source、estimated cost/pricing source 和 report-only latency SLO 写入 observability；annotation、alert 和单次调用的预算由 `server/rag/llmops-policy.js` 按 `RAG_LLMOPS_*` 处理（见下面的 Observability）。
 
 ## 存储配置
 
@@ -159,6 +161,7 @@ Web 界面只在用户点击文档列表里某份文档的“查找相关 arXiv 
 | `POSTGRES_SSL_ENABLED` | `false` | PostgreSQL 是否启用 SSL。关闭时什么都不变：不传 ssl 选项，连接串里自己的 `sslmode`（若有）按 node-pg 的规则生效。 |
 | `POSTGRES_SSL_MODE` | `verify-full` | SSL 开启时怎样校验服务端证书，作用于运行时连接池、角色拆分的 owner 池、LISTEN 专用连接和只读副本的读池、轮询池。`verify-full`：校验证书链和主机名；`verify-ca`：只校验证书链、不比对主机名，必须配 `POSTGRES_SSL_CA_FILE`（公共 CA 签出的链证明不了是谁的服务器）；`no-verify`：不校验（这个变量出现之前的行为，显式退回）。其他值在建池时拒绝（`POSTGRES_SSL_MODE_INVALID`），SSL 关闭时也校验，不会静默回退。**默认行为变化**：以前开 SSL 就是不校验，现在默认 `verify-full`，自签证书要配 CA 文件或显式设 `no-verify`。SSL 开启时连接串（包括 `POSTGRES_MIGRATION_DATABASE_URL` 和每个副本 URL）不能再带 `ssl`、`sslmode`、`sslrootcert`、`sslcert`、`sslkey`、`uselibpqcompat`：node-pg 会让这些参数整个覆盖显式的 ssl 选项，`?sslmode=no-verify` 就能悄悄关掉校验，所以直接拒绝（`POSTGRES_SSL_CONNECTION_STRING_CONFLICT`，报错只点名变量，不带 URL）。要用连接串里的 TLS 设置，就关掉 `POSTGRES_SSL_ENABLED`。`/health` 在 SSL 开启时多一项 `checks.postgresTls`：`verify-*` 为 ok，`no-verify` 为 warning，任何连接会被拒绝时为 error。 |
 | `POSTGRES_SSL_CA_FILE` | 空 | PEM 格式的 CA 证书文件，建池时读取，替代 Node 自带的受信 CA（`verify-full` 和 `verify-ca`）；`no-verify` 忽略它。读不到（`POSTGRES_SSL_CA_FILE_UNREADABLE`）或里面没有证书（`POSTGRES_SSL_CA_FILE_INVALID`）都拒绝建池，报错不带路径。 |
+| `LONG_MEMORY_DATABASE_URL` / `LONG_MEMORY_POSTGRES_SSL_ENABLED` | 空 / `false` | `POSTGRES_DATABASE_URL` 和 `POSTGRES_SSL_ENABLED` 的旧名，只在新名没有设置时读取。它们管的是全部 PostgreSQL 存储，不只是长期记忆。 |
 | `POSTGRES_ROW_LEVEL_SECURITY` | `enforce` | 行级安全。`enforce` 让带访问范围的请求和后台任务在租户角色下执行，数据库拒绝其他租户的行；`off` 时语句不切到租户角色：不开角色拆分时保持 owner 连接（策略仍在，但 owner 绕过）。无法识别的值按 `enforce` 处理。`enforce` 下 `@@` 用不上 GIN，租户的全文检索交给以表所有者身份运行的函数排序候选：默认的 BM25（以及开着剪枝的 `ts_rank_cd` 多文档检索）走迁移 030 的 `<表>_sparse_search`，只有 `ts_rank_cd` 且剪枝关闭时的多文档检索走迁移 014/033 的 `<表>_sparse_rank`。两个函数都只排租户在文档表里能看到的文档，返回的行仍由策略过滤；健康检查会确认租户角色能执行用到的函数。 |
 | `POSTGRES_TENANT_ROLE` | `archive_rag_tenant` | 行级安全使用的租户角色名（小写标识符）。迁移会创建它，并把它授予应用登录角色。出现以下任一情况，健康检查 `checks.rowLevelSecurity` 都报 error：它是 SUPERUSER 或 BYPASSRLS；它拥有、或通过成员关系拥有当前 schema 里的某张表；它能读写一张没有 `tenant_isolation` 策略的表。迁移 016 的 index version 注册表和 pointer 表，以及扩展自带的关系（例如 `pg_stat_statements` 默认授权给 PUBLIC 的视图）不算在内。报 error 后，`/ready` 返回 503；`STARTUP_HEALTH_STRICT=true` 时服务拒绝启动。 |
 | `POSTGRES_ROW_LEVEL_SECURITY_OFF_CONFIRMED` | 空 | 开着 API auth 又设了 `POSTGRES_ROW_LEVEL_SECURITY=off` 时，`checks.rowLevelSecurity` 报 error；只有设为 `true`（不区分大小写）才放行，此时报 `disabled` 并带 `acknowledged: true`。auth 关闭时不起作用。 |
@@ -185,6 +188,10 @@ Web 界面只在用户点击文档列表里某份文档的“查找相关 arXiv 
 | `ADMIN_AUDIT_STORE_PROVIDER` | `auto` | Admin audit 存储；`auto` 在 PostgreSQL 配好时使用 append-only PostgreSQL event store，否则使用内存 ring buffer。 |
 | `ADMIN_AUDIT_EVENTS_POSTGRES_TABLE` | `rag_admin_audit_events` | Admin authorization audit append-only 事件表。 |
 | `ADMIN_AUDIT_RETENTION_DAYS` | `90` | PostgreSQL admin audit retention；设为 `0` 可关闭自动裁剪。 |
+| `RAG_DATA_DIRECTORY` | `server/data/rag` | `local` 向量库的索引文件和单机模式的文档所在的目录。它的上一级目录还放 trace（`rag-observability/`）和租户密钥。 |
+| `UPLOADS_DIRECTORY` / `UPLOAD_SESSION_DIRECTORY` | `server/uploads` / `server/upload-sessions` | 上传文件的工作目录，和分片上传会话的目录。这两项和 `RAG_DATA_DIRECTORY` 的默认目录还不存在、源码目录又不可写时，改用系统的用户数据目录。 |
+| `DOCCOMPARE_STANDALONE` | 空（关） | 只认 `1`：单机模式，不用 PostgreSQL。文档和本地向量索引存成 `RAG_DATA_DIRECTORY` 里的文件；会话、任务、agent run、artifact 和 admin audit 只在内存里，重启就丢；长期记忆关闭。它会覆盖 `POSTGRES_DATABASE_URL`、`VECTOR_STORE_PROVIDER` 和各个 `*_STORE_PROVIDER`。没有行级安全，只适合单租户；检索层和独立入库 worker 不能在这个模式下运行。 |
+| `DOCUMENT_STORE_PROVIDER` / `SESSION_MEMORY_STORE_PROVIDER` | `postgres` / `postgres` | 只告诉健康检查装的是哪种文档注册表（`postgres` 或 `filesystem`）和会话记忆（`postgres` 或 `memory`），不切换存储。单机模式会自动设好，不用手动改。 |
 
 Agent experience memory 只进入 planner hints，不进入 citations/evidence。写入策略集中在后端：成功 run 只有在完成、未等待审批/澄清、且有文档证据或 claim support 时才会写入规划经验；负反馈只把 `citation_error`、`hallucination`、`incomplete` 写成严格核验证据的提示；普通 helpful feedback 不写。每个 user/workspace 最多保留 40 条经验，旧记录会在新写入后裁剪。`/chat` 的 `agentObservability.experienceMemory.write` 和 `/feedback` 的 `agentExperienceMemory` 会报告 `status`、`writeAttempted`、`skippedReason`、`storedCount`、`prunedCount` 和已脱敏的 `storedRecords`。
 
@@ -302,6 +309,13 @@ Workspace artifacts 是 agent 生成结果的独立存储层，不进入文档 r
 | `RAG_INGEST_MAX_PENDING_JOBS_PER_TENANT` / `RAG_INGEST_MAX_PENDING_BYTES_PER_TENANT` | `50` / 1 GiB | 每个租户排队中和运行中的任务上限，超出时上传返回 429；0 表示不限。检查和插入是同一条语句，并发上传可能略微超出。 |
 | `RAG_INGEST_JOB_RETENTION_MS` | 7 天 | 已完成任务的保留时长，由 worker 空闲时清理；0 永久保留。 |
 | `INGEST_JOBS_POSTGRES_TABLE` | `rag_ingest_jobs` | 任务表名（迁移 015）。 |
+| `RAG_INGEST_<STAGE>_MAX_ATTEMPTS` | 同 `RAG_INGEST_JOB_MAX_ATTEMPTS` | 单个阶段的最多尝试次数。`<STAGE>` 取 `PARSE`、`CHUNK`、`EMBED` 或 `INDEX`。 |
+| `RAG_INGEST_<STAGE>_RETRY_BASE_MS` / `RAG_INGEST_<STAGE>_RETRY_MAX_MS` | `5000` / `300000` | 单个阶段重试等待的起点（每次翻倍）和上限。 |
+| `RAG_INGEST_STAGE_OUTPUT_MAX_BYTES` | `67108864`（64 MiB） | `async` 任务每个阶段的输出（页面文本、切块、每个嵌入空间的向量）最多多少字节，超过时这份文档以 413 失败。`0` 不限。 |
+| `RAG_INGEST_EMBED_BATCHING` | `true` | `async` 任务的向量化请求等不到并发名额时，把同一进程里几个任务的文本合成一个请求；构建索引版本时也这样。`false` 时每个任务各发各的。 |
+| `RAG_INGEST_EMBED_BATCH_MAX_ITEMS` / `RAG_INGEST_EMBED_BATCH_MAX_TOKENS` | `512` / `240000` | 一个合并请求最多多少条文本、多少 token（估算值）。 |
+| `RAG_INGEST_EMBED_BATCH_LINGER_MS` | `25` | 只在入库并发不设上限（见 `RAG_LLM_INGEST_MAX_CONCURRENCY`）时用：等多久凑一批再发。`0` 不等。 |
+| `RAG_INGEST_DEDUP` | `true` | 同一租户（user 和 workspace 都相同）再次上传相同字节时，返回已有文档，不再入库一份。`false` 时每次都入库。 |
 
 - 任务状态：`GET /ingest-jobs/:jobId` 返回 `{jobId, docId, fileName, status, attemptCount, error, createdAt, startedAt, finishedAt}`，成功时带上与 201 相同的 `document`。`status` 为 `queued`、`running`、`succeeded` 或 `failed`。`error` 只给入库对上传本身的错误（413/415/422，以及标明可以给客户端看的错误，例如 Office 文件解析时的 400 `DOCUMENT_ARCHIVE_INVALID`），其他错误统一为 "Indexing failed on the server."，完整错误只写 worker 日志。按 access scope 过滤，查别的租户的任务返回 404。
 - 任务表启用行级安全，策略与 `rag_documents` 相同，计入 `/health` 的 `checks.rowLevelSecurity`。
@@ -311,6 +325,7 @@ Workspace artifacts 是 agent 生成结果的独立存储层，不进入文档 r
 - 入队唤醒：入队语句本身调用 `pg_notify('<任务表名>_enqueued', <实例 id>)`，事务提交时才发出；被上限拒绝（429）的上传不发。通知只含随机实例 id，不含任务信息。每个运行 worker 的进程持有一个专用 LISTEN 连接：不走连接池、和运行时连接池用同一个登录（不开角色拆分时即 owner）、开启 TCP keepalive，后台建立、不阻塞启动，断开后按 0.5 s 起、上限 30 s 退避重连，重连后主动查一次队列。经过 PgBouncer 事务池时收不到通知，只能靠轮询。
 - 跨实例文档可见性：文档注册表在 PostgreSQL 时（默认），不论 `sync` 还是 `async`，API 实例按 docId 查不到或要删除文档时先从数据库按 id 重读，`GET /documents` 和每个 `/chat` 开头先按请求租户重读文档表，确认 arXiv 导入（直接导入和 task 确认；split 部署里 task 确认由 agent 层执行，它确认的是 api 层上传的文档）先按 id 重读那份文档；同一租户的并发请求共用一次查询，但只共用在它们到达之后才开始的那次。别的实例上传或删除的文档因此在这里立即可见，清空文档以数据库实际删除的行为准。重读不会覆盖本进程事务中尚未提交的入库、删除或清空。文件注册表（standalone）和内存注册表不做这些读取。
 - 前端收到 202 后轮询任务状态，间隔从 1 秒增长到 5 秒，最多 10 分钟；网络错误、429、5xx 继续轮询（遵守 Retry-After），只有任务 `failed` 或 404 才判定失败。
+- 分阶段入库、重试、死信、合批和去重的细节见 [data-lifecycle.md](data-lifecycle.md#异步入库流水线分阶段)。
 
 ## 请求和上传上限
 
@@ -323,6 +338,7 @@ Workspace artifacts 是 agent 生成结果的独立存储层，不进入文档 r
 | `UPLOAD_SESSION_MAX_PER_TENANT` | `200` | 每个 (user, workspace) 同时打开的分片上传会话数；超出时 `POST /upload/init` 返回 429 `UPLOAD_SESSION_LIMIT_EXCEEDED`，`limit: "sessions"`。续传不受限。`0` 不限。按进程计数，多个进程共用一个会话目录时可能各多出一个。 |
 | `UPLOAD_SESSION_MAX_BYTES_PER_TENANT` | 10 GiB | 该租户所有打开会话声明的大小加上新文件的总和上限，超出返回 429，`limit: "bytes"`。`0` 不限。 |
 | `UPLOAD_SESSION_CLEANUP_INTERVAL_MS` | `900000` | API 进程运行期间清理过期上传会话的间隔（以前只在启动时清理一次）。`0` 只在启动时清理。 |
+| `UPLOAD_SESSION_TTL_MS` | `86400000`（24 小时） | 分片上传会话最后一次写入后，过多久算过期、可以被清理。不是正整数时按默认。 |
 
 pgvector 稀疏检索最多使用查询里前 64 个不同的词。
 
@@ -387,7 +403,7 @@ pgvector 稀疏检索最多使用查询里前 64 个不同的词。
 - **升级顺序**：拆分部署用单个共享 token 时，先升级 api 入口再升级 agent tier。`compose.services.yml` 的模型网关现在也连数据库，用来写用量账本。
 - **保留期清理**：读不到按 workspace 的保留期策略时（包括系统角色丢了权限），这一轮不删任何数据库记录，下一轮再试，不会退回全局期限。文档回收站不受按 workspace 的策略影响，读不到策略时照样清除。
 - **长期记忆按 workspace（`LONG_MEMORY_SCOPE=workspace`）**：开启前写入的记忆 workspace 为空，仍是用户级，在该用户的每个 workspace 里都能看到，直到删除。逐条删 `DELETE /memory/:memoryId`，或在任一 workspace 里 `DELETE /memory` 清空（会删掉这个 workspace 能看到的全部：本 workspace 的行和用户级的行，包括偏好）；也可以对"不在任何 workspace 的该用户"做一次租户擦除（`--user <id>`，不带 `--workspace`）。改回 `user` 后，带 workspace 的行在租户请求里只在自己的 workspace 可见（RLS），按用户的擦除仍会全部覆盖，但只按 workspace 的擦除不再覆盖长期记忆。
-- **备份脚本的变量**：`server/scripts/backup-postgres.sh`、`restore-postgres.sh`、`verify-backup.sh`（`npm run backup:postgres|backup:restore|backup:verify`）只从 `--database-url` 或环境变量 `BACKUP_DATABASE_URL` 取数据库地址，不读 `server/.env`；`PG_BIN_DIR` 指定 `pg_dump`/`pg_restore` 所在目录（默认最新的 Postgres.app，再找 PATH）；`--with-files` 打包 `UPLOADS_DIRECTORY`、`UPLOAD_SESSION_DIRECTORY` 和数据目录，排除 `TENANT_KEYSTORE_DIR`。用法见 [operations.md](operations.md#备份与恢复)。
+- **备份脚本的变量**：`server/scripts/backup-postgres.sh`、`restore-postgres.sh`、`verify-backup.sh`（`npm run backup:postgres|backup:restore|backup:verify`）只从 `--database-url` 或环境变量 `BACKUP_DATABASE_URL` 取数据库地址，不读 `server/.env`；`PG_BIN_DIR` 指定 `pg_dump`/`pg_restore` 所在目录（默认最新的 Postgres.app，再找 PATH）；不经脚本、直接运行 `node backup-tools.mjs` 时，用 `PG_DUMP` 和 `PG_RESTORE` 指定这两个程序（默认从 PATH 找）；`TAR` 指定打包用的程序（默认 `tar`），两种方式都有效；`--with-files` 打包 `UPLOADS_DIRECTORY`、`UPLOAD_SESSION_DIRECTORY` 和数据目录，排除 `TENANT_KEYSTORE_DIR`。用法见 [operations.md](operations.md#备份与恢复)。
 
 ### 租户文件加密（第 5 阶段）
 
@@ -409,7 +425,6 @@ pgvector 稀疏检索最多使用查询里前 64 个不同的词。
 - **本地实现的限制**：销毁密钥时先用零覆盖密钥文件再换成只记录版本号的墓碑文件；在 APFS、btrfs、ZFS 这类写时复制文件系统或 SSD 上，旧数据块可能仍然存在，而且它们由仍然存在的主密钥包裹，所以本地实现的"粉碎"只是尽力而为。
 
 ## Vector store
-## Vector store
 
 | 变量 | 默认值 | 作用 |
 | --- | --- | --- |
@@ -426,12 +441,20 @@ pgvector 稀疏检索最多使用查询里前 64 个不同的词。
 | `RAG_PGVECTOR_HNSW_M` / `RAG_PGVECTOR_HNSW_EF_CONSTRUCTION` | `16` / `64` | HNSW 建索引参数。 |
 | `RAG_PGVECTOR_ITERATIVE_SCAN` | `relaxed_order` | 稠密检索对每次查询设置的 pgvector 迭代扫描模式：`relaxed_order`、`strict_order` 或 `off`。文档过滤在 HNSW 取回 `ef_search` 个候选之后才生效，所以不开迭代扫描时，走 HNSW 的过滤查询可能返回不满 topK 条；打开后会继续扫描索引，直到凑满 LIMIT 或达到 `hnsw.max_scan_tuples`（默认 20000）。`relaxed_order` 的输出顺序由外层 SQL 重新排好。设置作为查询的前置语句，和查询在同一个隐式事务里一次往返发出（用 pg 的 native 绑定时退回 BEGIN … COMMIT）。需要 pgvector 0.8 以上，更老的版本自动保持原来的 SQL；IVFFlat 索引用 `ivfflat.iterative_scan`。`off` 是回退开关。 |
 | `RAG_PGVECTOR_IVFFLAT_LISTS` | `100` | IVFFlat `lists`。 |
+| `INDEX_VERSIONS_POSTGRES_TABLE` | `rag_index_versions` | 索引版本的注册表（迁移 016）。指针表和构建进度表的名字由它派生。 |
+| `RAG_INDEX_VERSION_POINTER_TTL_MS` | `2000` | 每个进程把“当前活动版本”缓存多久。切换版本后，各实例最迟过这么久用上新版本，不用重启。 |
+| `RAG_INDEX_VERSION_DUAL_WRITE_GRACE_MS` | `86400000`（24 小时） | 切换后旧版本继续收到写入的时长。这段时间内回滚不丢数据，之后拒绝回滚。不会低于指针 TTL 的两倍。 |
+| `RAG_INDEX_VERSION_BUILD_LEASE_MS` | `60000` | 构建租约，每写一个文档续一次。过期后别的进程才能接着构建。 |
+| `RAG_INDEX_VERSION_BUILD_BATCH_SIZE` / `RAG_INDEX_VERSION_BUILD_CONCURRENCY` | `16` / `4` | 构建时每页列出多少个待处理文档，同时处理多少个。 |
+| `RAG_INDEX_VERSION_RETIRE_LOCK_TIMEOUT_MS` / `RAG_INDEX_VERSION_RETIRE_DROP_ATTEMPTS` / `RAG_INDEX_VERSION_RETIRE_RETRY_DELAY_MS` | `200` / `25` / `400` | 删除旧版本的表时，每次最多等锁多少毫秒、最多试几次、两次之间隔多少毫秒（带抖动）。 |
 | `QDRANT_URL` | `http://127.0.0.1:6333` | Qdrant 地址。 |
 | `QDRANT_API_KEY` | 空 | Qdrant API key。 |
 | `QDRANT_COLLECTION` | `rag_chunks` | Qdrant collection 名称。 |
 | `QDRANT_DISTANCE` | `Cosine` | Qdrant 向量距离。 |
 
 `local` provider 会把 dense vector index 写到 `server/data/rag/vector-index.json`，本地 sparse index 写到 `server/data/rag/sparse-index.json`。
+
+索引版本的构建、切换、回滚和退役见 [data-lifecycle.md](data-lifecycle.md#索引版本零停机重建-pgvector-索引)。
 
 ## Retrieval 配置
 
@@ -454,24 +477,33 @@ pgvector 稀疏检索最多使用查询里前 64 个不同的词。
 | `RAG_SEMANTIC_CACHE_MAX_BYTES` | `33554432`（32 MiB） | 按存储的响应 JSON 计的字节上限，超出按 LRU 淘汰，比整个预算还大的答案不存；`0` 或非法值按默认。 |
 | `RAG_SEMANTIC_CACHE_TTL_MS` | `3600000`（1 小时） | 条目有效期；`0` 不过期，只靠 LRU 和失效移除；负数或非法值按默认。 |
 | `RAG_EMBEDDING_QUERY_ADAPTER` | 空（关） | 查询侧线性 embedding 适配器文件的路径（`npm run adapter:train` 训练），相对路径按进程工作目录解析；空、`0`、`false`、`no`、`off`、`none` 表示关闭。只改查询向量、不改文档向量，不用 reindex；只在单篇 QA 路由自己的检索（恰好一篇文档、hybrid RRF、查询向量在适配器训练所用的 embedding 空间里）上生效，`/chat` 的 agent 路径目前用不到。适用范围内却用不上（文件缺失或损坏、空间不一致等）时退回未适配并告警一次，请求不失败；`checks.queryAdapter` 对不可读或格式不对的文件报 error（`STARTUP_HEALTH_STRICT=true` 时拒绝启动）；空间不一致、路由不是 hybrid、融合不是 RRF、向量库不支持（Qdrant）时状态仍是 ok，但带 `warnings`；后三种说明不会生效。默认关、可选：QASPER dev 上（nomic-embed-text）hybrid 证据进入候选 0.692 → 0.738（+0.046 [0.024, 0.069]），但答案 F1 持平（0.2576 → 0.2562，不显著），不能说它提升了回答；换 embedding 模型或语料要重新训练。训练产物在 `server/evaluation/generated/`，不进 Git 和 Docker 镜像，部署时要挂载。见 [retrieval-tuning.md](retrieval-tuning.md#查询侧-embedding-适配器)。 |
+| `RAG_EMBEDDING_CACHE_ENABLED` | `true` | 是否在进程内缓存查询向量，同一个文本不重复调用 embedding 模型。只有 `0`、`false`、`no`、`off` 会关闭它。 |
+| `RAG_EMBEDDING_CACHE_MAX` / `RAG_EMBEDDING_CACHE_TTL_MS` | `256` / `600000`（10 分钟） | 查询向量缓存的条数上限和有效期，超出条数时淘汰最久没用的。按租户分区见 `RAG_EMBEDDING_CACHE_SCOPE`。 |
 
 ## Hybrid 和 rerank
 
 | 变量 | 默认值 | 作用 |
 | --- | --- | --- |
 | `RAG_HYBRID_ENABLED` | `true` | 文档 RAG 默认真正跑两路召回：dense（pgvector cosine / local / qdrant）与 sparse（PostgreSQL FTS / local BM25 / qdrant sparse）各自独立检索后融合。设为 `false` 只跑 dense 一路，这是 opt-out。 |
+| `RAG_RETRIEVAL_ROUTE` | `hybrid` | 评测用来单独测一路检索：`dense` 只跑稠密，`sparse` 只跑稀疏；`hybrid` 按 `RAG_HYBRID_ENABLED` 决定。其他值让检索直接报错，不退回默认。 |
+| `RAG_SPARSE_TOP_K` | `8` | 融合前稠密和稀疏两路各自至少取多少个候选，实际取它和本次 topK 中较大的一个。 |
 | `RAG_HYBRID_FUSION` | `rrf` | `rrf`（默认，RRF 分数按 `(k+1)` 归一到 0–1 以匹配 `RAG_MIN_RELEVANCE_SCORE`）或 `weighted`。rerank 始终在 fusion 之后。 |
 | `RAG_HYBRID_DENSE_WEIGHT` | `0.65` | Weighted fusion 的 dense 权重。 |
 | `RAG_HYBRID_SPARSE_WEIGHT` | `0.35` | Weighted fusion 的 sparse 权重。 |
 | `RAG_RRF_K` | `60` | RRF 平滑常数。 |
+| `RAG_RETRIEVAL_SCORING_MODE` | `combined` | 只在单跑稠密时起作用（`RAG_HYBRID_ENABLED=false` 或 `RAG_RETRIEVAL_ROUTE=dense`）。`dense` 只按向量相似度打分；其他值都按 `combined`，取向量分、查询词覆盖率和两者加权和中的最大值。 |
+| `RAG_VECTOR_WEIGHT` / `RAG_KEYWORD_WEIGHT` | `0.82` / `0.18` | `combined` 打分里向量分和查询词覆盖率的权重，和 weighted fusion 的权重无关。`0`、负数和非数字按默认。 |
 | `RAG_RERANK_ENABLED` | `false` | 是否启用 rerank。 |
 | `RAG_RERANK_PROVIDER` | `heuristic` | `heuristic`、`cross-encoder` 或代码内注入的 `custom`。启发式重排在 QASPER 上没有收益。有重排服务时推荐 `cross-encoder` 加 BAAI/bge-reranker-v2-m3：dev 上证据进入模型上下文 +0.063（topK 6 时测得），可回答题的拒答率下降 4.4 个百分点（见 evaluation.md 的“交叉编码器重排”）；代价是不可答题更少被拦下（见 README 的结果表）。重排服务不可用时，该次查询退回融合排序并打印警告，不会失败。 |
 | `RAG_RERANK_CANDIDATE_MULTIPLIER` | `3` | Rerank 候选放大倍数：每个检索查询取 `RAG_RETRIEVAL_TOP_K` × 这个数个融合候选；一个检索步骤里几个查询的候选合并去重后，按原问题只重排一次（对比路径每个文档一次），留下 topK × 查询数个。agent 的补检索那一步例外，每个查询仍按自己的文字各重排一次。交叉编码器的权重 0.6 和概率门槛是在 topK 6（18 选 6）上调的。默认 topK 改为 10（30 选 10）后，概率门槛在 2026-11-12 重测过，仍选 0.02；权重没有重调。 |
 | `RAG_RERANK_WEIGHT` | `0.6` | Rerank 分数与粗排分数混合权重。 |
 | `RAG_CROSS_ENCODER_ENDPOINT` | 空 | Cross-encoder HTTP endpoint，请求 `{query, texts}`、返回 `{scores}`，和 Hugging Face TEI 的 `/rerank` 格式相同。一次最多发 32 段（TEI 的默认上限），超过时分批同时发送，整次重排共用 `RAG_CROSS_ENCODER_TIMEOUT_MS` 一个超时。不经模型网关时任何一批失败就整次退回融合顺序；经网关且有多个上游时，连接被拒会换一个上游整次重发。本地用 `npm run rerank:cross-encoder` 启动，地址是 `http://127.0.0.1:8081/rerank`。 |
+| `RAG_CROSS_ENCODER_TIMEOUT_MS` | `30000` | 一次重排的总超时，分批发出的请求共用。 |
 | `RAG_QA_MIN_RERANK_PROBABILITY` | `0.02` | 开启交叉编码器重排后，单文档问答是否作答，由重排模型给出的相关概率决定，不再看问题词覆盖率。只对带重排分数的结果生效：没开重排或重排失败时，仍用词面门控。设为 `off` 可关闭。0.02 是在 QASPER train 上按事先定的代价规则选出的。top-K 6 时测的 dev 结果：可回答题被拒答从 37.8% 降到 13.9%，F1 不变；但不可回答题的识别率从 80% 降到 45%（见 evaluation.md 的"重排概率做拒答门控"）。2026-11-12 在 top-K 10 下重测：代价公式不变，这次让词面门控也一起参选，仍选 0.02。dev 上和不开重排比，可回答题放行 0.600 → 0.893，不可回答题拦截 0.589 → 0.337。阈值 0.2 时拦截率和不开重排时没检出差异，放行更多；但这是事后看到的，没做过答题确认（见"重排在 top-K 10 下重测"）。 |
 | `RAG_CROSS_ENCODER_SCORES` | `logits` | 重排服务返回的分数格式：`logits`（本仓库的端点）或 `probabilities`（Hugging Face TEI 的默认）。拒答门控会把它换算成概率。 |
 | `RAG_CROSS_ENCODER_MODEL` | 空 | 传给 cross-encoder endpoint 的可选模型名。 |
+
+仓库自带的重排服务（`npm run rerank:cross-encoder`）自己还读五个变量，后端不读：`RAG_CROSS_ENCODER_HOST`（默认 `127.0.0.1`）、`RAG_CROSS_ENCODER_PORT`（`8081`）、`RAG_CROSS_ENCODER_DEVICE`（`auto`，依次选 CUDA、MPS、CPU）、`RAG_CROSS_ENCODER_BATCH_SIZE`（`8`）和 `RAG_CROSS_ENCODER_MAX_LENGTH`（`384` 个 token，更长的输入会被截断）。
 
 ## Auth 和 access scope
 
@@ -492,6 +524,7 @@ pgvector 稀疏检索最多使用查询里前 64 个不同的词。
 | `API_AUTH_JWT_PERMISSIONS_CLAIM` | `permissions` | 映射为 admin permission IDs 的 claim path。 |
 | `API_AUTH_REVOKED_TOKEN_HASHES` | 空 | 逗号分隔的 JWT SHA-256 token hash 撤销列表。 |
 | `API_AUTH_REVOKED_JTIS` | 空 | 逗号分隔的 JWT `jti` 撤销列表。 |
+| `ARCHIVE_MCP_USER_ID` / `ARCHIVE_MCP_WORKSPACE_ID` | 空 / 空 | 归档 MCP server（`server/archive-mcp-server.js`）代表的用户和 workspace。它不经过 API 鉴权，能看到哪些文档、数据库按哪个租户隔离，都只看这两项。两项都空、而鉴权是多租户的（`API_AUTH_ENABLED=true`，并且设了 `API_AUTH_TOKENS`、JWT、OIDC 或 `API_AUTH_REQUIRE_WORKSPACE`）时拒绝启动（`ARCHIVE_MCP_SCOPE_REQUIRED`）。`npm run archive:ingest` 也用它们作 `--user-id` 和 `--workspace-id` 的默认值。 |
 
 鉴权开启后，`GET /health`、`/ready`、`/livez` 仍然公开、状态码不变，但只有单个共享的 `API_AUTH_TOKEN` 或持有 `admin.status.read` 的调用方才拿到完整报告，其他人只拿到 `{status}`，并带 `Cache-Control: no-store`。认证之后的 API 响应默认都带 `Cache-Control: private, no-store` 和按身份头（Authorization、x-api-key、x-workspace-id、x-user-id）的 `Vary`（个别路由改写 `Cache-Control`，例如 `/chat/stream` 是 `no-cache, no-transform`）。
 
@@ -744,6 +777,11 @@ RBAC_MODE=enforce
 | `RAG_OBSERVABILITY_EVENTS_PATH` | 空 | 把 trace 写到指定的 JSONL 文件，而不是默认的 `server/data/rag-observability/events.jsonl`；评测用它把一次运行的事件单独保存。 |
 | `FEEDBACK_DIRECTORY` | `server/data/feedback` | 答案反馈 JSONL 存储目录，只在没有数据库时使用。配了 PostgreSQL 时反馈存进 `FEEDBACK_POSTGRES_TABLE`（迁移 034，带行级安全）；升级后用 `npm run feedback:import`（默认只预览，加 `-- --apply` 写入，可重复执行）把旧文件导入。 |
 | `FEEDBACK_POSTGRES_TABLE` | `rag_feedback` | 答案反馈表（最长 45 字节的简单标识符）。 |
+| `RAG_LLMOPS_POLICY_ENABLED` | `true` | 是否给 chat 和 embedding 调用的 `llmops_metric` 事件加上标注、告警和预算结论。`false` 时都不加，也不拦截。 |
+| `RAG_LLMOPS_MAX_COST_USD_PER_EVENT` / `RAG_LLMOPS_MAX_TOKENS_PER_EVENT` | 空 / 空 | 单次调用的费用（美元）和 token 预算。不设就没有预算。 |
+| `RAG_LLMOPS_ENFORCEMENT_MODE` | `record` | `record` 只把是否超预算写进事件；`block` 在调用前按输入的估算量检查，超出的调用不发出，以 429 失败。其他值按 `record`。 |
+| `RAG_LLMOPS_ALERT_ERRORS` / `RAG_LLMOPS_ALERT_LATENCY_SLO` / `RAG_LLMOPS_ALERT_BUDGET_EXCEEDED` | 都是 `true` | 调用失败、延迟超过 SLO、超出预算时，是否写告警。告警只写进事件，不往外发。 |
+| `RAG_LLMOPS_ALERT_ESTIMATED_USAGE` / `RAG_LLMOPS_ALERT_PRICING_UNAVAILABLE` | 都是 `false` | 用量是估算的、模型没有定价时，是否写告警。 |
 
 默认 trace 只保存 metadata、score、`excerptHash` 和短 preview。启用后，completion、embedding 和 cross-encoder rerank 还会写入 `llmops_metric` 事件，用于 `observability:report` 汇总 operation / model route 的 count、平均延迟和 error rate；这些事件不包含 prompt 原文或 secret。只有本地调试且能接受完整 chunk 文本落盘时，才建议设置：
 
@@ -769,6 +807,8 @@ JSONL trace 适合离线汇总；要在界面里看"一次请求里每一步花�
 | `OTEL_EXPORTER_OTLP_HEADERS` | 无 | 标准 OTLP 变量，例如认证头。 |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` / `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL` | `http/protobuf` | `http/protobuf` 或 `http/json`。Phoenix 的 `/v1/traces` 只接受 protobuf，对 JSON 返回 415；gRPC 未接入，会回落到 `http/protobuf` 并打印警告。 |
 | `OTEL_SERVICE_NAME` | `luc1ferxx-archive-rag` | trace 后端里显示的服务名。 |
+
+LangSmith 追踪不能开：它会把问题、prompt 和文档正文发给第三方，`LANGCHAIN_VERBOSE` 则把它们打印进日志。`LANGSMITH_TRACING`、`LANGSMITH_TRACING_V2`、`LANGCHAIN_TRACING`、`LANGCHAIN_TRACING_V2`、`LANGCHAIN_VERBOSE` 里任何一个是 `true`，`server.js` 就拒绝启动（`LANGSMITH_TRACING_ENABLED`）。
 
 一次 `/chat` 是一条 trace：根 span `invoke_agent archive_rag`，下面是 `agent.plan intent` / `agent.plan execution` / `agent.plan skill_graph` 三个规划 span、每个 Skill 一个 `execute_tool <skillId>` span，Skill 发出的每次模型调用是它下面的 `chat <model>` 或 `embeddings <model>` span（CLIENT，带 `gen_ai.usage.input_tokens` / `output_tokens`、LLMOps 估算成本和重试事件）。Agent 步骤是 `agent.step` 事件，只有类型、标签和状态。属性遵循 OpenTelemetry GenAI 语义约定，**不记录问题、prompt、模型输出或文档内容**。开启后 `agentObservability.traceId` 给出这次请求的 trace id，根 span 上有 `agent.run.id`，可以从运行记录找到 trace，也可以反过来。
 
