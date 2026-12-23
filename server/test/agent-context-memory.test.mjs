@@ -293,3 +293,15 @@ test("a stored Chinese request matches a rephrased one, not another question abo
       assert.equal((await recall({ question: other })).hitCount, 0, other);
     }
   }));
+
+test("two requests that share only a polite Chinese opening do not match", () =>
+  withAgentExperienceMemoryEnabled(async () => {
+    configureAgentExperienceMemoryStore(createInMemoryAgentExperienceStore());
+    await recordAgentExperienceFromRun({
+      accessScope: scope,
+      question: "请帮我审查一下这份采购合同的风险",
+      response: { status: 200, body },
+    });
+    assert.equal((await recall({ question: "请帮我看一下这份发票的开票日期" })).hitCount, 0);
+    assert.equal((await recall({ question: "麻烦帮我审查这份采购合同有什么风险" })).hitCount, 1);
+  }));

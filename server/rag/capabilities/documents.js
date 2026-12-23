@@ -1,5 +1,5 @@
 import { buildSelectedDocumentsSection } from "../skills/custom/custom-skill-contract.js";
-import { extractMeaningfulTokens, normalizeSearchText } from "../text-utils.js";
+import { extractMatchTerms, normalizeSearchText } from "../text-utils.js";
 import {
   BUILT_IN_CAPABILITY_VERSION,
   CAPABILITY_IDS,
@@ -55,7 +55,7 @@ const discoverDocuments = ({
     docIdFilter.size > 0
       ? documents.filter((document) => docIdFilter.has(document.docId))
       : documents;
-  const queryTerms = [...new Set(extractMeaningfulTokens(question))];
+  const queryTerms = [...new Set(extractMatchTerms(question))];
 
   return candidateDocuments
     .map((document) => ({

@@ -264,10 +264,11 @@ const buildTopicLabel = ({ query, language, anchorGroups }) => {
 
   const topicTerms = uniq(
     extractMeaningfulTokens(query).filter((term) => !TOPIC_STOP_TERMS.has(term))
-  ).slice(0, language === "zh" ? 8 : 4);
+  ).slice(0, 4);
 
-  if (topicTerms.length > 0) {
-    return language === "zh" ? topicTerms.join("") : topicTerms.join(" ");
+  // A Chinese term is one character: a list of them, each once, is no phrase.
+  if (language !== "zh" && topicTerms.length > 0) {
+    return topicTerms.join(" ");
   }
 
   return query.trim().replace(/[?？。!！]+$/g, "").slice(0, 48);
