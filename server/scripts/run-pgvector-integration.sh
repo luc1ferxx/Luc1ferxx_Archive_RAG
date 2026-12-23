@@ -200,10 +200,10 @@ elif [[ -n "${TEST_FILES:-}" ]]; then
   # TEST_FILES="test/a.test.mjs test/b.test.mjs": only those files, one at a
   # time, against the throwaway cluster (paths relative to server/).
   RUN_LABEL="selected suites (${TEST_FILES})"
-  log "running: node --test --test-concurrency=1 ${TEST_FILES}"
+  log "running: node --import ./test/keep-event-loop-alive.mjs --test --test-concurrency=1 ${TEST_FILES}"
   set +e
   # shellcheck disable=SC2086
-  ( cd "${SERVER_DIR}" && node --test --test-concurrency=1 ${TEST_FILES} )
+  ( cd "${SERVER_DIR}" && node --import ./test/keep-event-loop-alive.mjs --test --test-concurrency=1 ${TEST_FILES} )
   SUITE_STATUS=$?
   set -e
 else

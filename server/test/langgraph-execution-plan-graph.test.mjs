@@ -141,7 +141,7 @@ const { createApprovalResumeCase, createWebApprovalDenyCase } = await import(
 
 // The stages each scenario really scheduled: every outer-plan graph LangGraph
 // streams (one whose nodes are all execution step ids, never the custom-Skill
-// DAG's or the v3 graph's) records its node ids in order. The graph leaves
+// DAG's) records its node ids in order. The graph leaves
 // out a built-in stage whose Skill was not selected
 // (isAgentExecutionPlanStageStaticallyInert), so a scenario that equals the
 // native loop's golden proves that pruning changed nothing only if it is seen

@@ -158,7 +158,7 @@ export PGVECTOR_TEST_DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:${PR
 export PGVECTOR_TEST_REPLICA_URL="postgresql://postgres:postgres@127.0.0.1:${REPLICA_PORT}/${PGVTEST_DB}"
 
 set +e
-( cd "${SERVER_DIR}" && node --test --test-concurrency=1 test/postgres-replica.integration.test.mjs test/service-split-hardening.e2e.test.mjs )
+( cd "${SERVER_DIR}" && node --import ./test/keep-event-loop-alive.mjs --test --test-concurrency=1 test/postgres-replica.integration.test.mjs test/service-split-hardening.e2e.test.mjs )
 SUITE_STATUS=$?
 set -e
 
