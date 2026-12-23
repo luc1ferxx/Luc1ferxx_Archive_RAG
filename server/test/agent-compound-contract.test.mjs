@@ -377,6 +377,8 @@ test("a recognised condition is still parsed, and the card states it before anyt
     // The sentence before the condition only names the comparison.
     ["Compare the liability caps and termination notice periods of the two contracts. If the notice periods differ by more than 30 days, create a review task.",
       { field: "notice_days", operator: "gt", threshold: 30, actual: 60, met: true }, "Condition: the termination notice period differs by more than 30 days. "],
+    ["Compare the liability cap and termination notice period of the two contracts and flag the risks. If the notice periods differ by more than 30 days, create a legal review to-do.",
+      { field: "notice_days", operator: "gt", threshold: 30, actual: 60, met: true }, "Condition: the termination notice period differs by more than 30 days. "],
   ]) {
     const result = await run({ question });
     assert.deepEqual(result.plan.condition, condition, question);

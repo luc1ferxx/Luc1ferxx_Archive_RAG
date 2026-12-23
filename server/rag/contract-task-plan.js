@@ -165,13 +165,13 @@ const partBoundary = new RegExp(`[,，。；;](?!\\s*${confirmation}$)|\\band\\b
 // about. The `ask` patterns cannot do this: they leave pieces of names behind.
 // shortcut: a whitelist, so a plain request with a word outside it gets the question; add the word when a normal phrasing is refused.
 const clauseNames = /(?:解约|终止)?通知期限?|termination notice(?: periods?)?|notice periods?|责任上限|赔偿上限|limitation of liability|liability (?:caps?|limits?)|付款条[件款]|付款期限?|账期|payment (?:terms?|periods?|deadlines?)/gi;
-const requestWords = /帮我|请|先|再|然后|最后|并|分别|看看|看一下|一下|比较|对比|对照|核对|审阅|审查|检查|这?两份|这?两家|供应商|合同|协议|的|中|和|与|及|找出|列出|说明|给出|指出|其中|风险|\b(?:compare|the|these|two|both|contracts?|agreements?|vendors?|of|in|for|across|between|review|assess|list|flag|risks?|then|please|check)\b|双方|两边|之间|['’]s?|[\s、]/gi;
+const requestWords = /帮我|请|先|再|然后|最后|并|分别|看看|看一下|一下|比较|对比|对照|核对|审阅|审查|检查|这?两份|这?两家|供应商|合同|协议|的|中|和|与|及|找出|列出|说明|给出|指出|其中|风险|\b(?:compare|the|these|two|both|contracts?|agreements?|vendors?|and|of|in|for|across|between|review|assess|list|flag|risks?|then|please|check)\b|双方|两边|之间|['’]s?|[\s、]/gi;
 
 const conditionFor = question => {
   const parts = question.split(conditionalMarker);
   // The same list holds before the condition: an earlier condition in other words is asked about, not dropped.
   if (parts.length !== 2 || conditionHint.test(parts[0]) ||
-      parts[0].replace(clauseNames, "").replace(requestWords, "").replace(/\p{P}|\band\b/giu, "")) return null;
+      parts[0].replace(clauseNames, "").replace(requestWords, "").replace(/\p{P}/gu, "")) return null;
   const match = parts[1].trim().match(/^([^,，;；。]+?)(?:[,，;；]|(?=就|则))\s*(.+)$/);
   if (!match || !supportedAction(match[2])) return null;
   const clause = match[1].trim();
