@@ -24,8 +24,11 @@ test("a heading below lines the chunker kept from earlier headings is removed as
   assert.equal(stripSectionHeading("x\nCost (USD)\nbody", "Cost (USD)"), "x\nbody");
 });
 
-test("a Chinese refusal quotes the question, not its different characters", () => {
-  const plan = planQaEvidenceGap({ query: "付款期限和解约期限分别是什么？", confidence: {}, results: [] });
+test("a Chinese refusal quotes the question, not its different characters, once, and does not search it again", () => {
+  const topic = "付款期限和解约期限分别是什么";
+  const plan = planQaEvidenceGap({ query: `${topic}？`, confidence: {}, results: [] });
 
-  assert.match(JSON.stringify(plan), /“付款期限和解约期限分别是什么”/);
+  assert.equal(plan.userMessage.split(topic).length, 2, plan.userMessage);
+  assert.ok(plan.userMessage.includes(`“${topic}”`));
+  assert.ok(!plan.supplementalQueries.some((query) => JSON.stringify(query).includes(topic)));
 });

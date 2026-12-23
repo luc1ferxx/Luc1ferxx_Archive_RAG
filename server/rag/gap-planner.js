@@ -674,8 +674,9 @@ const buildSupplementalQuery = ({ evaluation, topicLabel, language }) => {
   return topicLabel;
 };
 
-const buildSupplementalQueries = ({ missingEvaluations, topicLabel, language }) => {
-  const seenQueries = new Set();
+const buildSupplementalQueries = ({ missingEvaluations, query, topicLabel, language }) => {
+  // The question itself was searched already.
+  const seenQueries = new Set([normalizeSearchText(query)]);
 
   return missingEvaluations
     .slice(0, 3)
@@ -706,7 +707,8 @@ const buildSummary = ({
   missingEvaluations,
   language,
 }) => {
-  const missingLabels = missingEvaluations.map((evaluation) => evaluation.label);
+  const missingLabels = missingEvaluations.map((evaluation) => evaluation.label)
+    .filter((label) => label !== topicLabel);
   const missingLabelText = joinLabels(missingLabels, language);
 
   if (language === "zh") {
@@ -788,6 +790,7 @@ export const planQaEvidenceGap = ({
     query.trim();
   const supplementalQueries = buildSupplementalQueries({
     missingEvaluations,
+    query,
     topicLabel,
     language,
   });

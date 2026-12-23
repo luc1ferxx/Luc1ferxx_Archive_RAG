@@ -302,7 +302,7 @@ const getAgentModeIntentId = ({ agentMode, skillChain = [] } = {}) => {
   return "";
 };
 
-// Forty: a polite Chinese opening ("请帮我看一下这份…") alone gives ten pairs.
+// Forty: a polite Chinese opening ("请帮我看一下这份…") alone gives seven.
 const getQuestionSignatureTerms = (question) => extractMatchTerms(question).slice(0, 40);
 
 // Keys also serve as ids in the memory store. Do not expose question terms

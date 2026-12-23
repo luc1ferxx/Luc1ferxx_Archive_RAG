@@ -33,10 +33,15 @@ const getProfileSearchText = (document = {}) => {
 
 const scoreDocumentForQuery = ({ document, queryTerms }) => {
   const normalizedProfileText = normalizeSearchText(getProfileSearchText(document));
+  const fileName = normalizeSearchText(document.fileName);
+  // A file name spells out the everyday short word: 年休假 for 年假.
+  const spellsOut = (term) =>
+    /^\p{Script=Han}{2}$/u.test(term) &&
+    new RegExp([...term].join("\\p{Script=Han}{1,3}"), "u").test(fileName);
   let score = 0;
 
   for (const term of queryTerms) {
-    if (normalizedProfileText.includes(term)) {
+    if (normalizedProfileText.includes(term) || spellsOut(term)) {
       score += 1;
     }
   }

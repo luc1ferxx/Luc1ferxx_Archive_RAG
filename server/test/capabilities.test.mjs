@@ -409,7 +409,7 @@ test("built-in capabilities execute whitelisted adapters", async () => {
 test("a Chinese document search finds no file that shares only single characters with the question", async () => {
   const registry = createDefaultCapabilityRegistry({
     ragService: {
-      listDocuments: () => ["年假制度.pdf", "机房巡检的记录.pdf", "采购合同的付款说明.pdf"].map((fileName) => ({ docId: fileName, fileName })),
+      listDocuments: () => ["年假制度.pdf", "机房巡检的记录.pdf", "采购合同的付款说明.pdf", "社会保险缴纳说明.pdf"].map((fileName) => ({ docId: fileName, fileName })),
     },
   });
   const find = async (question) =>
@@ -418,6 +418,8 @@ test("a Chinese document search finds no file that shares only single characters
 
   assert.deepEqual(await find("哪些文档提到了年假的规定？"), ["年假制度.pdf"]);
   assert.deepEqual(await find("哪些文档提到了停车的规定？"), []);
+  // The everyday short word for a name that spells it out.
+  assert.deepEqual(await find("哪些文档提到了社保？"), ["社会保险缴纳说明.pdf"]);
 });
 
 test("the batch comparison prompt screens a file name that addresses the model", async () => {
