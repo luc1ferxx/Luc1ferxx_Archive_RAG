@@ -37,6 +37,7 @@ import {
   describeChunkingConfig,
   describeEvaluationCheckout,
   describeRetrievalConfig,
+  describeStoppedRun,
   describeRunConfigDifferences,
   sumTextChars,
 } from "./eval-run-config.js";
@@ -213,8 +214,8 @@ export const countSparseOnlyCandidates = (results) =>
 
 /**
  * Two reports pair by question id, so they must come from the same sample:
- * the same corpus file, seed and requested case count. A report from before
- * a field is not refused on that field.
+ * the same corpus file, seed and requested case count, all asked. A report
+ * from before a field is not refused on that field.
  */
 export const assertComparableSample = (config, otherConfig = {}, { label = "the other report" } = {}) => {
   for (const field of ["corpus", "seed", "cases"]) {
@@ -225,6 +226,10 @@ export const assertComparableSample = (config, otherConfig = {}, { label = "the 
         `${label} ran ${field} ${JSON.stringify(other)}, this run ${JSON.stringify(config[field])}: the questions would not pair.`
       );
     }
+  }
+
+  if (otherConfig?.stopped) {
+    throw new Error(`${label} stopped ${otherConfig.stopped}: it is no baseline.`);
   }
 };
 
@@ -246,7 +251,7 @@ const formatMarkdown = (report) => {
   const lines = [
     "# QASPER evidence recall (single-document QA route)",
     "",
-    `Generated ${report.generatedAt}; corpus \`${config.corpus}\`; ${report.rows.length} answerable questions, seed ${config.seed}; embedding ${config.embeddingModel} (query prefix ${JSON.stringify(config.queryPrefix)}, document prefix ${JSON.stringify(config.documentPrefix)}); retrieval top-K ${config.retrievalTopK}; query adapter ${config.queryAdapter ?? "none"}; chunking ${formatChunking(config.chunking)}; retrieval ${formatRetrieval(config.retrieval)}; commit ${formatCheckout(config.git)}.`,
+    `Generated ${report.generatedAt}; corpus \`${config.corpus}\`; ${report.rows.length} answerable questions${config.stopped ? ` (stopped ${config.stopped})` : ""}, seed ${config.seed}; embedding ${config.embeddingModel} (query prefix ${JSON.stringify(config.queryPrefix)}, document prefix ${JSON.stringify(config.documentPrefix)}); retrieval top-K ${config.retrievalTopK}; query adapter ${config.queryAdapter ?? "none"}; chunking ${formatChunking(config.chunking)}; retrieval ${formatRetrieval(config.retrieval)}; commit ${formatCheckout(config.git)}.`,
     ...(report.timing
       ? [`Ingest ${Math.round(report.timing.ingestMs / 1000)} s, retrieval ${Math.round(report.timing.retrievalMs / 1000)} s.`]
       : []),
@@ -464,6 +469,7 @@ const main = async () => {
       retrieval: await describeRetrievalConfig(),
       retrievalTopK: config.getRetrievalTopK(),
       seed,
+      ...describeStoppedRun(cases, rows),
     };
     const report = {
       comparison: other

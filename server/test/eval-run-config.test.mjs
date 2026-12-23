@@ -3,6 +3,7 @@ import { afterEach, test } from "node:test";
 
 import {
   collectEvalRows,
+  describeStoppedRun,
   describeChunkingConfig,
   describeEvaluationCheckout,
   describePdfConfig,
@@ -246,6 +247,8 @@ test("a question that throws keeps the rows before it, asks no further and fails
   assert.deepEqual(await rows, [{ id: "a" }]);
   assert.deepEqual(asked, ["a", "b"]);
   assert.equal(process.exitCode, 1);
+  assert.deepEqual(describeStoppedRun(cases, await rows), { stopped: "after 1 of 3 questions" });
+  assert.deepEqual(describeStoppedRun(cases, cases), {});
 
   // Nothing to keep: the error itself ends the run, and no report is replaced.
   await assert.rejects(askUntil("a")[1], /model server down/);

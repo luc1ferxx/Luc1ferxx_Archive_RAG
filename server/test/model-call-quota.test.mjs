@@ -167,6 +167,8 @@ test("quotas are enforced in process only with MODEL_QUOTA_ENABLED=true", async 
 });
 
 test("a workspace over its in-process quota gets the gateway's 429 shape; the call is never sent, retried or failed over", async (t) => {
+  // The quotas count by the clock's minute, which may end between two calls.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   withEnv(t, {
     ...BASE_ENV,
     MODEL_GATEWAY_QUOTA_REQUESTS_PER_MINUTE: "2",
@@ -205,6 +207,7 @@ test("a workspace over its in-process quota gets the gateway's 429 shape; the ca
 });
 
 test("token quotas charge each tenant the tokens its answered calls used", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   withEnv(t, { ...BASE_ENV, MODEL_GATEWAY_QUOTA_TOKENS_PER_MINUTE: "15" });
   const upstream = await startUpstream(t);
 
@@ -222,6 +225,7 @@ test("token quotas charge each tenant the tokens its answered calls used", async
 });
 
 test("a stand-in provider is admitted too, and a rerank over quota keeps the fused order", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   withEnv(t, { ...BASE_ENV, MODEL_GATEWAY_QUOTA_REQUESTS_PER_MINUTE: "1" });
   const calls = [];
 

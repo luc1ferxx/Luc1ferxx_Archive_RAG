@@ -32,6 +32,7 @@ import {
   strictObject,
   stringEnum,
 } from "../rag/structured-output.js";
+import { collectEvalRows, describeStoppedRun } from "./eval-run-config.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const resultsDirectory = path.join(__dirname, "results");
@@ -144,18 +145,14 @@ const main = async () => {
   }
 
   const items = await readItems(args.input);
-  const judgments = [];
-
-  for (const item of items) {
-    judgments.push(await judgeAnswer(item));
-  }
-
+  const judgments = await collectEvalRows(items, judgeAnswer);
   const labels = args.labels ? await readItems(args.labels) : [];
   const report = {
     agreement: measureJudgeAgreement({ judgments, labels }),
     generatedAt: new Date().toISOString(),
     judgments,
     reportType: "llm-judge",
+    ...describeStoppedRun(items, judgments),
     verdictCounts: Object.fromEntries(
       [...JUDGE_VERDICTS, "unparseable"].map((verdict) => [
         verdict,

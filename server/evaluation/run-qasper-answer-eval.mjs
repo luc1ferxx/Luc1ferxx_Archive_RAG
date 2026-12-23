@@ -101,6 +101,7 @@ import {
   describeChunkingConfig,
   describeEvaluationCheckout,
   describeRetrievalConfig,
+  describeStoppedRun,
   sumTextChars,
 } from "./eval-run-config.js";
 import { useEvaluationDataDirectory } from "./eval-data-directory.mjs";
@@ -411,7 +412,7 @@ const formatMarkdown = (report) => {
   return [
     "# QASPER answers",
     "",
-    `Generated ${report.generatedAt}; surface \`${report.config.surface}\`; chat model ${report.config.chatModel}; ${summary.cases} questions (${summary.unanswerableCases} unanswerable), seed ${report.config.seed}; query adapter ${report.config.queryAdapter ?? "none"}.`,
+    `Generated ${report.generatedAt}; surface \`${report.config.surface}\`; chat model ${report.config.chatModel}; ${summary.cases} questions (${summary.unanswerableCases} unanswerable${report.config.stopped ? `; stopped ${report.config.stopped}` : ""}), seed ${report.config.seed}; query adapter ${report.config.queryAdapter ?? "none"}.`,
     "",
     `- Answer F1 (official QASPER, best over annotators): ${summary.answerF1}`,
     `- Answer F1 of the short answer (the first sentence; not the official figure): ${summary.answerF1Direct}; among answerable questions it answered: ${summary.answerF1DirectWhenAnswered}`,
@@ -710,6 +711,7 @@ const main = async () => {
     // floors, ...): two answer runs that differ there show it in --compare.
     retrieval: await describeRetrievalConfig(),
     seed,
+    ...describeStoppedRun(cases, rows),
     surface,
   };
   const report = {

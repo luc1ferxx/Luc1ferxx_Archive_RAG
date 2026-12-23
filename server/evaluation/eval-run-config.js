@@ -218,3 +218,7 @@ export const collectEvalRows = async (cases, ask) => {
 
   return rows;
 };
+
+/** The report field of a run collectEvalRows ended early; none for a whole run. */
+export const describeStoppedRun = (cases, rows) =>
+  rows.length < cases.length ? { stopped: `after ${rows.length} of ${cases.length} questions` } : {};

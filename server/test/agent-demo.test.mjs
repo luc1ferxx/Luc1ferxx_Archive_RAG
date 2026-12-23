@@ -107,6 +107,7 @@ test("one Ctrl+C may arrive twice, a second one ends a demo that hangs while it 
   // npm passes the terminal's signal on: this is still the first press.
   child.kill("SIGINT");
   await sleep(1100);
+  assert.equal(child.exitCode, null);
   child.kill("SIGINT");
   assert.deepEqual(await closed, [1, null]);
 });
