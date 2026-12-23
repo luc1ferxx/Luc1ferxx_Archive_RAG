@@ -221,6 +221,52 @@ test("a renewal the store refuses stops local writes at once", async () => {
   assert.equal((await second.getRun(target)).status, "running");
 });
 
+test("a release that throws keeps the answer, or the run's own error, and leaves the lease to expire", async () => {
+  const { first, second, store, expire } = fixture();
+  store.releaseLease = async () => { throw new Error("connection dropped"); };
+  assert.equal(await first.withRunLease({ create: true }, async () => {
+    await first.createRun({ ...target, goal: "answered" });
+    await first.completeRun(target);
+    return "answer";
+  }), "answer");
+  await assert.rejects(first.withRunLease({ create: true }, async () => {
+    await first.createRun({ ...target, runId: "failed", goal: "failed" });
+    throw new Error("model down");
+  }), /model down/);
+  await assert.rejects(second.withRunLease(target, assert.fail), busy);
+  expire();
+  await second.withRunLease(target, () => {});
+});
+
+test("without a token only an expired lease on a finished run counts as no lease", async () => {
+  const { store, expire } = fixture();
+  const append = async (run) => store.appendEvent({ ...run, event: { type: "late" } });
+  // Its event is checked against the status this same write replaces.
+  const reopen = async (run) => store.updateWithEvent({
+    ...run,
+    event: { type: "reopened" },
+    expectedRevision: store.get(run).revision,
+    patch: { status: "running" },
+  });
+  const finished = ["completed", "failed", "canceled"].map((runId) => ({ accessScope, runId }));
+  const active = ["running", "waiting_for_user"].map((runId) => ({ accessScope, runId }));
+  for (const run of [...finished, ...active]) {
+    store.create({ accessScope, run: { goal: "leftover lease", runId: run.runId, status: run.runId } });
+    store.acquireLease({ ...run, ttlMs: 30_000 });
+    await assert.rejects(append(run), fenced, `${run.runId} under a valid lease`);
+    await assert.rejects(reopen(run), fenced, `${run.runId} under a valid lease`);
+  }
+  expire();
+  for (const run of active) {
+    await assert.rejects(append(run), fenced, run.runId);
+    await assert.rejects(reopen(run), fenced, run.runId);
+  }
+  for (const run of finished) {
+    await append(run);
+    assert.equal((await reopen(run)).status, "running");
+  }
+});
+
 test("an exception before settlement leaves the run discoverable by the background sweeper", async () => {
   const { first, recovery, expire, second } = fixture();
   await assert.rejects(first.withRunLease({ create: true }, async () => {

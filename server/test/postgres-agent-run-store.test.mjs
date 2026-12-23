@@ -311,6 +311,23 @@ const createFakePostgresAgentRunHarness = () => {
       };
     }
 
+    // Leases are acquired and released here and never expire, so one that was
+    // not released refuses the next worker.
+    if (queryText.includes("SET lease_owner")) {
+      const row = rows.get(
+        buildKey({ runId: values[2], userId: values[0], workspaceId: values[1] })
+      );
+      const releases = queryText.includes("SET lease_owner = NULL");
+
+      if (!row || (row.lease_owner ?? null) !== (releases ? values[3] : null)) {
+        return { rowCount: 0, rows: [] };
+      }
+
+      row.lease_owner = releases ? null : values[3];
+      row.lease_epoch = (row.lease_epoch ?? 0) + (releases ? 0 : 1);
+      return { rowCount: 1, rows: [{ lease_epoch: row.lease_epoch }] };
+    }
+
     if (
       queryText.includes("UPDATE rag_agent_runs_test") &&
       queryText.includes("revision = revision + 1")
@@ -2076,6 +2093,59 @@ test("postgres agent run updates use revision CAS and keep revision internal", a
 
   assert.equal("revision" in publicRun, false);
   assert.equal(publicRun.result.phase, "first");
+});
+
+test("postgres agent run writes without a token pass an expired lease on a finished run only", async () => {
+  const harness = createFakePostgresAgentRunHarness();
+  const store = harness.createStore();
+  const run = { accessScope, runId: "run-leftover-lease" };
+  const event = { type: "written" };
+  const leaseChecks = () =>
+    harness.queries.filter(({ queryText }) => /AND \(?lease_owner|lease_valid/.test(queryText));
+
+  await store.create({
+    accessScope,
+    run: { goal: "Leftover lease", runId: run.runId, status: AGENT_RUN_STATUSES.completed },
+  });
+  await store.update({ ...run, expectedRevision: 0 });
+  await store.updateWithEvent({ ...run, event, expectedRevision: 1 });
+  await store.updateWithEvent({
+    ...run,
+    approvalSnapshots: [{
+      approvalObjectHash: "hash",
+      capabilityId: "test",
+      capabilityVersion: "1",
+      executionInput: {},
+      gateId: "gate",
+      snapshotVersion: 1,
+    }],
+    event,
+    expectedRevision: 2,
+  });
+  await store.appendEvent({ ...run, event });
+  await assert.rejects(store.update({ ...run, expectedRevision: 0 }), {
+    code: "AGENT_RUN_REVISION_CONFLICT",
+  });
+
+  assert.equal(leaseChecks().length, 6, "five writes, and the read that explains the refused one");
+  for (const { queryText } of leaseChecks()) {
+    assert.match(
+      queryText,
+      /\(lease_owner IS NULL\s+OR \(lease_expires_at <= clock_timestamp\(\)\s+AND status IN \('canceled', 'completed', 'failed'\)\)\)/
+    );
+  }
+
+  // A token is still held to its own unexpired lease.
+  const lease = await store.acquireLease({ ...run, ttlMs: 30_000 });
+  harness.queries.length = 0;
+  await store.update({ ...run, expectedRevision: 3, lease });
+  const [{ queryText, values }] = leaseChecks();
+  assert.match(
+    queryText,
+    /AND lease_owner = \$16::uuid\s+AND lease_epoch = \$17::bigint\s+AND lease_expires_at > clock_timestamp\(\)/
+  );
+  assert.doesNotMatch(queryText, /lease_owner IS NULL/);
+  assert.deepEqual(values.slice(15), [lease.owner, lease.epoch]);
 });
 
 test("postgres agent run store scopes private approval snapshot reads by run and gate", async () => {

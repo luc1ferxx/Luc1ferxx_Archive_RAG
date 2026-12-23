@@ -95,11 +95,15 @@ export const createAgentRunLeaseScope = ({ store, ttlMs = RUN_LEASE_TTL_MS }) =>
         clearTimeout(state.timer);
         await state.renewal;
         if (state.lease && !state.lost) {
-          // An exception before failRun could settle the run must leave its
-          // row discoverable by the next expiry sweep.
-          state.lost = !await store.releaseLease({
-            ...state.target, lease: state.lease, keepIfRunning: !succeeded,
-          });
+          try {
+            // An exception before failRun could settle the run must leave its
+            // row discoverable by the next expiry sweep.
+            state.lost = !await store.releaseLease({
+              ...state.target, lease: state.lease, keepIfRunning: !succeeded,
+            });
+          } catch {
+            // The result or error of the work stands; the lease expires.
+          }
         }
         if (succeeded && state.lost) throw leaseLost();
       }
