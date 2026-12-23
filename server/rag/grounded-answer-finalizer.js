@@ -6,6 +6,7 @@ import { normalizeStructuralClaimLabel } from "./self-check/text.js";
 
 const SOURCE_LABEL_PATTERN = /\[(?:source|来源)\s*\d+\]/gi;
 const SENTENCE_END_PATTERN = /[.!?。！？]$/;
+const HAN_LAST_LETTER_PATTERN = /\p{Script=Han}[^\p{L}]*$/u;
 
 export const GROUNDED_ABSTENTION_TEXT =
   "I do not have enough citation-backed evidence to answer reliably.";
@@ -77,7 +78,9 @@ export const normalizeClaimSupportForHeadings =
   normalizeGroundedClaimSupportForHeadings;
 
 const ensureTerminalPunctuation = (value = "") =>
-  SENTENCE_END_PATTERN.test(value) ? value : `${value}.`;
+  SENTENCE_END_PATTERN.test(value)
+    ? value
+    : `${value}${HAN_LAST_LETTER_PATTERN.test(value) ? "。" : "."}`;
 
 // Exported for answer drafts, so a streamed sentence reads exactly as the
 // finalizer would write it.

@@ -176,6 +176,20 @@ test("a source label alone cannot verify a bare verdict or release its draft", a
   }
 });
 
+// Listed in the README: the check compares words and does not know what was
+// asked. A stricter rule refuses correct short answers too and has not been
+// measured, so a change here needs that measurement.
+test("known gap: a verdict with a modal word passes on any cited sentence that has the word", () => {
+  for (const [answerText, excerpt, unsupportedClaimCount] of [
+    ["Yes, it is required [Source 1].", "Visitors are required to sign in at reception.", 0],
+    ["Yes, it is allowed [Source 1].", "Visitors are required to sign in at reception.", 1],
+    ["需要 [来源 1]。", "访客需要在前台登记。", 0],
+  ]) {
+    const support = evaluateClaimSupport({ answerText, citations: [{ ...citation, excerpt }] });
+    assert.equal(support.unsupportedClaimCount, unsupportedClaimCount, answerText);
+  }
+});
+
 // The verdict used to fail the check: a second lookup, then a refusal.
 test("a verdict before a supported fact is answered from one lookup, without the verdict", async () => {
   const reply = { ...verified, text: `Yes. ${verified.text}` };

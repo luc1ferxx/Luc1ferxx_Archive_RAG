@@ -1217,12 +1217,14 @@ export const getAnswerTemperature = () => {
 };
 
 // RAG_ANSWER_MAX_TOKENS: the most tokens a document answer call (single-document
-// QA or comparison) may write. Unset, empty or 0 (default) sends no limit, so
-// the request is what it always was; the answer calls had none, and qwen2.5:7b
-// at temperature 0 once wrote on one QASPER question until the client timeout,
-// on every retry (2026-11-10). The field it travels in is
-// RAG_LLM_MAX_TOKENS_FIELD's. Anything but a whole number refuses the call
-// instead of being dropped, so a run that meant a limit never runs without one.
+// QA or comparison) or a question rewrite (follow-up or cross-language) may
+// write. Unset, empty or 0 (default) sends no limit, so the request is what it
+// always was; the answer calls had none, and qwen2.5:7b at temperature 0 once
+// wrote on one QASPER question until the client timeout, on every retry
+// (2026-11-10). A rewrite cut off at a limit is not used. The field it travels
+// in is RAG_LLM_MAX_TOKENS_FIELD's. Anything but a whole number refuses the
+// call instead of being dropped, so a run that meant a limit never runs
+// without one.
 export const getAnswerMaxTokens = () => {
   const rawValue = process.env.RAG_ANSWER_MAX_TOKENS;
 

@@ -29,3 +29,31 @@ test("grounded answer finalization preserves the legacy agent contract", () => {
   );
   assert.deepEqual(finalizeAgentAnswer(input), grounded);
 });
+
+// The claim the source does not hold makes the finalizer write the others again.
+test("a rewritten sentence ends with the full stop of its own language", () => {
+  const { text } = finalizeGroundedAnswer({
+    answerText: [
+      "- 解约通知期为 30 天 [来源 1]",
+      "- 违约金为 5% [来源 1]",
+      "- Payment is due in 45 days [Source 1]",
+      "- 合同由双方在巴黎签署 [来源 1]",
+    ].join("\n"),
+    citations: [
+      {
+        rank: 1,
+        docId: "contract",
+        excerpt: "解约通知期为 30 天。违约金为 5%。Payment is due in 45 days.",
+      },
+    ],
+  });
+
+  assert.equal(
+    text,
+    [
+      "解约通知期为 30 天。 [Source 1]",
+      "违约金为 5%。 [Source 1]",
+      "Payment is due in 45 days. [Source 1]",
+    ].join("\n")
+  );
+});

@@ -22,16 +22,24 @@ import { createModelGatewayApp } from "../rag/model-gateway/app.js";
 import { resetModelGatewayClient } from "../rag/model-gateway/client.js";
 import { MODEL_GATEWAY_PATHS } from "../rag/model-gateway/protocol.js";
 import { createModelGatewayQuotas } from "../rag/model-gateway/quotas.js";
+import {
+  configureSessionMemoryStore,
+  recordSessionTurn,
+  resolveQueryWithSessionMemory,
+} from "../rag/memory.js";
 import { getModelCallGuardSnapshot } from "../rag/model-call-guard.js";
 import { completeTextWithMetadata, resetOpenAIProvider } from "../rag/openai.js";
+import { translateQueryForDocuments } from "../rag/query-translation.js";
 import { storeSemanticCacheAnswer } from "../rag/semantic-cache.js";
 import { SERVICE_TOKEN_HEADER, signServiceToken } from "../rag/service-identity.js";
+import { createInMemorySessionMemoryStore } from "../standalone-profile.js";
 
 // RAG_ANSWER_MAX_TOKENS caps the two document answer calls (single-document QA
-// and comparison); unset, every request is what it was. The limit travels in
-// the field RAG_LLM_MAX_TOKENS_FIELD names, directly, streamed and through the
-// model gateway, and a reply the limit cut off (finish_reason "length") marks
-// the answer answerTruncated.
+// and comparison) and the two question rewrites (follow-up and cross-language);
+// unset, every request is what it was. The limit travels in the field
+// RAG_LLM_MAX_TOKENS_FIELD names, directly, streamed and through the model
+// gateway. A reply the limit cut off (finish_reason "length") marks the answer
+// answerTruncated; a cut rewrite is not used.
 
 const SECRET = `${"m".repeat(24)}-max-tokens-secret-0123456789`;
 
@@ -492,6 +500,53 @@ test("a comparison reply cut off is marked even when the template replaced it", 
   assert.equal(answer.trace.answerTruncated, true);
   // The cut reply did not pass the gate; what replaced it says so.
   assert.ok(answer.trace.modelRejectReason);
+});
+
+test("a follow-up rewrite the limit cut off is not used, the question is searched as asked", async (t) => {
+  const documents = [{ fileName: "handbook.pdf" }];
+  const query = "And who approves it?";
+  const ask = () => resolveQueryWithSessionMemory({ documents, query, sessionId: "s" });
+
+  configureSessionMemoryStore(createInMemorySessionMemoryStore());
+  t.after(() => configureSessionMemoryStore(null));
+  await recordSessionTurn({ answer: POLICY_SENTENCE, documents, query: QUERY, sessionId: "s" });
+
+  const cut = await startUpstream(t, { content: "Who approves the remote", finishReason: "length" });
+
+  useDirectBackend(cut);
+  process.env.RAG_ANSWER_MAX_TOKENS = "4";
+  assert.deepEqual(await ask(), { memoryApplied: false, resolvedQuery: query });
+  assert.equal(cut.requests[0].body.max_tokens, 4);
+
+  // Without the setting no limit is sent, and a finished reply is used.
+  const rewrite = "Who approves the remote work days?";
+  const finished = await startUpstream(t, { content: rewrite });
+
+  useDirectBackend(finished);
+  delete process.env.RAG_ANSWER_MAX_TOKENS;
+  assert.deepEqual(await ask(), { memoryApplied: true, resolvedQuery: rewrite });
+  assert.deepEqual(Object.keys(finished.requests[0].body).sort(), ["messages", "model"]);
+});
+
+test("a cross-language rewrite the limit cut off is not searched", async (t) => {
+  const translate = () =>
+    translateQueryForDocuments({
+      documents: [{ profile: { summary: POLICY_SENTENCE } }],
+      query: "员工每周可以远程办公几天？",
+    });
+  const cut = await startUpstream(t, { content: "How many days per week may", finishReason: "length" });
+
+  useDirectBackend(cut);
+  process.env.RAG_ANSWER_MAX_TOKENS = "6";
+  assert.deepEqual(await translate(), [{ query: null, script: "latin" }]);
+  assert.equal(cut.requests[0].body.max_tokens, 6);
+
+  const finished = await startUpstream(t, { content: QUERY });
+
+  useDirectBackend(finished);
+  delete process.env.RAG_ANSWER_MAX_TOKENS;
+  assert.deepEqual(await translate(), [{ query: QUERY, script: "latin" }]);
+  assert.deepEqual(Object.keys(finished.requests[0].body).sort(), ["messages", "model"]);
 });
 
 test("through the model gateway the limit reaches the backend in the gateway's field, and the cut-off comes back", async (t) => {

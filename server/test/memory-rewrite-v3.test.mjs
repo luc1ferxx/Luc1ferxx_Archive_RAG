@@ -143,6 +143,38 @@ test("a Chinese pronoun follow-up is detected as a rewrite candidate", async () 
   });
 });
 
+// Ten Han characters are as short as the five English words that are rewritten
+// without a pronoun too.
+test("a Chinese question of up to ten characters is rewritten without a pronoun", async () => {
+  await withEnv({ RAG_PROMPT_VERSION: "v3" }, async () => {
+    const rewritten = "第二份文档的付款期限一共是多少天？";
+
+    configureStaticSession(buildChineseCompareSession());
+    configureOpenAIProvider({
+      completeText: async () => JSON.stringify({ rewritten_query: rewritten }),
+    });
+
+    try {
+      for (const [query, resolvedQuery] of [
+        ["付款期限一共是多少天", rewritten],
+        ["付款期限一共是多少天呢", "付款期限一共是多少天呢"],
+      ]) {
+        assert.deepEqual(
+          await resolveQueryWithSessionMemory({
+            sessionId: "session-zh",
+            query,
+            documents: [{ fileName: "plan-a.pdf" }, { fileName: "plan-b.pdf" }],
+          }),
+          { resolvedQuery, memoryApplied: resolvedQuery === rewritten }
+        );
+      }
+    } finally {
+      resetOpenAIProvider();
+      configureSessionMemoryStore(null);
+    }
+  });
+});
+
 test("a rewrite reply whose JSON does not parse keeps the user's question", async () => {
   const rewritten = "第二份文档的远程办公政策是什么？";
   const replies = [

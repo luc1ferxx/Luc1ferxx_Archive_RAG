@@ -1,7 +1,6 @@
 import { createPromptTemplate } from "../lib/prompt-template.js";
 import { getChatMaxQuestionChars } from "./config.js";
-import { sanitizeRewriteQueryText } from "./memory.js";
-import { completeText } from "./openai.js";
+import { completeRewrite, sanitizeRewriteQueryText } from "./memory.js";
 import { screenUntrustedText } from "./prompt-injection-screen.js";
 import { definePrompt, PROMPT_IDS } from "./prompt-registry.js";
 
@@ -145,22 +144,23 @@ export const getQueryTranslationPromptDescriptor = () => TRANSLATION_PROMPT;
 /**
  * One completion per planned script, in parallel, through the same model-call
  * path as the session rewrite. Resolves [{ script, query }], `query` null when
- * the call failed or its reply was not one line, at most as long as a question
- * may be (a translation out of Chinese runs about four times as long), in that
- * script; never rejects. A rewrite is never shown or answered.
+ * the call failed, an output limit cut its reply off, or the reply was not one
+ * line, at most as long as a question may be (a translation out of Chinese runs
+ * about four times as long), in that script; never rejects. A rewrite is never
+ * shown or answered.
  */
 export const translateQueryForDocuments = ({ documents = [], query }) =>
   Promise.all(
     planQueryTranslations({ documents, query }).map(async ({ example, script }) => {
       try {
         const rewrite = sanitizeRewriteQueryText(
-          await completeText(
+          await completeRewrite(
             translationPrompt.format({
               example: screenUntrustedText(example).text,
               language: SCRIPT_LANGUAGES[script],
               question: query,
             }),
-            { promptTemplate: TRANSLATION_PROMPT }
+            TRANSLATION_PROMPT
           ),
           "",
           getChatMaxQuestionChars()

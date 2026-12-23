@@ -127,7 +127,7 @@ export const CODE_PATTERN = /\b[A-Z0-9]{2,}(?:-[A-Z0-9]{1,})+\b/g;
 // the next ("“……！”报销在三天内到账": cited apart they are refused, a claim
 // mixing them passes), and "“……。”适用于乙方" is still cut after the quote;
 // punctuation cannot tell these apart, revisit if a Chinese eval shows either.
-const SENTENCE_CLOSERS = "\"')\\]}”’»」』）】》";
+export const SENTENCE_CLOSERS = "\"')\\]}”’»」』）】》";
 const CJK_SENTENCE_END_SOURCE = `[。！？][${SENTENCE_CLOSERS}]{0,3}`;
 const EMPHASIS_MARK = "[*_~`]";
 const CLOSING_EMPHASIS_SOURCE = `${EMPHASIS_MARK}+(?=\\s|$)`;

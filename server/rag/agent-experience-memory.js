@@ -302,8 +302,16 @@ const getAgentModeIntentId = ({ agentMode, skillChain = [] } = {}) => {
   return "";
 };
 
-const getQuestionSignatureTerms = (question = "") =>
-  extractMeaningfulTokens(question).slice(0, 10);
+// The tokenizer gives one token per Han character, so two unrelated Chinese
+// questions share two terms as soon as both say 这份. Overlapping pairs of
+// characters stand for words here.
+const getQuestionTerms = (question = "") =>
+  (question.match(/\p{Script=Han}+|\P{Script=Han}+/gu) ?? []).flatMap((run) => {
+    const pairs = [...run.matchAll(/(?=(\p{Script=Han}{2}))/gu)].map(([, pair]) => pair);
+    return pairs.length > 0 ? pairs : extractMeaningfulTokens(run);
+  });
+
+const getQuestionSignatureTerms = (question) => getQuestionTerms(question).slice(0, 10);
 
 // Keys also serve as ids in the memory store. Do not expose question terms
 // through them, or merge workspaces whose ids differ only in case.
@@ -1044,7 +1052,7 @@ const scoreExperience = (experience, queryTerms, now) => {
   // match every record, and confidence alone gave unrelated rows a hit.
   const terms = new Set(experience.signatureTerms);
   const overlap = [...terms].filter((term) => queryTerms.has(term)).length;
-  if (!overlap || overlap < Math.min(2, terms.size)) return 0;
+  if (!overlap || overlap < Math.max(Math.min(2, terms.size), terms.size / 2)) return 0;
   return overlap + experience.confidence * (1 - age / MAX_EXPERIENCE_AGE_MS);
 };
 
@@ -1131,7 +1139,7 @@ export const getAgentExperienceMemoryContext = async ({
         workspaceId,
       })
     : [];
-  const queryTerms = new Set(extractMeaningfulTokens(question));
+  const queryTerms = new Set(getQuestionTerms(question));
   const scoped = records.map(normalizeExperienceRecord)
     .filter((item) => item.userId === effectiveUserId && item.workspaceId === workspaceId);
   const ranked = rankExperience(scoped, queryTerms, Date.now());

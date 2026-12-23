@@ -7,10 +7,11 @@ import {
 import { completeText } from "./openai.js";
 import { packRewriteContext } from "./context-budget.js";
 import { definePrompt, PROMPT_IDS } from "./prompt-registry.js";
-import { getPromptVersion, getSessionMemoryPostgresTable } from "./config.js";
+import { getAnswerMaxTokens, getPromptVersion, getSessionMemoryPostgresTable } from "./config.js";
 import { resolveConversationMemoryTenant } from "./conversation-memory-tenant.js";
 import { runPostgresMigrations } from "./db-migrations.js";
 import { isPostgresConfigured, queryPostgres } from "./postgres.js";
+import { screenUntrustedText } from "./prompt-injection-screen.js";
 import { createPostgresTenantRecordMethods } from "./tenant-records.js";
 import { getActiveDatabaseTenant, runAsDatabaseSystem } from "./postgres-tenant.js";
 import { tokenize } from "./text-utils.js";
@@ -517,7 +518,28 @@ const shouldRewriteQuestion = ({ query, session }) => {
     return true;
   }
 
-  return tokenize(query).length <= 5;
+  // The tokenizer gives one token per Han character; two of them are a word.
+  const tokens = tokenize(query);
+  const hanCount = tokens.filter((token) => /\p{Script=Han}/u.test(token)).length;
+
+  return tokens.length - hanCount / 2 <= 5;
+};
+
+// The reply of a question rewrite (this one and rag/query-translation.js), or
+// "" when an output limit cut it off: half a question searches for something
+// else. RAG_ANSWER_MAX_TOKENS goes with the call only when it is set.
+export const completeRewrite = async (prompt, promptTemplate) => {
+  const maxTokens = getAnswerMaxTokens();
+  let finishReason = null;
+  const text = await completeText(prompt, {
+    promptTemplate,
+    ...(maxTokens === null ? {} : { maxTokens }),
+    onFinishReason: (reason) => {
+      finishReason = reason;
+    },
+  });
+
+  return finishReason === "length" ? "" : text;
 };
 
 // One line of at most `maxLength` characters, else `fallbackQuery`; the
@@ -623,7 +645,9 @@ export const resolveQueryWithSessionMemory = async ({
 
   try {
     const rewritePrompt = selectRewritePrompt();
-    const names = documents.map((doc) => trimMemoryText(doc.fileName, 120)).join(", ") || "No active documents";
+    const names = documents
+      .map((doc) => trimMemoryText(screenUntrustedText(doc.fileName).text, 120))
+      .join(", ") || "No active documents";
     const context = packRewriteContext({
       documents: names,
       messages: sameDocumentHistory(session.messages, documents),
@@ -633,7 +657,7 @@ export const resolveQueryWithSessionMemory = async ({
     if (!context.recentConversation) return { resolvedQuery: query, memoryApplied: false };
     const prompt = rewritePrompt.render({ documents: names, question: query, ...context });
     const rewrittenQuery = sanitizeRewrittenQuery(
-      await completeText(prompt, { promptTemplate: rewritePrompt.descriptor }),
+      await completeRewrite(prompt, rewritePrompt.descriptor),
       query
     );
 
