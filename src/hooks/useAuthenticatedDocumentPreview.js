@@ -37,11 +37,15 @@ const isPdfDownload = (download) => {
   );
 };
 
+// `version` is the one the citation names (undefined for the first): a document
+// replaced since then answers 409, and the status is "replaced".
 export const useAuthenticatedDocumentPreview = ({
   docId,
   enabled = false,
+  version,
 } = {}) => {
   const normalizedDocId = String(docId ?? "").trim();
+  const owner = `${normalizedDocId}@${version ?? ""}`;
   const [preview, setPreview] = useState({
     ...IDLE_PREVIEW,
     ownerDocId: "",
@@ -70,11 +74,12 @@ export const useAuthenticatedDocumentPreview = ({
 
     setPreview({
       objectUrl: "",
-      ownerDocId: normalizedDocId,
+      ownerDocId: owner,
       status: "loading",
     });
 
     void fetchDocumentFile(normalizedDocId, {
+      params: { version },
       signal: controller.signal,
     })
       .then((download) => {
@@ -96,19 +101,19 @@ export const useAuthenticatedDocumentPreview = ({
         ownedObjectUrl = objectUrl;
         setPreview({
           objectUrl,
-          ownerDocId: normalizedDocId,
+          ownerDocId: owner,
           status: "ready",
         });
       })
-      .catch(() => {
+      .catch((error) => {
         if (isClosed || controller.signal.aborted) {
           return;
         }
 
         setPreview({
           objectUrl: "",
-          ownerDocId: normalizedDocId,
-          status: "error",
+          ownerDocId: owner,
+          status: error?.response?.status === 409 ? "replaced" : "error",
         });
       });
 
@@ -120,7 +125,7 @@ export const useAuthenticatedDocumentPreview = ({
         window.URL.revokeObjectURL(ownedObjectUrl);
       }
     };
-  }, [enabled, normalizedDocId]);
+  }, [enabled, normalizedDocId, owner, version]);
 
   if (!enabled) {
     return IDLE_PREVIEW;
@@ -130,7 +135,7 @@ export const useAuthenticatedDocumentPreview = ({
     return ERROR_PREVIEW;
   }
 
-  if (preview.ownerDocId !== normalizedDocId) {
+  if (preview.ownerDocId !== owner) {
     return LOADING_PREVIEW;
   }
 
@@ -184,8 +189,9 @@ const saveBlob = (blob, fileName) => {
  * saves nothing. `status` is "idle", "downloading" or "error" (with the
  * server's message in `errorMessage` when it sent one).
  */
-export const useAuthenticatedDocumentDownload = ({ docId, fileName } = {}) => {
+export const useAuthenticatedDocumentDownload = ({ docId, fileName, version } = {}) => {
   const normalizedDocId = String(docId ?? "").trim();
+  const owner = `${normalizedDocId}@${version ?? ""}`;
   const [download, setDownload] = useState(IDLE_DOWNLOAD);
   const controllerRef = useRef(null);
   const downloadCountRef = useRef(0);
@@ -195,7 +201,7 @@ export const useAuthenticatedDocumentDownload = ({ docId, fileName } = {}) => {
       controllerRef.current?.abort();
       controllerRef.current = null;
     },
-    [normalizedDocId]
+    [owner]
   );
 
   const startDownload = useCallback(async () => {
@@ -210,7 +216,7 @@ export const useAuthenticatedDocumentDownload = ({ docId, fileName } = {}) => {
     setDownload({
       downloadId,
       errorMessage: "",
-      ownerDocId: normalizedDocId,
+      ownerDocId: owner,
       status: "downloading",
     });
 
@@ -223,6 +229,7 @@ export const useAuthenticatedDocumentDownload = ({ docId, fileName } = {}) => {
 
     try {
       const result = await fetchDocumentFile(normalizedDocId, {
+        params: { version },
         signal: controller.signal,
       });
 
@@ -245,7 +252,7 @@ export const useAuthenticatedDocumentDownload = ({ docId, fileName } = {}) => {
 
       setDownload({
         errorMessage: getDownloadErrorMessage(error),
-        ownerDocId: normalizedDocId,
+        ownerDocId: owner,
         status: "error",
       });
     } finally {
@@ -253,9 +260,9 @@ export const useAuthenticatedDocumentDownload = ({ docId, fileName } = {}) => {
         controllerRef.current = null;
       }
     }
-  }, [fileName, normalizedDocId]);
+  }, [fileName, normalizedDocId, owner, version]);
 
-  const isCurrent = Boolean(normalizedDocId) && download.ownerDocId === normalizedDocId;
+  const isCurrent = Boolean(normalizedDocId) && download.ownerDocId === owner;
 
   return {
     download: startDownload,

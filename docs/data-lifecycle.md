@@ -366,7 +366,7 @@ API 实例不需要重启：它们用短 TTL 缓存指针（`RAG_INDEX_VERSION_P
   - 请求时间早于当前内容的替换即使晚完成，也不会覆盖：异步 job 以 succeeded 结束并带 `superseded: true`（迁移 019 的列）。
 - 替换同样写入正在构建的索引版本。构建者比较 `uploaded_at` 和 `content_version`，不会用构建开始时读到的旧内容覆盖替换结果。
 - 同一次检索里的版本一致：dense 和 sparse 两路是两条语句，替换可能恰好在中间提交。融合时对每个文档只保留各路结果中最新的内容版本（`keepNewestDocumentVersion`）。
-- 版本 2 及以后的 chunk 的 `publicFilePath` 是 `documents/<id>/file?version=N`。`GET /documents/:docId/file?version=N` 在 N 不是当前版本时返回 409（附 `currentVersion`），不会给出其他版本的 PDF。
+- 版本 2 及以后的 chunk 的 `publicFilePath` 是 `documents/<id>/file?version=N`。`GET /documents/:docId/file?version=N` 在 N 不是当前版本时返回 409（附 `currentVersion`），不会给出其他版本的 PDF。工作台预览按引用里的版本号请求文件，被替换后只说明这条引用来自旧版本。
 - 版本 1 的链接保持不变（兼容），所以文档后来被替换后，版本 1 的引用会打开新 PDF。
 - 同一次 agent 运行里，primary 和 follow-up 检索之间的版本固定尚未实现（属于 agent 侧）。
 
