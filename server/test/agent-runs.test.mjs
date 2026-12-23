@@ -2291,6 +2291,22 @@ test("in-memory agent run store list() picks four fields of the same rows for vi
   }
 });
 
+test("in-memory agent run store list() can keep to runs that hold a failed step", async () => {
+  const store = createInMemoryAgentRunStore();
+  const accessScope = { userId: "alice", workspaceId: "workspace-a" };
+
+  for (const [runId, status] of [["run-1", "completed"], ["run-2", "failed"]]) {
+    store.create({ accessScope, run: { goal: "Compare", runId, steps: [{ id: "step-1", status }] } });
+  }
+  const agentRunService = createAgentRunService({ agentRunStore: store });
+
+  assert.equal((await agentRunService.listRuns({ accessScope })).runs.length, 2);
+  assert.deepEqual(
+    (await agentRunService.listRuns({ accessScope, failedStepOnly: true })).runs.map((run) => run.runId),
+    ["run-2"]
+  );
+});
+
 test("in-memory agent run store list() returns the complete set for limit \"all\"", async () => {
   let tick = 0;
   const store = createInMemoryAgentRunStore({

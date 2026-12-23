@@ -1767,6 +1767,10 @@ test("postgres agent run store list() selects only four columns of the same rows
   assert.ok(Array.isArray(wholeRun.steps));
   // The column list is the only difference: same tenant, status, order, page.
   assert.deepEqual([summary.rest, summary.values], [whole.rest, whole.values]);
+  assert.doesNotMatch(whole.rest, /steps/);
+  await store.list({ ...options, failedStepOnly: true });
+  assert.match(captured[2].rest, /status = \$3\)\s+AND steps @> '\[\{"status": "failed"\}\]'\s+ORDER BY/);
+  assert.deepEqual(captured[2].values, whole.values);
   assert.deepEqual(summaries, [
     { goal: "Summarize the policy", runId: "run-1", status: "completed", updatedAt },
   ]);

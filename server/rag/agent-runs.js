@@ -727,7 +727,7 @@ export const createInMemoryAgentRunStore = ({
       );
     },
 
-    list({ accessScope = {}, status = "", limit, offset, view } = {}) {
+    list({ accessScope = {}, failedStepOnly = false, status = "", limit, offset, view } = {}) {
       const scopeKey = buildTaskScopeKey(accessScope);
       const normalizedStatus = normalizeText(status);
       const pagination = normalizePaginationParams({ limit, offset });
@@ -735,7 +735,8 @@ export const createInMemoryAgentRunStore = ({
         .filter(
           (run) =>
             run.scopeKey === scopeKey &&
-            (!normalizedStatus || run.status === normalizedStatus)
+            (!normalizedStatus || run.status === normalizedStatus) &&
+            (!failedStepOnly || toArray(run.steps).some((step) => step?.status === AGENT_RUN_STEP_STATUSES.failed))
         )
         .sort((left, right) =>
           String(right.updatedAt).localeCompare(String(left.updatedAt))
@@ -3198,11 +3199,13 @@ export const createAgentRunService = ({
     return run ? stripInternalRunFields(run) : null;
   },
 
-  async listRuns({ accessScope = {}, status = "", limit, offset, view } = {}) {
+  async listRuns({ accessScope = {}, failedStepOnly, status = "", limit, offset, view } = {}) {
     return {
       runs: toArray(
         await agentRunStore.list?.({
           accessScope,
+          // Only runs that hold a failed step.
+          failedStepOnly,
           status,
           limit,
           offset,

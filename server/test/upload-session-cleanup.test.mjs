@@ -213,9 +213,11 @@ test("cleanupExpiredUploadSessions ignores invalid UPLOAD_SESSION_TTL_MS", async
   const originalTtl = process.env.UPLOAD_SESSION_TTL_MS;
   try {
     configureUploadSessionDirectory(sessionsDir);
-    process.env.UPLOAD_SESSION_TTL_MS = "not-a-number";
-    const result = await cleanupExpiredUploadSessions({ ttlMs, now });
-    assert.equal(result.removedSessions, 0);
+    for (const value of ["not-a-number", "24h"]) {
+      process.env.UPLOAD_SESSION_TTL_MS = value;
+      const result = await cleanupExpiredUploadSessions({ ttlMs, now });
+      assert.equal(result.removedSessions, 0);
+    }
   } finally {
     if (originalDir) {
       configureUploadSessionDirectory(originalDir);

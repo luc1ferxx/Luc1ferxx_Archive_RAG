@@ -1204,7 +1204,7 @@ export const createPostgresAgentRunStore = ({
         : null;
     },
 
-    async list({ accessScope = {}, status = "", limit, offset, view } = {}) {
+    async list({ accessScope = {}, failedStepOnly = false, status = "", limit, offset, view } = {}) {
       await initialize();
 
       const isSummary = view === "summary";
@@ -1218,6 +1218,7 @@ export const createPostgresAgentRunStore = ({
           WHERE user_id = $1
             AND workspace_id = $2
             AND ($3 = '' OR status = $3)
+            ${failedStepOnly ? `AND steps @> '[{"status": "failed"}]'` : ""}
           ORDER BY updated_at DESC, run_id ASC
           LIMIT $4 OFFSET $5
         `,
