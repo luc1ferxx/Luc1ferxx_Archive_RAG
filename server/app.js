@@ -252,9 +252,10 @@ export const createApp = async (options = {}) => {
   // probes and the rate limiters.
   app.use(createCrossSiteGuard({ allowedOrigins }));
   // The single-container deployment (Dockerfile) serves the built frontend
-  // from the API origin. Static files carry no archive data, so they are
-  // mounted ahead of rate limiting and API auth; the SPA has no client-side
-  // routes, so no index.html fallback shadows an API path.
+  // from the API origin. Static files carry no documents, so they are mounted
+  // ahead of rate limiting and API auth, but whoever reaches the server can
+  // read them, a VITE_API_AUTH_TOKEN compiled into the build included. The SPA
+  // has no client-side routes, so no index.html fallback shadows an API path.
   if (process.env.FRONTEND_BUILD_DIRECTORY) {
     app.use(express.static(path.resolve(process.env.FRONTEND_BUILD_DIRECTORY), { index: "index.html" }));
   }

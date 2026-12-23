@@ -10,7 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { buildTextPdf } from "../evaluation/load-bench-pdf.mjs";
-import { buildFakeChatAnswer, hashEmbedding } from "../evaluation/run-api-load-bench.mjs";
+import { buildFakeChatAnswer, hashEmbedding } from "../demo/fake-model.js";
 
 // Graceful shutdown of the monolith (`node server.js`, ARCHIVE_RAG_ROLE
 // unset). It reuses the split roles' drain (createGracefulShutdown in

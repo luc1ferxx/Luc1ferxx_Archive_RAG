@@ -95,6 +95,32 @@ test("verifyJwtAuthToken supports nested custom claim paths", () => {
   assert.deepEqual(principal.permissions, ["quality:run"]);
 });
 
+test("a claim path finds only the token's own claims", () => {
+  const token = createToken({ app: { roles: ["operator"] } });
+
+  // An inherited member is no claim and must not become the user id.
+  assert.throws(
+    () => verifyJwtAuthToken(token, { now: fixedNow, secret, userClaim: "toString" }),
+    isJwtError(401, /user claim is missing/)
+  );
+
+  const principal = verifyJwtAuthToken(token, {
+    now: fixedNow,
+    permissionsClaim: "constructor",
+    rolesClaim: "app.roles.join",
+    secret,
+    // Paths that go on through a string claim.
+    workspaceClaim: "sub.length",
+    workspacesClaim: "sub.toString.name",
+  });
+
+  assert.equal(principal.userId, "user-1");
+  assert.equal(principal.permissions, undefined);
+  assert.equal(principal.roles, undefined);
+  assert.equal(principal.workspaceId, "");
+  assert.equal(principal.allowedWorkspaceIds, undefined);
+});
+
 test("verifyJwtAuthToken rejects invalid signature and audience", () => {
   const token = createToken();
 

@@ -8,7 +8,7 @@ import path from "node:path";
 import pg from "pg";
 
 import { buildTextPdf } from "../evaluation/load-bench-pdf.mjs";
-import { buildFakeChatAnswer, hashEmbedding } from "../evaluation/run-api-load-bench.mjs";
+import { buildFakeChatAnswer, hashEmbedding } from "../demo/fake-model.js";
 
 // Encryption at rest with crypto-shred (TENANT_ENCRYPTION=on, tenant
 // isolation phase 5) on a real PostgreSQL, through the app's own routes:
