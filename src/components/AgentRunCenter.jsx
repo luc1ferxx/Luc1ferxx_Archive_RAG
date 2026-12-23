@@ -162,9 +162,10 @@ const AgentTaskPlan = ({ t, task }) => {
   const planItems = getPlanItems(task);
 
   if (planItems.length === 0) {
-    return (
+    // Only a goal reports plan steps: a trace step or a to-do has none to miss.
+    return task.type === "agent_goal" ? (
       <div className="archive-agent-plan-empty">{t("tasks.noPlanSteps")}</div>
-    );
+    ) : null;
   }
 
   return (

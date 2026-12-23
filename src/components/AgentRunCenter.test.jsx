@@ -443,6 +443,24 @@ describe("AgentRunCenter", () => {
     expect(summaries()).toEqual(["已在索引中", "已导入"]);
   });
 
+  test("only a goal says that it has reported no plan steps", () => {
+    const task = { id: "card-1", label: "Card", status: "pending" };
+    const note = "No public plan steps have been reported.";
+    const { rerender } = render(<AgentRunCenter tasks={[{ ...task, type: "agent_goal" }]} />);
+
+    expect(screen.getByText(note)).toBeInTheDocument();
+
+    for (const tasks of [
+      [{ ...task, type: "query_planner" }],
+      [{ ...task, type: "agent_action" }],
+      // The placeholder card before the first question.
+      [],
+    ]) {
+      rerender(<AgentRunCenter tasks={tasks} />);
+      expect(screen.queryByText(note)).toBeNull();
+    }
+  });
+
   test("a to-do keeps its user's title, also one that reads like a step's name", () => {
     render(
       <AgentRunCenter
