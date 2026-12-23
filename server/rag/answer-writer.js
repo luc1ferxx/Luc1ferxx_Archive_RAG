@@ -22,6 +22,7 @@ import { evaluateClaimSupport } from "./agent-self-check.js";
 import { normalizeGroupedSourceLabels } from "./self-check/text.js";
 import { isStructuralSectionHeading, joinWrappedLines } from "./self-check/attribution.js";
 import { hasClaimPredicate, splitAnswerStructure } from "./self-check/claims.js";
+import { CJK_SENTENCE_SPLIT_SOURCE } from "./self-check/patterns.js";
 import { completeText } from "./openai.js";
 import { fitAnswerPreferences } from "./context-budget.js";
 import { definePrompt, PROMPT_IDS } from "./prompt-registry.js";
@@ -388,9 +389,15 @@ const normalizeComparableSentence = (sentence = "") =>
     .replace(/\s+/g, " ")
     .trim();
 
+// Cut where the claim check cuts: a Chinese paragraph quoted whole is several
+// claims with one source label, and the gate refuses it.
+const EVIDENCE_SENTENCE_BOUNDARY = new RegExp(
+  `${NAIVE_SENTENCE_BOUNDARY.source}|${CJK_SENTENCE_SPLIT_SOURCE}`
+);
+
 const splitEvidenceSentences = (value = "") =>
   String(value ?? "")
-    .split(NAIVE_SENTENCE_BOUNDARY)
+    .split(EVIDENCE_SENTENCE_BOUNDARY)
     .map((sentence) => normalizeWhitespace(sentence))
     .filter(Boolean);
 
