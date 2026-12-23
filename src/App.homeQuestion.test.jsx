@@ -1,5 +1,5 @@
 import { StrictMode } from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axios from "axios";
 import { vi } from "vitest";
@@ -55,6 +55,7 @@ beforeEach(() => {
     })
   );
   axios.post.mockResolvedValue({ data: {} });
+  axios.delete.mockResolvedValue({ data: {} });
   window.localStorage.clear();
 });
 
@@ -71,6 +72,18 @@ test("a question asked on Home is still answered after the workspace is opened m
   expect(screen.getByText(QUESTION)).toBeInTheDocument();
 });
 
+// The server remembers a session's last turns for hours and reads a short
+// question against them (server/rag/memory.js).
+test("a page load asks in a session of its own: the last one's turns are not on screen", async () => {
+  await askOnHome();
+  const { sessionId } = mockStreamChatAnswer.mock.calls[0][0];
+
+  cleanup();
+  await askOnHome();
+  expect(mockStreamChatAnswer.mock.calls[0][0].sessionId).toEqual(expect.any(String));
+  expect(mockStreamChatAnswer.mock.calls[0][0].sessionId).not.toBe(sessionId);
+});
+
 test("Home New cancels the answer on its way", async () => {
   const { request, signal } = await askOnHome();
 
@@ -83,4 +96,11 @@ test("Home New cancels the answer on its way", async () => {
   // The late answer neither shows nor opens the workbench by itself.
   expect(screen.getByRole("main", { name: "Archive RAG home" })).toBeInTheDocument();
   expect(screen.queryByText(ANSWER.agentAnswer)).not.toBeInTheDocument();
+
+  // The server still finishes and remembers it, so the next question is asked
+  // in a new session.
+  await userEvent.type(screen.getByRole("textbox", { name: "Ask" }), "And for renewal?{enter}");
+  const [canceled, next] = mockStreamChatAnswer.mock.calls.map(([call]) => call);
+  expect(next.question).toBe("And for renewal?");
+  expect(next.sessionId).not.toBe(canceled.sessionId);
 });

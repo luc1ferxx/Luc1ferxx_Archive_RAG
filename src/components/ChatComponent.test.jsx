@@ -140,39 +140,35 @@ describe("ChatComponent", () => {
     );
   });
 
-  test.each([{ sessionId: "session-2" }, { resetKey: 1 }])(
-    "cancels the old stream and discards its drafts and answer on %j",
-    async (change) => {
-      const request = Promise.withResolvers();
-      mockStreamChatAnswer.mockReturnValueOnce(request.promise);
-      const { rerender } = renderChat();
-      await userEvent.type(screen.getByRole("searchbox"), "First{enter}");
-      const { signal, onEvent } = mockStreamChatAnswer.mock.calls[0][0];
-      const emit = () => onEvent({ event: "answer_draft", data: { draft: { text: "Stale draft" } } });
-      act(emit);
-      expect(screen.getByText("Stale draft")).toBeInTheDocument();
+  test("a new session cancels the old stream and discards its drafts and answer", async () => {
+    const request = Promise.withResolvers();
+    mockStreamChatAnswer.mockReturnValueOnce(request.promise);
+    const { rerender } = renderChat();
+    await userEvent.type(screen.getByRole("searchbox"), "First{enter}");
+    const { signal, onEvent } = mockStreamChatAnswer.mock.calls[0][0];
+    const emit = () => onEvent({ event: "answer_draft", data: { draft: { text: "Stale draft" } } });
+    act(emit);
+    expect(screen.getByText("Stale draft")).toBeInTheDocument();
 
-      rerender(
-        <ChatComponent
-          sessionId="session-1"
-          handleResp={handleResp}
-          setIsLoading={setIsLoading}
-          {...change}
-        />
-      );
-      expect(signal.aborted).toBe(true);
-      expect(setIsLoading).toHaveBeenLastCalledWith(false);
-      expect(screen.queryByTestId("live-answer")).not.toBeInTheDocument();
-      setIsLoading.mockClear();
-      await act(async () => {
-        emit();
-        request.resolve({ agentAnswer: "Stale" });
-      });
-      expect(screen.queryByTestId("live-answer")).not.toBeInTheDocument();
-      expect(handleResp).not.toHaveBeenCalled();
-      expect(setIsLoading).not.toHaveBeenCalled();
-    }
-  );
+    rerender(
+      <ChatComponent
+        sessionId="session-2"
+        handleResp={handleResp}
+        setIsLoading={setIsLoading}
+      />
+    );
+    expect(signal.aborted).toBe(true);
+    expect(setIsLoading).toHaveBeenLastCalledWith(false);
+    expect(screen.queryByTestId("live-answer")).not.toBeInTheDocument();
+    setIsLoading.mockClear();
+    await act(async () => {
+      emit();
+      request.resolve({ agentAnswer: "Stale" });
+    });
+    expect(screen.queryByTestId("live-answer")).not.toBeInTheDocument();
+    expect(handleResp).not.toHaveBeenCalled();
+    expect(setIsLoading).not.toHaveBeenCalled();
+  });
 
   // The app hands the Home box and the workbench box one request.
   const askOnHomeWithSharedRequest = async () => {
@@ -202,7 +198,7 @@ describe("ChatComponent", () => {
   test("still cancels a shared request when the box is reset (Home New)", async () => {
     const { props, request, rerender, signal } = await askOnHomeWithSharedRequest();
 
-    rerender(chat({ ...props, resetKey: 1 }));
+    rerender(chat({ ...props, sessionId: "session-2" }));
     expect(signal.aborted).toBe(true);
     expect(props.chatRequestRef.current).toBeNull();
     await act(async () => {
@@ -473,18 +469,15 @@ describe("ChatComponent", () => {
     await waitFor(() => expect(handleResp).toHaveBeenCalled());
   });
 
-  // Home New, or a removed document: the reset ends the loading too.
-  test.each([{ resetKey: 1 }, { sessionId: "session-2" }])(
-    "a reset drops a question spoken during the answer instead of asking it afterwards (%j)",
-    (change) => {
-      speech.transcript = "Spoken question";
-      const { rerender } = renderChat({ isLoading: true });
+  // Home New, or a removed document: the new session ends the loading too.
+  test("a new session drops a question spoken during the answer instead of asking it afterwards", () => {
+    speech.transcript = "Spoken question";
+    const { rerender } = renderChat({ isLoading: true });
 
-      rerender(chat({ isLoading: false, ...change }));
-      expect(mockStreamChatAnswer).not.toHaveBeenCalled();
-      expect(screen.getByRole("searchbox")).toHaveValue("");
-    }
-  );
+    rerender(chat({ isLoading: false, sessionId: "session-2" }));
+    expect(mockStreamChatAnswer).not.toHaveBeenCalled();
+    expect(screen.getByRole("searchbox")).toHaveValue("");
+  });
 
   test("shows a warning when voice mode is toggled in an unsupported browser", async () => {
     const warnSpy = vi.spyOn(message, "warning").mockImplementation(() => {});

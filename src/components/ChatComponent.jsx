@@ -41,7 +41,6 @@ const ChatComponent = (props) => {
     onAttach,
     onChatScopeModeChange,
     onDraftQuestionConsumed,
-    resetKey,
     setIsLoading,
     showQuickActions = false,
     locale = "en",
@@ -308,7 +307,7 @@ const ChatComponent = (props) => {
         setIsLoading(false);
       }
     };
-  }, [abortControllerRef, chatRequestRef, resetKey, sessionId, setIsLoading]);
+  }, [abortControllerRef, chatRequestRef, sessionId, setIsLoading]);
 
   useEffect(() => {
     if (!isScopeOpen) {

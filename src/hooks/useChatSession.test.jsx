@@ -1,6 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
 import { requestSessionClear } from "../archiveApi";
-import { readStoredSessionId } from "../archiveSession";
 import { useChatSession } from "./useChatSession";
 
 vi.mock("../archiveApi", () => ({ requestSessionClear: vi.fn() }));
@@ -34,7 +33,6 @@ test("session changes immediately and a delayed clear cannot overwrite a newer s
   });
   expect(result.current.isLoading).toBe(true);
   expect(result.current.sessionId).toBe(latestId);
-  expect(readStoredSessionId()).toBe(latestId);
 });
 
 test("the request ends with the app: a question box leaves it running when it unmounts", () => {

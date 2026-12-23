@@ -69,7 +69,6 @@ const App = () => {
   const [isWorkbenchOpen, setIsWorkbenchOpen] = useState(false);
   const [activeHomeSection, setActiveHomeSection] = useState("home");
   const [homeDraftQuestion, setHomeDraftQuestion] = useState("");
-  const [homeComposerResetKey, setHomeComposerResetKey] = useState(0);
   const [pendingHomeTask, setPendingHomeTask] = useState(null);
   const [selectedHomeSkillId, setSelectedHomeSkillId] = useState("document_rag");
   const mainRef = useRef(null);
@@ -522,9 +521,11 @@ const App = () => {
     setSelectedHomeSkillId("document_rag");
     setSelectedChatDocIds([]);
     setChatScopeMode(CHAT_SCOPE_MODES.uploaded);
-    setHomeComposerResetKey((currentKey) => currentKey + 1);
+    // The server finishes a question canceled here and remembers it: only a
+    // new session keeps it out of the next one.
+    void resetWorkspaceSession();
     resetPageScroll();
-  }, [resetPageScroll, setChatScopeMode, setSelectedChatDocIds]);
+  }, [resetPageScroll, resetWorkspaceSession, setChatScopeMode, setSelectedChatDocIds]);
 
   const handleSidebarNavigate = useCallback(
     async (target) => {
@@ -814,7 +815,7 @@ const App = () => {
     );
   };
 
-  const renderAgentComposer = ({ inputId, ref, resetKey, showQuickActions = false } = {}) => (
+  const renderAgentComposer = ({ inputId, ref, showQuickActions = false } = {}) => (
     <div className="archive-composer" ref={ref}>
       <ChatComponent
         chatRequestRef={chatRequestRef}
@@ -830,7 +831,6 @@ const App = () => {
         onChatScopeModeChange={setChatScopeMode}
         onDraftQuestionConsumed={handleHomeDraftQuestionConsumed}
         onAttach={isWorkbenchOpen ? handleComposerAttach : handleHomeUploadClick}
-        resetKey={resetKey}
         setIsLoading={setIsLoading}
         showQuickActions={showQuickActions}
         locale={locale}
@@ -866,7 +866,6 @@ const App = () => {
           {renderAgentComposer({
             inputId: "archive-home-agent-search",
             ref: null,
-            resetKey: homeComposerResetKey,
             showQuickActions: true,
           })}
         </WorkspaceEntryPanel>

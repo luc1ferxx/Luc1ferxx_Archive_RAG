@@ -10,7 +10,6 @@ import React, {
 } from "react";
 import { apiGet } from "../apiClient";
 import { createTranslator, getInitialLocale } from "../archiveI18n";
-import { createSessionId, persistSessionId } from "../archiveSession";
 import { useAuth } from "./AuthProvider";
 import {
   describeWorkspaceChoice,
@@ -37,10 +36,10 @@ import {
 //   valid remembered choice the first listed workspace is selected (and
 //   remembered, so the next load waits for it).
 // - Switching unmounts the app first, then points every request at the new
-//   workspace (src/config.js), starts a new chat session id, refreshes the
-//   OIDC permissions for that workspace, and mounts the app again: documents
-//   are listed afresh and no conversation, preview or task of the previous
-//   workspace survives on screen.
+//   workspace (src/config.js), refreshes the OIDC permissions for that
+//   workspace, and mounts the app again: documents are listed afresh, the chat
+//   starts a new session (useChatSession), and no conversation, preview or
+//   task of the previous workspace survives on screen.
 
 const HIDDEN_CHOICE = Object.freeze({
   fallback: "",
@@ -62,10 +61,6 @@ export const useWorkspace = () => useContext(WorkspaceContext);
 
 const defaultLoadBaselineMe = () => apiGet("/auth/me", { omitWorkspaceHeader: true });
 
-// A new chat session for the new workspace: useChatSession reads the stored
-// id when the app mounts again.
-const defaultRotateChatSession = () => persistSessionId(createSessionId());
-
 const isMe = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
 const translateLoading = () => {
@@ -79,7 +74,6 @@ const translateLoading = () => {
 export const WorkspaceProvider = ({
   children,
   loadBaselineMe = defaultLoadBaselineMe,
-  rotateChatSession = defaultRotateChatSession,
 }) => {
   const auth = useAuth();
   const authRef = useRef(auth);
@@ -92,11 +86,9 @@ export const WorkspaceProvider = ({
     selected: "",
   }));
   const stateRef = useRef(state);
-  const rotateRef = useRef(rotateChatSession);
 
   authRef.current = auth;
   stateRef.current = state;
-  rotateRef.current = rotateChatSession;
 
   useEffect(() => {
     let cancelled = false;
@@ -164,12 +156,6 @@ export const WorkspaceProvider = ({
     const apply = async () => {
       setActiveWorkspaceId(target);
       writeStoredWorkspaceId(target);
-
-      try {
-        rotateRef.current();
-      } catch {
-        // The old session id then continues; the server keys it per workspace.
-      }
 
       if (authRef.current.status === "signed_in") {
         await authRef.current.reloadMe?.();
