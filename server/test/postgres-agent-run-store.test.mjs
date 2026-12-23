@@ -941,6 +941,12 @@ test("postgres agent run recovery preserves completed steps after partial restar
       (event) => event.type === "manual_recovery_required"
     )
   );
+
+  // The next start knows the run by its listed row, which carries no events:
+  // the list is its only statement.
+  harness.queries.length = 0;
+  assert.equal((await recoveryService.recoverOnStartup()).skippedCount, 1);
+  assert.equal(harness.queries.length, 1);
 });
 
 test("postgres manual recovery does not change the run when its event cannot commit", async () => {

@@ -357,6 +357,17 @@ export const createAgentRunRecoveryService = ({
     };
 
     for (const listedRun of recoverableRuns.runs ?? []) {
+      // It already waits for an operator, so a start has nothing to do for it.
+      // The expiry sweep still takes it, to release a dead worker's lease.
+      if (
+        !expiredOnly &&
+        listedRun.status === AGENT_RUN_STATUSES.waitingForUser &&
+        listedRun.result?.recovery?.mode === "manual"
+      ) {
+        skippedCount += 1;
+        continue;
+      }
+
       const accessScope = listedRun.accessScope ?? {};
       const recoverRun = async (leaseEpoch) => {
         const run =
