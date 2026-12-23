@@ -17,12 +17,13 @@ const zhFigure = String.raw`${noDate}(?:${zhNumeral}{0,8}\(?(\d{1,4})\)?|${zhNum
 // The breach is a condition before the verb ("If Supplier fails to …, Customer may terminate", "the non-breaching
 // party", 逾期付款的), or stands between the verb and the figure, or follows the notice ("30 days' notice of a breach").
 // "Without prejudice to its other remedies" and a "Remedies" heading state no condition.
-const cause = String.raw`\b(?:breach|cure|remed|default|fail)`;
-const zhCause = "守约方|逾期|催告|拖欠|不履行|不符|(?<!不)违反|未(?:能|按|及时|履行|支付|改正|纠正)|违约(?:的|后|时|情形|行为)";
+const cause = String.raw`\b(?:breach|cure|remed|default|fail|violat|infring|delinquen|arrears|insolven|bankrupt|non-?(?:pay|compl)|(?:do(?:es)?|is|are|has|have) not (?:been )?(?:pay|paid|comply|perform)\b)`;
+const zhCause = "守约方|逾期|催告|拖欠|欠(?:款|费|付)(?:的|时|超过|达)|破产|不(?:履行|付款|符|支付(?!违约|赔|补))|(?<!不)违反|未(?:能|按|及时|履行|支付|改正|纠正)|违约(?:的|后|时|情形|行为)";
 const onCause = String.raw`(?:${zhCause}|\b(?:(?:non-?)?(?:breach|default)ing\b|(?:if|when|where|should|once|after|upon|following|(?<!except )in (?:the )?(?:event|case))\b[^。.;；]{0,80}${cause}))`;
 const boilerplate = String.raw`(?<!\bwithout (?:prejudice|limiting|affecting)\b[^,。.;；]{0,80})`;
 // 120: "…, in whole or in part, for any reason or for no reason, at its sole discretion, upon" is 107.
-const termination = String.raw`(?:\bterminat(?:e|ion)|解约|解除|终止)(?<!${onCause}[^。.;；]{0,130})(?:(?!${boilerplate}${cause})[^。.;；\d]){0,120}`;
+// The lookbehinds stand behind the word they depend on: tried at every character, they held the event loop for 0.5 s on a page of 终止.
+const termination = String.raw`(?:\bterminat(?:e|ion)|解约|解除|终止)(?<!${onCause}[^。.;；]{0,130})(?:(?!(?=${cause})${boilerplate})[^。.;；\d]){0,120}`;
 const pattern = source => new RegExp(source, "gi");
 
 // A bounded vocabulary for comparable *units*. An amount in dollars is not a
@@ -39,7 +40,7 @@ const clauses = {
       pattern(String.raw`${termination}(?:\(?(\d{1,4})\)?${inWords}\s*|(?!(?:\w+\s)?day\s))${enDays}(?:['’]s?)?\s+(?:(?:prior|advance|written)\s+)*notice(?!(?:(?!\b(?:or|without|even|whether|except)\b)[^.;]){0,120}${cause})`),
       pattern(String.raw`${termination}${zhFigure}\s*${zhDays}(?:前)?(?:以?书面(?:形式)?)?通知`),
       pattern(String.raw`(?:termination notice(?: period)?|解约通知期|终止通知期|通知期限?)\s*(?:is|shall be|为|[:：]|of)?\s*${figure}\s*(?:${enDays}\b|${zhDays})`),
-      pattern(String.raw`(?<!${onCause}[^。.;；]{0,130})提前\s*${zhFigure}\s*${zhDays}(?:以?书面(?:形式)?)?通知[^。；]{0,18}(?:解约|解除|终止)`),
+      pattern(String.raw`提前(?<!${onCause}[^。.;；]{0,130})\s*${zhFigure}\s*${zhDays}(?:以?书面(?:形式)?)?通知[^。；]{0,18}(?:解约|解除|终止)`),
     ],
     review: "核对最早通知截止日，避免错过解约窗口",
   },
@@ -201,9 +202,10 @@ export const bindContractEvidence = (plan, contexts, sources) => {
       }
     }
     if (matches.size > 1) {
-      // The reader cannot tell which clause governs: it shows every quote and decides nothing.
+      // The reader cannot tell which clause governs: it shows the quotes and decides nothing. Five are
+      // enough to see that; a page that lists figures would add a thousand sources to the answer.
       row.status = "conflict";
-      row.conflictRanks = [...matches.values()].map(match => cite(row, match));
+      row.conflictRanks = [...matches.values()].slice(0, 5).map(match => cite(row, match));
     } else if (matches.size === 1 && !matches.has(NaN)) {
       // shortcut: a side clause that is the only clause a pattern sees still gives the value, read clause scope (headings, order forms) before real contracts depend on it.
       const [value, match] = matches.entries().next().value;
