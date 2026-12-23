@@ -153,6 +153,27 @@ describe("PdfPreview", () => {
     expect(archiveApiMocks.fetchDocumentFile).toHaveBeenCalledTimes(1);
   });
 
+  test("a citation of a replaced version asks for that version and says it was replaced", async () => {
+    archiveApiMocks.fetchDocumentFile.mockRejectedValue({ response: { status: 409 } });
+
+    render(
+      <PdfPreview
+        source={{
+          docId: "renewal-policy",
+          fileName: "Renewal Policy.pdf",
+          filePath: "documents/renewal-policy/file?version=2",
+          pageNumber: 4,
+        }}
+      />
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("has since been replaced");
+    expect(archiveApiMocks.fetchDocumentFile).toHaveBeenCalledWith(
+      "renewal-policy",
+      expect.objectContaining({ params: { version: "2" } })
+    );
+  });
+
   test("shows a safe error without exposing failed auth details", async () => {
     archiveApiMocks.fetchDocumentFile.mockRejectedValue(
       new Error("401 for x-api-key super-secret-preview-token")

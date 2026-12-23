@@ -117,13 +117,17 @@ const PdfPreview = ({ source, t = defaultT }) => {
   const canDownloadFile = Boolean(
     !hasInlinePreview && hasProtectedFile && hasDocumentId
   );
+  // The path of a replaced document's citation ends in ?version=N.
+  const version = source?.filePath?.match(/\?version=(\d+)$/)?.[1];
   const authenticatedPreview = useAuthenticatedDocumentPreview({
     docId: source?.docId,
     enabled: canLoadProtectedPdf,
+    version,
   });
   const documentDownload = useAuthenticatedDocumentDownload({
     docId: canDownloadFile ? source?.docId : "",
     fileName: source?.fileName,
+    version,
   });
 
   useEffect(() => {
@@ -257,12 +261,12 @@ const PdfPreview = ({ source, t = defaultT }) => {
       );
     }
 
-    if (canLoadProtectedPdf && authenticatedPreview.status === "error") {
+    if (canLoadProtectedPdf && ["error", "replaced"].includes(authenticatedPreview.status)) {
       return (
         <div className="archive-preview-summary-page" role="alert">
           <div className="archive-preview-summary-mark">{evidence.fileType}</div>
           <strong>{t("preview.unavailable")}</strong>
-          <p>{t("preview.loadFailed")}</p>
+          <p>{t(authenticatedPreview.status === "replaced" ? "preview.replaced" : "preview.loadFailed")}</p>
         </div>
       );
     }

@@ -261,8 +261,8 @@ const createDeckDownload = (fileName = "Quarterly Review.pptx") => ({
   mimeType: PPTX_MIME_TYPE,
 });
 
-const DownloadHarness = ({ docId, fileName = "deck.pptx" }) => {
-  const download = useAuthenticatedDocumentDownload({ docId, fileName });
+const DownloadHarness = ({ docId, fileName = "deck.pptx", version }) => {
+  const download = useAuthenticatedDocumentDownload({ docId, fileName, version });
 
   return (
     <div>
@@ -402,6 +402,22 @@ describe("useAuthenticatedDocumentDownload", () => {
       expect(savedFiles.map((file) => file.download)).toEqual(["Quarterly Review.pptx"]);
     });
     expect(archiveApiMocks.fetchDocumentFile).toHaveBeenCalledTimes(2);
+  });
+
+  test("the refusal of a replaced version is not shown beside the current one", async () => {
+    archiveApiMocks.fetchDocumentFile.mockRejectedValue({
+      response: { data: { error: "Replaced by version 3." }, status: 409 },
+    });
+
+    const { rerender } = render(<DownloadHarness docId="deck-1" version="2" />);
+    fireEvent.click(screen.getByRole("button", { name: "Download" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("download-state")).toHaveTextContent("Replaced by version 3.");
+    });
+    expect(archiveApiMocks.fetchDocumentFile.mock.calls[0][1].params).toEqual({ version: "2" });
+
+    rerender(<DownloadHarness docId="deck-1" version="3" />);
+    expect(screen.getByTestId("download-state")).toHaveAttribute("data-status", "idle");
   });
 
   test("an aborted download that settles late leaves a newer download of the same document alone", async () => {
