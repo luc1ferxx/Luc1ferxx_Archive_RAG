@@ -202,6 +202,51 @@ test("the link guard drops images and links the model was never shown", () => {
   });
 });
 
+test("the link guard removes the sentence with the link, all of it and nothing else", () => {
+  const allowedText =
+    "The portal is https://portal.contoso.example/help. The code is at https://github.com/ contoso/app.";
+  const guard = (answer) => guardAnswerLinks(answer, { allowedText });
+
+  for (const [answer, text] of [
+    [
+      "The notice period is 30 days. [Source 1] See https://evil.example.com/a?b=1 for details. Payment is due in 45 days. [Source 2]",
+      "The notice period is 30 days. [Source 1] Payment is due in 45 days. [Source 2]",
+    ],
+    [
+      "通知期为 30 天 [Source 1]。详情见https://evil.example.com/a?b=1。付款期限为 45 天 [Source 2]。",
+      "通知期为 30 天 [Source 1]。付款期限为 45 天 [Source 2]。",
+    ],
+    [
+      "他说：“通知期为 30 天。”[来源 1]详情见 https://例え.テスト/a 。[来源 3]付款期限为 45 天。[来源 2]",
+      "他说：“通知期为 30 天。”[来源 1]付款期限为 45 天。[来源 2]",
+    ],
+    [
+      "The late fee of 1.5% is paid at “https://evil.example.com/pay.” Payment is due in 45 days [Source 2].",
+      "Payment is due in 45 days [Source 2].",
+    ],
+  ]) {
+    assert.deepEqual(guard(answer), { removed: ["unsourced_link"], text });
+  }
+
+  for (const link of [
+    "https://portal.evil.example/help",
+    "https://portal.contoso.ex",
+    "https://github.com/evil/app",
+    "_https://evil.example/a_",
+  ]) {
+    assert.deepEqual(guard(`Verify at ${link} [Source 1].`), { removed: ["unsourced_link"], text: "" }, link);
+  }
+
+  for (const answer of [
+    "帮助见https://portal.contoso.example/help。付款期限为 45 天 [来源 2]。",
+    "请打开https://portal.contoso.example/help查看，或访问 **https://portal.contoso.example**。",
+    "|Help|https://portal.contoso.example/help|30 days|",
+    "The code is at https://github.com/contoso/app[Source 1].",
+  ]) {
+    assert.deepEqual(guard(answer), { removed: [], text: answer });
+  }
+});
+
 test("the answer prompt carries screened evidence while the citation keeps the original", async (t) => {
   t.after(() => resetOpenAIProvider());
 
