@@ -334,10 +334,11 @@ const toTemperatureField = (temperature) =>
   typeof temperature === "number" && Number.isFinite(temperature) ? { temperature } : {};
 
 // A positive whole `maxTokens` (RAG_ANSWER_MAX_TOKENS on the document answer
-// calls) is sent in the field RAG_LLM_MAX_TOKENS_FIELD names; without one the
-// request carries no output limit and the server's own applies. Resolved
-// before the request enters the model-call guard: an invalid field refuses the
-// call there, so it takes no slot and the circuit breaker never counts it.
+// calls and the question rewrites) is sent in the field
+// RAG_LLM_MAX_TOKENS_FIELD names; without one the request carries no output
+// limit and the server's own applies. Resolved before the request enters the
+// model-call guard: an invalid field refuses the call there, so it takes no
+// slot and the circuit breaker never counts it.
 const toMaxTokensField = (maxTokens) =>
   Number.isSafeInteger(maxTokens) && maxTokens > 0 ? { [getLlmMaxTokensField()]: maxTokens } : {};
 
