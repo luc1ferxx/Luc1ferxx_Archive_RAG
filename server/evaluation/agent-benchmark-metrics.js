@@ -133,14 +133,16 @@ const sumKnown = (rows, field) => rows.length && rows.every((row) => Number.isFi
 export const measureUsage = (events, real) => {
   const calls = events.filter((event) => event.eventType === "llmops_metric" && event.status !== "skipped");
   const metered = real && calls.every((event) => event.status === "ok") ? calls : [];
+  // A real run that called no model used nothing: 0, not unknown.
+  const total = (field) => real && !calls.length ? 0 : sumKnown(metered, field);
   return {
     modelCalls: calls.length,
     completionCalls: calls.filter((event) => event.operation === "llm_completion").length,
     embeddingCalls: calls.filter((event) => event.operation === "embedding").length,
     modelErrors: calls.filter((event) => event.status === "error").length,
-    totalTokens: sumKnown(metered, "totalTokens"),
+    totalTokens: total("totalTokens"),
     tokenSources: real ? [...new Set(calls.map((event) => event.tokenSource))] : [],
-    estimatedCostUsd: sumKnown(metered, "estimatedCostUsd"),
+    estimatedCostUsd: total("estimatedCostUsd"),
   };
 };
 

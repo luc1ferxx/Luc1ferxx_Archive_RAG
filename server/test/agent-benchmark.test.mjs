@@ -179,6 +179,17 @@ test("pairing counts wins and losses, skips unmatched IDs and preserves unknown 
   assert.equal(measureUsage([event, { ...event, totalTokens: null }], true).totalTokens, null);
 });
 
+test("a real run that called no model used 0 tokens, so its arm keeps a total", () => {
+  const event = { eventType: "llmops_metric", status: "ok", estimatedCostUsd: 0.5, totalTokens: 55 };
+  const none = measureUsage([], true);
+  assert.deepEqual([none.modelCalls, none.totalTokens, none.estimatedCostUsd], [0, 0, 0]);
+  const arm = summarizeArm([measureUsage([event], true), none]);
+  assert.deepEqual([arm.totalTokens, arm.estimatedCostUsd, arm.rowsWithKnownCost], [55, 0.5, 2]);
+  // A failed call may have used tokens nobody counted; a simulation has no usage.
+  assert.equal(measureUsage([{ ...event, status: "error" }], true).totalTokens, null);
+  assert.equal(measureUsage([], false).totalTokens, null);
+});
+
 test("CLI ingests PDFs into throwaway storage, executes all four arms and never writes an approval", async (t) => {
   const directory = await mkdtemp(path.join(tmpdir(), "agent-benchmark-test-"));
   t.after(() => rm(directory, { recursive: true, force: true }));

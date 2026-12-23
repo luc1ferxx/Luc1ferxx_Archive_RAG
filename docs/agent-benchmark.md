@@ -43,7 +43,7 @@ npm run eval:agent-benchmark -- --real --arms llm,llm-replan \
 - `candidateRecall` 看期望意图是否进入候选。故障导致响应丢失时用相同问题单独调用候选生成器，标注 `rules_probe`。`selectionCorrect` 只看可观察到选择的行，`selectionWhenRecalled` 进一步限制为已召回的行。`multipleCandidates` 区分真正有多项可选的请求。
 - `toolsCorrect` 核对操作顺序和实际读取。复合任务的两个逻辑步骤可共用一次 document_rag。`evidence` 对自由文本按同一分句的数量、单位、来源编号、文档和页码严格匹配，可能漏掉其他正确措辞。结构化计划按文档、字段、数值、单位、引用页核对。`wrongAction` 包括意外请求审批、无证据的审批和未授权执行。
 - `pairedReplanGain` 在两组都有的相同题号上计算（补救成功数减退步数）除以配对数，保留胜负题号。模型生成具有随机性，单次差异仅供排查。报告的 `failures` 按题列出中文失败原因。超时注入会产生预期的错误日志，无补救时记任务失败。意外运行异常使 CLI 退出非零，答错本身不影响进程退出码。
-- 每项比率保留分子和分母。p50/p95 为每题端到端耗时，关闭语义缓存和查询向量缓存。token 与美元费用只统计该题期间的模型调用，不含 PDF 入库和本地运行成本。`tokenSources` 区分估算和实测，`rowsWithKnownCost` 表示费用完整的题数。未知项为 `null`，不会按零补齐。
+- 每项比率保留分子和分母。p50/p95 为每题端到端耗时，关闭语义缓存和查询向量缓存。token 与美元费用只统计该题期间的模型调用，不含 PDF 入库和本地运行成本。`tokenSources` 区分估算和实测，`rowsWithKnownCost` 表示费用完整的题数。未知项为 `null`，不会按零补齐。真实模式下一次模型都没调的题，用量是已知的 0。
 
 ## 第二版判分和诊断
 
