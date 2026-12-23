@@ -1,6 +1,6 @@
 # ADR 0001：Agent 编排运行时迁到 LangGraph.js（strangler，保留领域层）
 
-- 状态：**已采纳**（2026-10-14）。阶段 0–4 已完成：自阶段 4 起 `AGENT_RUNTIME` 默认 `langgraph`。取消方案（drain，不把请求 signal 直接交给 LangGraph）和外层计划保持原生循环（阶段 3）都已认可。阶段 5（收尾，2026-10-16）对照"完成的定义"逐条处理，结论见"阶段 5 结果"。外层计划长期保持原生循环、不放宽压测硬门，曾定为最终决定（用户认可，2026-10-16）；阶段 7（2026-11-13）按用户的新决定推翻：外层计划也只走 LangGraph，原生循环和 `AGENT_OUTER_PLAN_RUNTIME` 开关已删除，见“阶段 7 结果”。阶段 6（2026-10-16）：用户决定提前结束约束 12 的回退窗口，原生图调度器 `runExecutionGraph` 和 `AGENT_RUNTIME=native` 已删除，需要持久状态与中断的图一律由 LangGraph 调度，没有运行时回退开关，见"阶段 6 结果"。阶段 8（2026-11-13）：用户决定删除 custom Skill 阶段的 V1 顺序链和选择它的 `AGENT_SKILL_GRAPH_ROLLOUT=off|shadow`，见“阶段 8 结果”。阶段 10（2026-11-14）：用户决定删除 v3 统一图和选择它的 `AGENT_UNIFIED_GRAPH_ROLLOUT=guarded|shadow`，回答一个请求只剩外层执行计划一种方式，见“阶段 10 结果”。阶段 11（2026-11-15）：删除共用图模块里只有 v3 用过的代码（节点停在审批门和同一线程续跑、v3 图契约、v2 checkpoint、run store 的图审批门、任务级 `deny` 等），见“阶段 11 结果”。阶段 13（2026-11-17）：需审批的内置 Skill 只走到审批门，批准后的 arXiv 导入和文档发现由 `capability_call` 步骤用格式化的结果作答，外层计划里只有测试走得到的内联分支已删除，见“阶段 13 结果”。
+- 状态：**已采纳**（2026-10-14）。阶段 0–4 已完成：自阶段 4 起 `AGENT_RUNTIME` 默认 `langgraph`。取消方案（drain，不把请求 signal 直接交给 LangGraph）和外层计划保持原生循环（阶段 3）都已认可。阶段 5（收尾，2026-10-16）对照"完成的定义"逐条处理，结论见"阶段 5 结果"。外层计划长期保持原生循环、不放宽压测硬门，曾定为最终决定（用户认可，2026-10-16）；阶段 7（2026-11-13）按用户的新决定推翻：外层计划也只走 LangGraph，原生循环和 `AGENT_OUTER_PLAN_RUNTIME` 开关已删除，见“阶段 7 结果”。阶段 6（2026-10-16）：用户决定提前结束约束 12 的回退窗口，原生图调度器 `runExecutionGraph` 和 `AGENT_RUNTIME=native` 已删除，需要持久状态与中断的图一律由 LangGraph 调度，没有运行时回退开关，见"阶段 6 结果"。阶段 8（2026-11-13）：用户决定删除 custom Skill 阶段的 V1 顺序链和选择它的 `AGENT_SKILL_GRAPH_ROLLOUT=off|shadow`，见“阶段 8 结果”。阶段 10（2026-11-14）：用户决定删除 v3 统一图和选择它的 `AGENT_UNIFIED_GRAPH_ROLLOUT=guarded|shadow`，回答一个请求只剩外层执行计划一种方式，见“阶段 10 结果”。阶段 11（2026-11-15）：删除共用图模块里只有 v3 用过的代码（节点停在审批门和同一线程续跑、v3 图契约、v2 checkpoint、run store 的图审批门、任务级 `deny` 等），见“阶段 11 结果”。阶段 13（2026-11-17）：需审批的内置 Skill 只走到审批门，批准后的 arXiv 导入和文档发现由 `capability_call` 步骤用格式化的结果作答，外层计划里只有测试走得到的内联分支已删除，见“阶段 13 结果”。2026-12-22：只为已存 v3 run 留着的 `rag/agent-removed-unified-graph.js`、它的测试和夹具已删除，这些 run 由通用检查拒绝，见“2026-12-22：删除已存 v3 run 的专用代码”。
 - 日期：2026-10-14
 - 范围：`server/rag/` 的 Agent 编排运行时。领域层（检索 SQL、切块、门控、claim 校验、finalizer、注入筛查、鉴权/RBAC/RLS、服务身份、指标）不在范围内。
 - 注（2026-11-22）：各阶段“结果”一节记录的是该阶段当时的代码和行为，其中的“现在”“目前”指当时，后来的阶段和改动可能又改了它们；现状以 README.md 和 docs/ 下其他文档为准。
@@ -983,7 +983,7 @@ LangGraph 状态只放回执（`status`、`reason`、`outputDigest`）。typed �
 | `guarded` | 通过准入的 v3 图回答整个请求；被拒的由外层执行计划回答 | 进程拒绝启动 |
 | 其他取值（例如拼错的 `gaurded`） | 当作 `off` | 进程拒绝启动 |
 
-**已存的 v3 run**（只有开过 `guarded` 的部署才有）。和删除之前“开关不是 `guarded`”时的处理相比（`test/agent-stored-unified-graph-runs.test.mjs`，同样看它的 diff）。标了“复核后”的行是独立复核找出来、在复核修正提交里改的，经过见下文“独立复核”；它们的“之前”一列是复核在删除之前的代码上用探针量的：
+**已存的 v3 run**（只有开过 `guarded` 的部署才有）。（从这里到“原因从好几个变成一个，是有意的”一段，“现在”指 2026-11-14 到 2026-12-22 之间：2026-12-22 删掉了 `rag/agent-removed-unified-graph.js`，之后的行为见“2026-12-22：删除已存 v3 run 的专用代码”。）和删除之前“开关不是 `guarded`”时的处理相比（`test/agent-stored-unified-graph-runs.test.mjs`，同样看它的 diff）。标了“复核后”的行是独立复核找出来、在复核修正提交里改的，经过见下文“独立复核”；它们的“之前”一列是复核在删除之前的代码上用探针量的：
 
 | 情形 | 之前（开关不是 `guarded`） | 现在 |
 | --- | --- | --- |
@@ -1035,7 +1035,7 @@ LangGraph 状态只放回执（`status`、`reason`、`outputDigest`）。typed �
 - **评测**：两个 trajectory 用例、一个 planner 用例、`eval:unified-graph-planner` 脚本和它的 runner。
 - **测试**：17 个测试文件、4 个测试支持文件、44 份 golden，以及规划器 golden 摘要里统一图规划器的 21 条。
 - **前端**：聊天页不再处理“拒绝也带回一个答案”的响应（只有 v3 的图内拒绝会这样返回）。
-- **新增** `rag/agent-removed-unified-graph.js`（删除提交里 93 行，复核修正之后 136 行）：认出已存的 v3 run（看 checkpoint 版本），判断它是不是已经收尾，决定交给人时用什么原因，拒绝续跑。它不运行任何节点，也不决定任何审批门。
+- **新增** `rag/agent-removed-unified-graph.js`（删除提交里 93 行，复核修正之后 136 行）：认出已存的 v3 run（看 checkpoint 版本），判断它是不是已经收尾，决定交给人时用什么原因，拒绝续跑。它不运行任何节点，也不决定任何审批门。（2026-12-22 已删除，见“2026-12-22：删除已存 v3 run 的专用代码”。）
 - **代码量**（删除提交相对冻结提交）：生产代码（`server/rag`、`app-services.js`、`routes`）+225 −6,717 行；评测 +14 −2,122 行；测试（不含 golden）+234 −12,069 行；golden −104,803 行。
 
 ### 保留到下一步的
@@ -1074,6 +1074,8 @@ LangGraph 状态只放回执（`status`、`reason`、`outputDigest`）。typed �
 
 ### 升级时已存的 run
 
+（2026-12-22 之后有两处不同：没结束的 v3 run 转人工时的原因是 `checkpoint_digest_mismatch`；被启动恢复领取过的 v3 run 不再交给人，而是被跳过。见“2026-12-22：删除已存 v3 run 的专用代码”。）
+
 - 从没开过 `guarded` 的部署：库里没有 v3 run。
 - 开过 `guarded` 的部署：升级前先把 `AGENT_UNIFIED_GRAPH_ROLLOUT` 去掉或改成 `off`，否则新版本拒绝启动。升级后第一次启动（`auto` 模式）会把没结束的 v3 run 交给人，原因见上表；已经结束的不动。想让停在审批门上的 run 得到决定，要在升级之前批准或拒绝。
 - 先停旧版本、再起新版本。新版本的启动恢复不看一个 v3 run 是不是还有旧版本的进程在跑：它会把旧进程正在执行的、连同旧进程的启动恢复正在续跑的（带 claim 的）v3 run 一起交给人，旧进程下一次写入会被 run 的版本检查拒绝。滚动发布、新旧版本同时在线的情形没有测过，这一条是读代码得出的。
@@ -1108,7 +1110,7 @@ LangGraph 状态只放回执（`status`、`reason`、`outputDigest`）。typed �
 
 **已存的 run（中级，改了）**
 
-- **被启动恢复领取过的 v3 run 没有人管。** 启动恢复看到图上有 claim 就跳过（对 custom Skill 图这是对的：claim 的主人可能还在跑），这一步排在“已删除的图交给人”之前。于是这样的 run 每次启动都被跳过，不进恢复列表，取消是 409，重入是 409，保留期清理也不删。出现的条件是开过 `guarded` 的部署在启动恢复领取之后、落定之前停掉，部署这次改动的那次重启就算。删除之前开关不是 `guarded` 时也是这样；删除之后没有任何进程能续跑它，就成了永久的。现在启动恢复在它的 claim 下把它交给人，两种恢复模式都是：这个版本没有进程能持有 v2 的 claim。
+- **被启动恢复领取过的 v3 run 没有人管。** 启动恢复看到图上有 claim 就跳过（对 custom Skill 图这是对的：claim 的主人可能还在跑），这一步排在“已删除的图交给人”之前。于是这样的 run 每次启动都被跳过，不进恢复列表，取消是 409，重入是 409，保留期清理也不删。出现的条件是开过 `guarded` 的部署在启动恢复领取之后、落定之前停掉，部署这次改动的那次重启就算。删除之前开关不是 `guarded` 时也是这样；删除之后没有任何进程能续跑它，就成了永久的。现在启动恢复在它的 claim 下把它交给人，两种恢复模式都是：这个版本没有进程能持有 v2 的 claim。（2026-12-22 删掉这段处理之后，这样的 run 又被跳过、一直停在 `running`，见“2026-12-22：删除已存 v3 run 的专用代码”。）
 - **失败或取消时图还在 `running` 阶段的 v3 run 续不上。** 依赖故障、客户端断开、超过截止时间都是这样结束的，其中依赖故障是标了可重试的失败。原来“已收尾”的判断只认两种形状（图完成且有收据、图 `partial` 且 run 失败），这类 run 每次续接都得到 409 `AGENT_GRAPH_EXECUTION_FENCED`，失败任务的 `continue` 发的正是这种请求。人取消过的 run 也是同一个结果。现在“已收尾”的规则是 run 已结束，或者已收尾成向用户提问；续接这样的 run 开新 run。
 - **`manual` 模式列出过的“向用户提问”被围住**（低级，改了）：它还是一个问题，回答它照样开新 run。
 - **停在门上的拒绝不看 run 的状态**（低级，改了）：人取消之后，审批端点和重入还在回“要人来处理”。现在对已结束的 run 不走这条拒绝。
@@ -1204,7 +1206,7 @@ LangGraph 状态只放回执（`status`、`reason`、`outputDigest`）。typed �
 
 ### 保留的
 
-- `rag/agent-removed-unified-graph.js` 和回放守卫里认 `graph_node` 类型、`agent_graph_node:` 前缀的标记：已存的 v3 run 还可能有这样的步骤，什么都不能单独重放它们。
+- `rag/agent-removed-unified-graph.js` 和回放守卫里认 `graph_node` 类型、`agent_graph_node:` 前缀的标记：已存的 v3 run 还可能有这样的步骤，什么都不能单独重放它们。（`rag/agent-removed-unified-graph.js` 已在 2026-12-22 删除，回放守卫的标记还在，见“2026-12-22：删除已存 v3 run 的专用代码”。）
 - `verifyExecutionGraphCheckpoint` 拒绝任何装着 `v3` 图的 checkpoint，不管外面写的是什么版本。
 - LangGraph 线程存储（`RunStoreCheckpointSaver`）仍然是完整的 LangGraph saver，`interrupt()` 和续跑的契约测试还在：它们证明的是 saver 本身，不是哪一种图。运行时不再续跑任何线程。
 - `document_rag` 的类型化输出 `evidence`：阶段 11 之后没有地方读它，但投影它的同时也在检查 RAG 结果各字段的类型。投影原来有第二种模式（每个字段都必须有），只有删掉的证据检查 Skill 用，这一种删了，剩下的检查补了测试。要不要去掉这个输出，另行决定。（阶段 12 去掉了这个输出，类型检查作为普通校验保留，见阶段 12。）
@@ -1224,7 +1226,7 @@ LangGraph 状态只放回执（`status`、`reason`、`outputDigest`）。typed �
 ### 升级时已存的 run
 
 - 和阶段 10 之后一样，没有数据迁移，run 和 checkpoint 的格式不变。
-- 停在已存 v3 图审批门上的后台任务不能再用 `deny`：用 `continue` 或 `approve` 让它失败并把 run 交给人，或者取消任务。
+- 停在已存 v3 图审批门上的后台任务不能再用 `deny`：用 `continue` 或 `approve` 让它失败并把 run 交给人，或者取消任务。（这是 2026-11-15 的行为。2026-11-17 起 `continue` 在新 run 里继续，任务完成；2026-12-22 起 `approve` 让任务失败，run 不动，由启动恢复交给人。）
 
 ### 怎样恢复
 
@@ -1425,6 +1427,60 @@ LangGraph 状态只放回执（`status`、`reason`、`outputDigest`）。typed �
   - 中级，改了：pgvector 规模压测的 recall 一轮，没有把稠密检索的前置语句传下去，测到的是不开迭代扫描的 recall 和执行计划。
   - 低级，接受：子查询预取在问题本身向量化失败、或向量缓存设得比一次请求的查询数还小的时候，会多算向量。
 - **文档，改了**：AGENTS.md（这部分现在在 `docs/implementation-notes.md`）、`docs/agent-rag.md`、`docs/configuration.md` 和本 ADR 阶段 12 两处过时的说法。
+
+## 2026-12-22：删除已存 v3 run 的专用代码
+
+### 决定
+
+- 删掉只为已存 v3 run 存在的代码：`rag/agent-removed-unified-graph.js`（122 行）、它在 `rag/agent-run-recovery.js` 和 `rag/agent-run-step-executor.js` 里的两处调用（56 行）、`test/agent-stored-unified-graph-runs.test.mjs`（1,042 行）和夹具 `test/fixtures/stored-unified-graph-runs.json`（265,021 字节）。
+- 启动时拒绝已删除取值的检查不动：`assertAgentRuntimeSupported` 和钉住它的测试都保留。
+- 理由：没有这个模块，已存的 v3 run 也被通用检查拒绝。它的 checkpoint 版本是 `v2`，这个运行时封不回去（`isExecutionGraphCheckpointIntact` 为假）。启动恢复因此不续跑它，回放守卫拒绝它的审批和重试，run store 的图围栏拒绝领取、线程写入和节点步骤。模块多做的是四件事：给出专门的原因码；把被领取过的 run 在它的 claim 下交给人；把已经收尾成向用户提问的 run 留在原处；审批被拒时把 run 列给人。
+
+### 行为的变化
+
+把删除之前夹具里的 12 种已存状态在内存 run store 上各重放一遍，删除前后各一次（探针在仓库之外）。两次都没有 v3 run 被续跑，没有节点运行，没有审批门被决定，已存的步骤和 checkpoint 都没有变。不同的地方：
+
+| 情形 | 之前 | 现在 |
+| --- | --- | --- |
+| 启动恢复（`auto`）：停在审批门、已批准但 Capability 没开始、在两个节点之间中断、收据已写但 run 没完成、图已 `partial` 而 run 还在跑 | 转人工，原因 `unified_graph_removed` | 转人工，原因 `checkpoint_digest_mismatch` |
+| 启动恢复（`auto`）：节点步骤还在执行中 | 转人工，原因 `unknown_in_flight_node` | 转人工，原因 `checkpoint_digest_mismatch`。原因码不再说明“有一步可能已经写了东西” |
+| 启动恢复（`auto`）：已经收尾成向用户提问 | 跳过，不动，不能取消 | 转人工，原因 `checkpoint_digest_mismatch`，可以取消 |
+| 启动恢复：图被更早一次启动恢复领取过、之后没有落定 | 在它的 claim 下转人工（`auto` 是 `unified_graph_removed`，`manual` 是 `server_startup_recovery`），之后可以取消 | 两种模式都跳过，记录不动：一直停在 `running`，不进恢复列表，取消是 409 |
+| 启动恢复（`manual`） | 8 个没结束的都转人工 | 7 个转人工，被领取过的那个跳过 |
+| 审批端点批准或拒绝停在门上的 run（点名这道门或别的门） | 409 `unified_graph_removed`，run 转人工 | 409 `AGENT_GRAPH_STEP_REQUIRES_GRAPH_RECOVERY`，什么都不写。拒绝本身不再把 run 列给人，启动恢复照样列。`AGENT_RUN_RECOVERY_MODE=off` 时没有启动恢复，这样的 run 批准、拒绝和取消都是 409；用 `manual` 或 `auto` 启动一次就会列出来，之后可以取消 |
+| 后台任务在已存的审批门上 `approve` | 任务 failed，run 转人工 | 任务 failed，run 不动 |
+
+没有变的：其余状态上的批准和拒绝、重试任何已存步骤（都是 409 `AGENT_GRAPH_STEP_REQUIRES_GRAPH_RECOVERY`）；图围栏（领取不到，线程写入和节点步骤是 409 `AGENT_GRAPH_EXECUTION_FENCED`）；带 `agentRunId` 的请求（新建一个 run，原 run 不动）；后台任务的 `continue`（在新 run 里完成）和 `deny`（400）；人在恢复列表上只能取消。
+
+经 HTTP 返回时响应体仍然只有 `{ "error": "<消息>" }`。审批被拒时的消息现在是 “Guarded ExecutionGraph runs cannot be replayed as standalone steps; use whole-graph recovery.”。
+
+被领取过的 run 又会一直停在 `running`：这是 2026-11-14 独立复核里改掉的那一条（“被启动恢复领取过的 v3 run 没有人管”），这次删除把它放回来了，是已知的差异。保留期清理只删已结束的 run（读代码得出，探针没有跑清理），所以它也不会被删。它只出现在这样的数据库里：从还在跑 v3 的版本直接升到这一版，中间没有用 2026-11-14 到 2026-12-22 之间的版本启动过，或者启动时一直是 `AGENT_RUN_RECOVERY_MODE=off`。那段版本启动过的数据库里，没结束的 v3 run 已经被标成人工恢复，被领取过的也在内。这些标记和当时的原因（`unified_graph_removed`、`unknown_in_flight_node`）留在记录里；现在的启动恢复跳过它们、不改记录，人照样可以取消（探针按那个版本的参数经 run store 重放标记，再在这一版上验证）。
+
+### 怎样查数据库里还有没有这样的 run
+
+对每个还在用的 PostgreSQL 数据库，用表的属主角色执行（行级安全对租户角色隐藏别的租户的行；表名是 `AGENT_RUNS_POSTGRES_TABLE`，默认 `rag_agent_runs`）：
+
+```sql
+SELECT status, count(*) FROM rag_agent_runs
+WHERE result->'__skillGraphCheckpoint'->>'version' = 'v2'
+GROUP BY status;
+```
+
+没有行就没有要处理的。`running` 的行里，checkpoint 带 `resumeClaim` 的就是上面那个不进恢复列表的 run，没有 API 能了结它。
+
+### 测试
+
+- `test/agent-execution-graph-checkpoint.test.mjs` 里一个用内联记录的测试换掉了原来读夹具的那个（文件仍是 27 个测试）。它钉住：v2 checkpoint 不能创建、封装、更新，校验和对账都回 `invalid_checkpoint_shape`；启动恢复在 `auto` 和 `manual` 下都不续跑、转人工；领取不到，LangGraph 线程写入和节点步骤是 409 `AGENT_GRAPH_EXECUTION_FENCED`；批准、拒绝、重试是 409 `AGENT_GRAPH_STEP_REQUIRES_GRAPH_RECOVERY`，记录不变。
+- 七处变异各让这个测试失败，同一文件里别的测试都不失败（别的测试文件没有在变异下跑）：把 `v2` 加回支持的版本；让完好检查恒为真；让完好检查在不支持的版本上抛错；让回放守卫放过别的 checkpoint 版本；从领取、线程写入、节点步骤三处围栏各去掉完好检查。去掉节点步骤围栏的完好检查之后，一个节点步骤在已存的 v2 checkpoint 下开始了。
+- 单文件逐个跑（本机 Node 24.21.0，不接数据库）：127 个服务端测试文件，2,051 个测试，2,032 通过、19 跳过（都是要 PostgreSQL 的集成测试）、0 失败。
+
+### 没有验证的
+
+真实 PostgreSQL 上的已存 v3 run（探针和测试用的是内存 run store）；全量测试、覆盖率门和评测；浏览器；滚动发布；存量数据里是否真有 v3 run。
+
+### 怎样恢复
+
+`git revert` 这次的提交。run 和 checkpoint 的格式没有变，没有数据要处理。
 
 ## 后果
 

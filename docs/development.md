@@ -137,7 +137,7 @@ server/evaluation/results/<timestamped-files>
 
 ## Backend test entry
 
-`server/test/run.test.mjs` 在运行时发现 `server/test/*.test.mjs` 并逐文件用 `node --test` 跑，包括 app、RAG、AgentRAG、feedback、quality report、observability report、CI workflow、param sweep、rerank、trajectory，以及 vector store provider / hybrid provenance / pgvector（无库单测 + 真实库集成）相关测试。`test/rag.test.mjs` 和 `test/app.test.mjs` 自己钉 `VECTOR_STORE_PROVIDER=local`，因为它们测的是本地索引路径；不要把这个钉子扩散到 runner 层。
+`server/test/run.test.mjs` 在运行时发现 `server/test/*.test.mjs` 并逐文件用 `node --test` 跑（预加载 `test/keep-event-loop-alive.mjs`；单独跑一个文件用 `node --import ./test/keep-event-loop-alive.mjs --test test/<file>.test.mjs`），包括 app、RAG、AgentRAG、feedback、quality report、observability report、CI workflow、param sweep、rerank、trajectory，以及 vector store provider / hybrid provenance / pgvector（无库单测 + 真实库集成）相关测试。`test/rag.test.mjs` 和 `test/app.test.mjs` 自己钉 `VECTOR_STORE_PROVIDER=local`，因为它们测的是本地索引路径；不要把这个钉子扩散到 runner 层。
 
 常用入口：
 
