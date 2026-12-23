@@ -123,13 +123,13 @@ test("role agent starts, reports its role, and drains in-flight requests on SIGT
       }),
       exit: exitSpy.exit,
       graceMs: 5000,
-      host: "127.0.0.1",
       logger: quietLogger,
       port: 0,
       role: "agent",
       signals,
     });
     const baseUrl = `http://127.0.0.1:${started.port}`;
+    const { address } = started.server.address();
 
     assert.deepEqual(await (await fetch(`${baseUrl}/livez`)).json(), {
       role: "agent",
@@ -154,6 +154,8 @@ test("role agent starts, reports its role, and drains in-flight requests on SIGT
     assert.equal(answer.status, 200);
     await started.shutdown("SIGTERM");
     assert.deepEqual(exitSpy.codes, [0]);
+    // A caller that names no host opens the role to this machine only.
+    assert.equal(address, "127.0.0.1");
   });
 });
 
