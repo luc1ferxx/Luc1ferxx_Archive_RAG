@@ -254,7 +254,7 @@ describe("PdfPreview", () => {
       within(screen.getByLabelText("Preview controls"))
         .getAllByRole("button")
         .map((control) => control.getAttribute("aria-label"))
-    ).toEqual(["Show chunks", "Search in source", "Previous page", "Next page"]);
+    ).toEqual(["Show chunks", "Previous page", "Next page"]);
   });
 
   describe("a file the browser cannot show inline", () => {

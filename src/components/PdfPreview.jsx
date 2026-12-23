@@ -1,10 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Button, Input } from "antd";
-import {
-  BookOutlined,
-  DownloadOutlined,
-  SearchOutlined,
-} from "@ant-design/icons";
+import { Button } from "antd";
+import { BookOutlined, DownloadOutlined } from "@ant-design/icons";
 import { createTranslator } from "../archiveI18n";
 import { formatDocumentLocation } from "../documentLocation";
 import {
@@ -93,8 +89,6 @@ const getCitationMeta = (citation, t) =>
 const PdfPreview = ({ source, t = defaultT }) => {
   const [activeTab, setActiveTab] = useState("preview");
   const [displayPage, setDisplayPage] = useState(source?.pageNumber ?? 1);
-  const [isSearchOpen, setIsSearchOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
 
   const evidence = useMemo(
     () => (source ? buildSourceEvidenceObject(source, { t }) : null),
@@ -131,8 +125,6 @@ const PdfPreview = ({ source, t = defaultT }) => {
   useEffect(() => {
     setActiveTab("preview");
     setDisplayPage(source?.pageNumber ?? 1);
-    setIsSearchOpen(false);
-    setSearchQuery("");
   }, [source?.docId, source?.chunkIndex, source?.pageNumber]);
 
   if (!source || !evidence) {
@@ -347,26 +339,7 @@ const PdfPreview = ({ source, t = defaultT }) => {
       return renderCitationPanel();
     }
 
-    return (
-      <>
-        {isSearchOpen ? (
-          <div className="archive-preview-search-panel">
-            <Input
-              autoFocus
-              placeholder={t("preview.searchPlaceholder")}
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-            />
-            <span>
-              {searchQuery
-                ? t("preview.searchMatch", { query: searchQuery })
-                : t("preview.searchHint")}
-            </span>
-          </div>
-        ) : null}
-        {renderPagePanel()}
-      </>
-    );
+    return renderPagePanel();
   };
 
   return (
@@ -404,15 +377,6 @@ const PdfPreview = ({ source, t = defaultT }) => {
           className="archive-icon-button"
           icon={<BookOutlined />}
           onClick={() => setActiveTab("chunks")}
-        />
-        <Button
-          aria-label={t("preview.searchInSource")}
-          className={`archive-icon-button ${isSearchOpen ? "is-active" : ""}`}
-          icon={<SearchOutlined />}
-          onClick={() => {
-            setActiveTab("preview");
-            setIsSearchOpen((isOpen) => !isOpen);
-          }}
         />
         {hasInlinePreview ? (
           <span className="archive-page-stepper">

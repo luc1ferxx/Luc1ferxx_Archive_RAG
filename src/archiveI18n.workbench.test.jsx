@@ -411,11 +411,6 @@ describe("the workbench in Chinese", () => {
 
     rerender(<PdfPreview source={source} t={zh} />);
     expect(screen.getByText("来源 · 第 4 页")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "在来源中搜索" }));
-    fireEvent.change(screen.getByPlaceholderText("搜索当前来源"), {
-      target: { value: "通知" },
-    });
-    expect(screen.getByText("已预览“通知”的 1 处匹配")).toBeInTheDocument();
     expect(findEnglish(container, source)).toEqual([]);
 
     for (const tab of ["片段", "元数据", "引用"]) {
