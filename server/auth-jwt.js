@@ -36,7 +36,7 @@ class JwtAuthError extends Error {
 export const isJwtSecretTooShort = (secret = getApiAuthJwtSecret()) =>
   normalizeText(secret).length < MIN_SERVICE_KEY_SECRET_LENGTH;
 
-const toList = (value) => {
+export const toList = (value) => {
   if (Array.isArray(value)) {
     return value;
   }
@@ -108,7 +108,9 @@ export const createHs256Jwt = ({ header = {}, payload = {}, secret }) => {
 export const hashAuthToken = (token) =>
   crypto.createHash("sha256").update(String(token ?? "")).digest("hex");
 
-const getClaimByPath = (payload, path) => {
+// Own properties only: a configured path such as "toString" names no claim, so
+// it must not find an inherited member.
+export const getClaimByPath = (payload, path) => {
   const normalizedPath = normalizeText(path);
 
   if (!normalizedPath) {
@@ -116,7 +118,7 @@ const getClaimByPath = (payload, path) => {
   }
 
   return normalizedPath.split(".").reduce((current, key) => {
-    if (current && typeof current === "object" && key in current) {
+    if (current && typeof current === "object" && Object.hasOwn(current, key)) {
       return current[key];
     }
 

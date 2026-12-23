@@ -12,7 +12,7 @@
 import crypto from "node:crypto";
 
 import { normalizeScopeId, normalizeScopeIds } from "../access-scope.js";
-import { getAuthTokenRevocation, hashAuthToken } from "../auth-jwt.js";
+import { getAuthTokenRevocation, getClaimByPath, hashAuthToken, toList } from "../auth-jwt.js";
 import {
   OIDC_DEFAULT_ALGORITHMS,
   getApiAuthOidcAlgorithms,
@@ -103,18 +103,6 @@ const configError = (message) =>
 
 const normalizeText = (value) => String(value ?? "").trim();
 
-const toList = (value) => {
-  if (Array.isArray(value)) {
-    return value;
-  }
-
-  if (typeof value === "string" && value.trim()) {
-    return value.split(",");
-  }
-
-  return value === undefined || value === null ? [] : [value];
-};
-
 const uniqueTexts = (values) => [
   ...new Set(
     values
@@ -178,22 +166,6 @@ export const peekJwtHeader = (token) => {
   } catch {
     return null;
   }
-};
-
-const getClaimByPath = (payload, path) => {
-  const normalizedPath = normalizeText(path);
-
-  if (!normalizedPath) {
-    return undefined;
-  }
-
-  return normalizedPath.split(".").reduce((current, key) => {
-    if (current && typeof current === "object" && Object.hasOwn(current, key)) {
-      return current[key];
-    }
-
-    return undefined;
-  }, payload);
 };
 
 const isLoopbackHostname = (hostname) => {
