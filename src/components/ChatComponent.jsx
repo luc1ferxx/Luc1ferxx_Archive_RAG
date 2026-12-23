@@ -650,24 +650,6 @@ const ChatComponent = (props) => {
                   {isRecording ? t("chat.listening") : t("chat.record")}
                 </button>
               ) : null}
-              <button
-                type="button"
-                onClick={() => message.info(t("chat.documentRagActive"))}
-              >
-                {t("chat.documentRag")}
-              </button>
-              <button
-                type="button"
-                onClick={() => message.info(t("chat.qualityGuardHint"))}
-              >
-                {t("chat.qualityGuard")}
-              </button>
-              <button
-                type="button"
-                onClick={() => message.info(t("chat.webLookupHint"))}
-              >
-                {t("chat.webLookup")}
-              </button>
             </div>
           ) : null}
         </div>

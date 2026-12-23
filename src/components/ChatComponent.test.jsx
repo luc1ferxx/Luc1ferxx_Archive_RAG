@@ -234,12 +234,12 @@ describe("ChatComponent", () => {
     }
   );
 
-  test("hides the inactive retrieval switch without hiding other tools", async () => {
+  test("the tools menu holds only the tools that do something", async () => {
     renderChat();
     await userEvent.click(screen.getByRole("button", { name: "chat.composerTools" }));
-    expect(screen.queryByRole("button", { name: /chat.retrieval/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "chat.voiceMode" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "chat.attachDocuments" })).toBeInTheDocument();
+    expect(
+      [...document.querySelectorAll(".archive-composer-menu button")].map((tool) => tool.textContent)
+    ).toEqual(["chat.attachDocuments", "chat.voiceMode"]);
   });
 
   test("ignores stream events from a request that has been superseded", async () => {

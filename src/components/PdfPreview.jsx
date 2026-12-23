@@ -3,7 +3,6 @@ import { Button, Input } from "antd";
 import {
   BookOutlined,
   DownloadOutlined,
-  ExpandOutlined,
   SearchOutlined,
 } from "@ant-design/icons";
 import { createTranslator } from "../archiveI18n";
@@ -95,7 +94,6 @@ const PdfPreview = ({ source, t = defaultT }) => {
   const [activeTab, setActiveTab] = useState("preview");
   const [displayPage, setDisplayPage] = useState(source?.pageNumber ?? 1);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
-  const [isExpanded, setIsExpanded] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
   const evidence = useMemo(
@@ -134,7 +132,6 @@ const PdfPreview = ({ source, t = defaultT }) => {
     setActiveTab("preview");
     setDisplayPage(source?.pageNumber ?? 1);
     setIsSearchOpen(false);
-    setIsExpanded(false);
     setSearchQuery("");
   }, [source?.docId, source?.chunkIndex, source?.pageNumber]);
 
@@ -373,7 +370,7 @@ const PdfPreview = ({ source, t = defaultT }) => {
   };
 
   return (
-    <div className={`archive-preview-wrap ${isExpanded ? "is-expanded" : ""}`}>
+    <div className="archive-preview-wrap">
       <div className="archive-preview-document-head">
         <div>
           <div className="archive-preview-file">{evidence.fileName}</div>
@@ -447,12 +444,6 @@ const PdfPreview = ({ source, t = defaultT }) => {
             {t("preview.open")}
           </Button>
         ) : null}
-        <Button
-          aria-label={t(isExpanded ? "preview.collapse" : "preview.expand")}
-          className={`archive-icon-button ${isExpanded ? "is-active" : ""}`}
-          icon={<ExpandOutlined />}
-          onClick={() => setIsExpanded((expanded) => !expanded)}
-        />
       </div>
 
       <div className="archive-preview-active-panel">{renderActiveTab()}</div>

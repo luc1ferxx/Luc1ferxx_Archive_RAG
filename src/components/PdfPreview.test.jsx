@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import { createTranslator } from "../archiveI18n";
@@ -249,6 +250,11 @@ describe("PdfPreview", () => {
       screen.queryByText("This format has no inline preview. Download the file to open it.")
     ).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Download/ })).not.toBeInTheDocument();
+    expect(
+      within(screen.getByLabelText("Preview controls"))
+        .getAllByRole("button")
+        .map((control) => control.getAttribute("aria-label"))
+    ).toEqual(["Show chunks", "Search in source", "Previous page", "Next page"]);
   });
 
   describe("a file the browser cannot show inline", () => {

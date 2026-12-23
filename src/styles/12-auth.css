@@ -21,10 +21,9 @@
   white-space: normal;
 }
 
-.archive-auth-status button,
-.archive-header-actions .archive-auth-status button {
+.archive-auth-status button {
   display: inline-flex;
-  width: auto;
+  align-items: center;
   height: 28px;
   padding: 0 12px;
   border: 1px solid #dbe4f0;
