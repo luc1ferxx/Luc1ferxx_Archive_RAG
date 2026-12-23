@@ -181,10 +181,11 @@ OPENAI_BASE_URL=http://127.0.0.1:11434/v1
 OPENAI_CHAT_MODEL=qwen2.5:7b
 OPENAI_EMBEDDING_MODEL=nomic-embed-text
 RAG_EMBEDDING_DIMENSIONS=768
+RAG_ANSWER_MAX_TOKENS=1024
 ```
 
 - 维度要显式写：不认识的 embedding 模型默认按 1536 维。pgvector 表里还没有块时按这个维度建列；已经用别的模型或维度入过库时，按[更换嵌入模型](docs/data-lifecycle.md#典型流程更换嵌入模型)的步骤建新的索引版本。
-- 应用默认不设答案的温度和输出上限；把 `RAG_ANSWER_TEMPERATURE` 设成 0 时，同时设一个 `RAG_ANSWER_MAX_TOKENS`（例如 1024），本地 7B 在温度 0 时出现过一直生成到超时。
+- 应用自己不设答案的温度和输出上限。上面的 `RAG_ANSWER_MAX_TOKENS=1024` 是给本地小模型加的：每次生成文档答案最多写 1024 个 token（`qwen2.5:7b` 在默认温度下实测 599 个答案，最长 554 个）。把 `RAG_ANSWER_TEMPERATURE` 设成 0 时一定要留着它：本地 7B 在温度 0 时出现过一直生成到超时。
 - 应用跑在 Docker 里时，`OPENAI_BASE_URL` 要写成 `http://host.docker.internal:11434/v1`（容器里的 127.0.0.1 不是本机）；Linux 上 Ollama 默认只监听 127.0.0.1，容器仍连不上，要用 `OLLAMA_HOST` 让它监听容器连得到的地址。
 
 ## 常用配置
