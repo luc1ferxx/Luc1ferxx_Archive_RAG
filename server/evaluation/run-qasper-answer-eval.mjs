@@ -97,6 +97,7 @@ import {
   readQasperAnswerReport,
 } from "./compare-qasper-answer-reports.mjs";
 import {
+  collectEvalRows,
   describeChunkingConfig,
   describeEvaluationCheckout,
   describeRetrievalConfig,
@@ -573,7 +574,7 @@ const main = async () => {
   // the run here.
   const plannerRollout = surface === "agent" ? ragConfig.getAgentPlannerRollout() : null;
   const planners = plannerRollout ? await createAgentSurfacePlanners() : null;
-  const rows = [];
+  let rows;
 
   try {
     await rag.initializeDocumentRegistry();
@@ -612,7 +613,7 @@ const main = async () => {
     const accessScope = { authenticated: false, userId: "", workspaceId: "" };
     const ragService = { chat: rag.default, getDocument: rag.getDocument, listDocuments: rag.listDocuments };
 
-    for (const [index, testCase] of cases.entries()) {
+    rows = await collectEvalRows(cases, async (testCase, index) => {
       const docId = testCase.docKeys[0];
       let answer;
 
@@ -670,11 +671,11 @@ const main = async () => {
         shouldAbstain: Boolean(testCase.shouldAbstain),
       };
 
-      rows.push(row);
       console.log(
         `${String(index + 1).padStart(3)}/${cases.length} ${row.answerType?.padEnd(11)} f1=${row.f1.toFixed(2)} abstained=${row.abstained} cited=${row.citedEvidenceHit} context=${row.contextEvidenceHit}`
       );
-    }
+      return row;
+    });
   } finally {
     await rm(tempRoot, { force: true, recursive: true });
   }

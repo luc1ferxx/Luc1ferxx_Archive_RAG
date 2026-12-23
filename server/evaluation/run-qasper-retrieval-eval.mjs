@@ -33,6 +33,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
+  collectEvalRows,
   describeChunkingConfig,
   describeEvaluationCheckout,
   describeRetrievalConfig,
@@ -361,7 +362,6 @@ const main = async () => {
     });
   }
 
-  const rows = [];
   const timing = { ingestMs: null, retrievalMs: null };
 
   try {
@@ -401,7 +401,7 @@ const main = async () => {
     timing.ingestMs = Math.round(performance.now() - ingestStartedAt);
     const retrievalStartedAt = performance.now();
 
-    for (const [index, testCase] of cases.entries()) {
+    const rows = await collectEvalRows(cases, async (testCase, index) => {
       const expected = new Set(testCase.expectedEvidence[0].pages);
       const { evidenceRequirementCount, results } = await retrieveQaCandidates({
         docIds: [testCase.docKeys[0]],
@@ -427,7 +427,11 @@ const main = async () => {
         ])
       );
 
-      rows.push({
+      if ((index + 1) % 100 === 0) {
+        console.log(`retrieved ${index + 1}/${cases.length}`);
+      }
+
+      return {
         ...contextHits,
         gateConfident: confidence.confident,
         admitted: confidence.usableResults.some((result) => expected.has(pageOf(result))),
@@ -443,12 +447,8 @@ const main = async () => {
         hitSparseRank,
         id: testCase.id,
         sparseOnlyCandidateCount,
-      });
-
-      if ((index + 1) % 100 === 0) {
-        console.log(`retrieved ${index + 1}/${cases.length}`);
-      }
-    }
+      };
+    });
 
     timing.retrievalMs = Math.round(performance.now() - retrievalStartedAt);
 

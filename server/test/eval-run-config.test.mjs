@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 
 import {
+  collectEvalRows,
   describeChunkingConfig,
   describeEvaluationCheckout,
   describePdfConfig,
@@ -220,4 +221,32 @@ test("text sizes add up characters and read missing text as empty", () => {
   assert.equal(sumTextChars(["abc", "de", ""]), 5);
   assert.equal(sumTextChars([{ text: "abc" }, { text: null }, {}], (item) => item.text), 3);
   assert.equal(sumTextChars(undefined), 0);
+});
+
+test("a question that throws keeps the rows before it, asks no further and fails the command", async (t) => {
+  const exitCode = process.exitCode;
+  t.after(() => {
+    process.exitCode = exitCode;
+  });
+  t.mock.method(console, "error", () => {});
+  const cases = ["a", "b", "c"].map((id) => ({ id }));
+  const askUntil = (failingId, asked = []) => [
+    asked,
+    collectEvalRows(cases, async ({ id }) => {
+      asked.push(id);
+      if (id === failingId) throw new Error("model server down");
+      return { id };
+    }),
+  ];
+
+  assert.deepEqual(await askUntil(null)[1], cases);
+  assert.equal(process.exitCode, exitCode);
+
+  const [asked, rows] = askUntil("b");
+  assert.deepEqual(await rows, [{ id: "a" }]);
+  assert.deepEqual(asked, ["a", "b"]);
+  assert.equal(process.exitCode, 1);
+
+  // Nothing to keep: the error itself ends the run, and no report is replaced.
+  await assert.rejects(askUntil("a")[1], /model server down/);
 });

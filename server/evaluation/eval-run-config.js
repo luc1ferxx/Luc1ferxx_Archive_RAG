@@ -194,3 +194,27 @@ export const describeRunConfigDifferences = (config = {}, otherConfig = {}) => {
 
   return differences;
 };
+
+/**
+ * Asks the cases one after another. A case that throws ends the questions, not
+ * the report: the runner writes the rows it has, if any, and exits 1. It asks
+ * no further, because a model server that is down would fail every one, each
+ * after its retries.
+ */
+export const collectEvalRows = async (cases, ask) => {
+  const rows = [];
+
+  for (const [index, testCase] of cases.entries()) {
+    try {
+      rows.push(await ask(testCase, index));
+    } catch (error) {
+      if (rows.length === 0) throw error;
+      console.error(`${testCase.id} failed; the report holds the ${rows.length} of ${cases.length} questions before it.`);
+      console.error(error);
+      process.exitCode = 1;
+      break;
+    }
+  }
+
+  return rows;
+};

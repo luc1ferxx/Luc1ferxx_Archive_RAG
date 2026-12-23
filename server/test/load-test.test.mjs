@@ -2217,7 +2217,7 @@ test("markdown report adds host CPU, the shared cap's polling rate and the repea
     ],
   });
 
-  assert.match(chat, /\| Harness sha256 \| fedcba9876543210 \(evaluation\/run-api-load-bench.mjs as run\) \|/);
+  assert.match(chat, /\| Harness sha256 \| fedcba9876543210 \(evaluation\/run-api-load-bench.mjs and demo\/fake-model.js as run\) \|/);
   assert.match(chat, /\| Access scope \| tenant load-test-user \/ load-test-workspace \(x-user-id \/ x-workspace-id; PostgreSQL statements run in tenant transactions under row-level security\) \|/);
   assert.match(chat, /\| ANALYZE after the warm-up \| no \(--no-analyze\): the fresh database has no planner statistics \|/);
   assert.match(chat, /\| PostgreSQL CPU sampled \| yes/);

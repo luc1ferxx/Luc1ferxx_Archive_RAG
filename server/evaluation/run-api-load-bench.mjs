@@ -5222,11 +5222,19 @@ export const readWorktreeState = async ({ cwd = serverDirectory } = {}) => {
 };
 
 /**
- * sha256 of this harness file as it is on disk when the run starts: which
- * harness revision wrote a report, whatever else in the worktree changed.
+ * sha256 of this harness file and of the fake model it serves, as they are on
+ * disk when the run starts: which harness revision wrote a report, whatever
+ * else in the worktree changed.
  */
-export const readHarnessSha256 = async (filePath = __filename) =>
-  createHash("sha256").update(await readFile(filePath)).digest("hex");
+export const readHarnessSha256 = async () => {
+  const hash = createHash("sha256");
+
+  for (const file of [__filename, fileURLToPath(new URL("../demo/fake-model.js", import.meta.url))]) {
+    hash.update(await readFile(file));
+  }
+
+  return hash.digest("hex");
+};
 
 const readSysctl = (name) => {
   try {
@@ -5819,7 +5827,7 @@ export const formatLoadTestMarkdown = (report) => {
           `| Changed files | ${changedFiles.slice(0, 30).join(", ")}${changedCount > 30 ? `, ... (${changedCount - 30} more in the JSON report)` : ""} |`,
         ]
       : []),
-    ...(config.harnessSha256 ? [`| Harness sha256 | ${config.harnessSha256.slice(0, 16)} (evaluation/run-api-load-bench.mjs as run) |`] : []),
+    ...(config.harnessSha256 ? [`| Harness sha256 | ${config.harnessSha256.slice(0, 16)} (evaluation/run-api-load-bench.mjs and demo/fake-model.js as run) |`] : []),
     `| Node | ${cell(config.nodeVersion)} |`,
     `| Host | ${cell(config.platform)}, ${cell(config.cpuCount)} CPUs (${cell(config.cpuModel)}${topology ? `; core tiers ${topology}` : ""}), ${cell(config.totalMemoryGb)} GB RAM |`,
     `| Storage modes | ${config.storage.join(", ")} |`,
