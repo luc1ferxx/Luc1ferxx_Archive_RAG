@@ -75,6 +75,8 @@ server.registerTool(
         q: query,
         num,
         api_key: SERPAPI_KEY,
+        // Under chat-mcp.js's own 60 s per search: a search SerpAPI never answers fails with its reason too.
+        timeout: 50_000,
       });
 
       const formattedResults = formatSearchResults(query, results, num);

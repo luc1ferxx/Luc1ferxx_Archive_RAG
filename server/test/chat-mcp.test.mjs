@@ -212,6 +212,7 @@ test("a SerpAPI error fails the search with the reason of its kind, never SerpAP
     ['{"search_metadata":{"status":"Error"}}', "SerpAPI answered with an error."],
     ["<html><body>502 Bad Gateway</body></html>", "SerpAPI answered with an error."],
     ["error:getaddrinfo ENOTFOUND serpapi.internal.example", "the request to SerpAPI failed."],
+    ["no answer", "the request to SerpAPI failed."],
   ]) {
     await assert.rejects(chatMCP(query), { message: `Error performing web search: ${reason}`, status: 409 });
   }
