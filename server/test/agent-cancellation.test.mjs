@@ -370,7 +370,7 @@ test("a bound deadline that is not reached adds no run store calls to /chat", as
   assert.equal(response.status, 200);
   assert.equal(response.body.agentRunStatus, AGENT_RUN_STATUSES.completed);
   // The same counts test/agent-run-chat-statement-count.test.mjs pins.
-  assert.deepEqual(counts, { appendEvent: 2, createWithEvent: 1, updateWithEvent: 3 });
+  assert.deepEqual(counts, { appendEvent: 2, createWithEvent: 1, releaseLease: 1, updateWithEvent: 3 });
 });
 
 const startMonolith = async (t, { env = {}, ragService } = {}) => {

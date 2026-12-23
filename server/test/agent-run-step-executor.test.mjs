@@ -386,8 +386,8 @@ test("agent run steps persist trace input, output, and failure reason", () => {
 test("a lease lost during an approved capability call fences its settlement and prevents re-dispatch", async () => {
   let time = 0;
   const agentRunStore = createInMemoryAgentRunStore({ leaseClock: () => time });
-  const first = createAgentRunService({ agentRunStore, executionLeases: true });
-  const second = createAgentRunService({ agentRunStore, executionLeases: true });
+  const first = createAgentRunService({ agentRunStore });
+  const second = createAgentRunService({ agentRunStore });
   const { gate, executionInput } = await createPendingApprovalRun(first);
   const target = { accessScope, runId: "run-approval" };
   const command = {
@@ -435,8 +435,8 @@ test("a lease lost during an approved capability call fences its settlement and 
 test("an approval interrupted after a restart marked its waiting run is handed to an operator again", async () => {
   let time = 0;
   const agentRunStore = createInMemoryAgentRunStore({ leaseClock: () => time });
-  const first = createAgentRunService({ agentRunStore, executionLeases: true });
-  const second = createAgentRunService({ agentRunStore, executionLeases: true });
+  const first = createAgentRunService({ agentRunStore });
+  const second = createAgentRunService({ agentRunStore });
   const recovery = createAgentRunRecoveryService({
     agentRunService: second, recordRecoveryTrace: () => {},
   });
@@ -2136,7 +2136,6 @@ test("a recovery mark does not fence a gate approved after its graph settled", a
   ]) {
     const agentRunService = createAgentRunService({
       agentRunStore: createInMemoryAgentRunStore(),
-      executionLeases: true,
     });
     let calls = 0;
     const executor = createAgentRunStepExecutor({

@@ -162,7 +162,9 @@ const GOLDEN_SUITE = "langgraph-runtime-parity";
 
 // The golden holds the masked outcome and every run the pass created, as the
 // native pass produced them (UPDATE_GRAPH_GOLDENS=1 rewrites it from this
-// pass; see the helper's rules).
+// pass; see the helper's rules). The startup resume's claim alone gained
+// `leaseEpoch` (2026-12-22): the run service takes its leases from the store,
+// so the evaluation's recovery claims under one, as production does.
 const assertPassMatchesGolden = (caseName, pass) => {
   assert.ok(pass.runs.length > 0, "the cases created no run to compare");
   assertMatchesGraphGolden(GOLDEN_SUITE, caseName, {

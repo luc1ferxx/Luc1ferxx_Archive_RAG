@@ -55,7 +55,7 @@ const fixture = async (prompt = question) => {
   const source = createSource(accessScope);
   const { ragService } = source;
   const store = createInMemoryAgentRunStore();
-  const agentRunService = createAgentRunService({ agentRunStore: store, executionLeases: true });
+  const agentRunService = createAgentRunService({ agentRunStore: store });
   const tasks = createInMemoryActionTaskService();
   const writes = [];
   const sink = {

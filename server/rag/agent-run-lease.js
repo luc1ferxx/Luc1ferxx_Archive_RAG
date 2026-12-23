@@ -111,7 +111,7 @@ export const createAgentRunLeaseScope = ({ store, ttlMs = RUN_LEASE_TTL_MS }) =>
   };
 };
 
-// Injected services and isolated CAS tests can still run without a lease
-// manager. Both built-in stores enforce outstanding tokens on every write.
+// An injected service, or one over a store without leases, runs the work
+// directly. Both built-in stores enforce outstanding tokens on every write.
 export const withAgentRunLease = (service, options, work) =>
   service?.withRunLease ? service.withRunLease(options, work) : work();

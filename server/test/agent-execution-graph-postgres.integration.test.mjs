@@ -348,7 +348,6 @@ const runRecoveryWorker = async () => {
   try {
     const service = modules.createAgentRunService({
       agentRunStore: modules.createPostgresAgentRunStore(),
-      executionLeases: true,
     });
     const registry = modules.createSkillRegistry(createSkills(modules, tableName, runId));
     // Startup recovery scans every tenant. Other integration suites share this
@@ -441,8 +440,8 @@ if (workerMode === "1") {
     const target = { accessScope, runId };
     const firstStore = modules.createPostgresAgentRunStore();
     const otherStore = modules.createPostgresAgentRunStore();
-    const first = modules.createAgentRunService({ agentRunStore: firstStore, executionLeases: true });
-    const second = modules.createAgentRunService({ agentRunStore: otherStore, executionLeases: true });
+    const first = modules.createAgentRunService({ agentRunStore: firstStore });
+    const second = modules.createAgentRunService({ agentRunStore: otherStore });
     const fenced = { code: "AGENT_RUN_LEASE_LOST", status: 409 };
     // Force the database deadline into the past. No wall-clock sleep,
     // no different host clock and no change to the business revision.
@@ -610,7 +609,7 @@ if (workerMode === "1") {
         // Simulate a first restart that claimed the graph and died before
         // starting the next node. Expire its row without waiting for a timer.
         const prior = modules.createAgentRunService({
-          agentRunStore: modules.createPostgresAgentRunStore(), executionLeases: true,
+          agentRunStore: modules.createPostgresAgentRunStore(),
         });
         await assert.rejects(prior.withRunLease({ accessScope, runId }, async () => {
           const claim = await prior.claimExecutionGraphResume({

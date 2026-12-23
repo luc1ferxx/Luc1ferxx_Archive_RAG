@@ -381,13 +381,11 @@ test("startup explains an interrupted run and never picks a step to replay", () 
 
 const createGraphRecoveryFixture = async ({
   agentRunStore = createInMemoryAgentRunStore(),
-  executionLeases = false,
   outerStepIds = ["custom_skills"],
 } = {}) => {
   const accessScope = { userId: "alice", workspaceId: "workspace-a" };
   const agentRunService = createAgentRunService({
     agentRunStore,
-    executionLeases,
   });
   const runId = `graph-${outerStepIds.join("-")}`;
   const goal = "Compare these documents.";
@@ -757,7 +755,8 @@ test("manual startup recovery cannot overwrite a graph owned by a resumed worker
 });
 
 test("a graph resume claim racing a manual recovery CAS wins without a manual marker", async () => {
-  const baseStore = createInMemoryAgentRunStore();
+  let time = 0;
+  const baseStore = createInMemoryAgentRunStore({ leaseClock: () => time });
   const atManualCommit = deferred();
   const releaseManualCommit = deferred();
   const agentRunStore = {
@@ -780,11 +779,15 @@ test("a graph resume claim racing a manual recovery CAS wins without a manual ma
   await atManualCommit.promise;
 
   try {
-    const claim = await fixture.agentRunService.claimExecutionGraphResume({
-      accessScope: fixture.accessScope,
-      checkpointDigest: fixture.checkpoint.digest,
-      runId: fixture.runId,
-    });
+    // The first worker stalls past its lease, so another one gets the run.
+    time += 31_000;
+    const target = { accessScope: fixture.accessScope, runId: fixture.runId };
+    const claim = await fixture.agentRunService.withRunLease(target, () =>
+      fixture.agentRunService.claimExecutionGraphResume({
+        ...target,
+        checkpointDigest: fixture.checkpoint.digest,
+      })
+    );
     assert.equal(claim.claimed, true);
   } finally {
     releaseManualCommit.resolve();
@@ -883,7 +886,7 @@ for (const inFlight of [false, true]) {
     let time = 0;
     const agentRunStore = createInMemoryAgentRunStore({ leaseClock: () => time });
     const { agentRunService, accessScope, runId } = await createGraphRecoveryFixture({
-      agentRunStore, executionLeases: true,
+      agentRunStore,
     });
     const target = { accessScope, runId };
     const entered = deferred();
@@ -915,7 +918,7 @@ for (const inFlight of [false, true]) {
     const old = oldRecovery.recoverOnStartup({ mode: "auto" });
     await entered.promise;
     time += 31_000;
-    const successor = createAgentRunService({ agentRunStore, executionLeases: true });
+    const successor = createAgentRunService({ agentRunStore });
     let resumes = 0;
     const recovery = createAgentRunRecoveryService({
       agentRunService: successor,

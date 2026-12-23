@@ -16,7 +16,7 @@ const deferred = () => Promise.withResolvers();
 const fixture = (leaseTtlMs) => {
   let time = 0;
   const store = createInMemoryAgentRunStore({ leaseClock: () => time });
-  const create = () => createAgentRunService({ agentRunStore: store, executionLeases: true, leaseTtlMs });
+  const create = () => createAgentRunService({ agentRunStore: store, leaseTtlMs });
   const first = create();
   const second = create();
   const recovery = createAgentRunRecoveryService({

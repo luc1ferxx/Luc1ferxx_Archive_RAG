@@ -1541,10 +1541,9 @@ const readRunFromCursor = ({ accessScope, runCursor, runId } = {}) =>
 
 export const createAgentRunService = ({
   agentRunStore = createInMemoryAgentRunStore(),
-  executionLeases = false,
   leaseTtlMs,
 } = {}) => {
-  const leases = executionLeases
+  const leases = typeof agentRunStore.acquireLease === "function"
     ? createAgentRunLeaseScope({ store: agentRunStore, ttlMs: leaseTtlMs })
     : null;
   // Decide a mutation against one stored run snapshot. Returns null when the
