@@ -4072,7 +4072,7 @@ npm run eval:ragas -- --input evaluation/results/latest.json
 
 ## CI quality gate
 
-GitHub Actions 的 `Quality Gate` workflow 会在 PR 和 `main` push 时执行三个并行的 job：`frontend-checks`（前端测试和构建）、`server-tests` 和 `quality-gate`。`server-tests`（`timeout-minutes: 20`，带 pgvector 服务）只跑一遍后端测试：`cd server && npm run coverage:gate`。它和 `npm test` 发现的是同一组文件（`server/test/*.test.mjs`，排除 `run.test.mjs`），任何测试失败都会让门禁失败，所以 workflow 契约测试仍然会跑；`ci-workflow.test.mjs` 钉住了这一点。gate 会把测试的 stdout 缓冲到结束才输出，所以 CI 日志里要等全部测试跑完才看得到测试输出。`quality-gate` job 依次执行：
+GitHub Actions 的 `Quality Gate` workflow 会在 PR 和 `main` push 时执行四个并行的 job：`frontend-checks`（前端测试和构建）、`server-tests`、`container-build`（解析各个 Compose 文件，构建应用镜像，不启动也不推送）和 `quality-gate`。`server-tests`（`timeout-minutes: 20`，带 pgvector 和 Redis 服务）只跑一遍后端测试：`cd server && npm run coverage:gate`。它和 `npm test` 发现的是同一组文件（`server/test/*.test.mjs`，排除 `run.test.mjs`），任何测试失败都会让门禁失败，所以 workflow 契约测试仍然会跑；`ci-workflow.test.mjs` 钉住了这一点。gate 会把测试的 stdout 缓冲到结束才输出，所以 CI 日志里要等全部测试跑完才看得到测试输出。`quality-gate` job 依次执行：
 
 1. 用 near-duplicate corpus 和 deterministic provider 生成独立 `latest-quality.*`
 2. `npm run eval:trajectory`

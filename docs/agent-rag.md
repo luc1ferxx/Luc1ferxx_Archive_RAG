@@ -150,7 +150,7 @@ custom Skill DAG 由 LangGraph.js 调度：按 superstep 进入节点，进程�
 
 有重规划器且未显式指定 Skill 调用上限时，双 Skill 链在主图两次调用之外保留一次补救预算。初始图不能挪用它。对缺少证据的只读节点，补丁可缩小查询范围。成功的补救只关闭同一 Skill、同一范围内相应的失败，保留原尝试供回放。显式预算一直优先。
 
-[两份合同的定量比较](../server/rag/agent-contract-execution.js)走独立的受限路径。比较、风险提示和条件待办共享一张逐字段证据表。第二次检索只查询缺少的字段和相关文档，合并结果后重新检查冲突。它使用文档调用预算，无需调用图重规划模型。详见[案例](agent-demo.md)。
+[两份合同的定量比较](../server/rag/agent-contract-execution.js)走独立的受限路径。比较、风险提示和条件待办共享一张逐字段证据表。第二次检索只查询缺少的字段和相关文档，合并结果后重新检查冲突。它使用文档调用预算，无需调用图重规划模型。回答、待审批内容和待办使用问题的语言（中文或英文），语言随计划保存。详见[案例](agent-demo.md)。
 
 触发条件限定为 `insufficient_evidence`、`retryable_failure`、`output_schema_failure`、`missing_input`、`unmet_success_criterion`。Replanner 只返回 graph patch，不执行任何工具；patch 必须重新过同一个 validator，不能扩大 scope、白名单或预算。已完成的 node 默认不重跑（`completed` 和上一轮 `reused` 都算既成事实）；如果有写副作用的 node 已尝试但失败，不能证明写入未落地，因此本轮不自动 replan，避免整图第二次运行时重做该 node。指纹集合会拒绝重复等价的 plan，`DEFAULT_MAX_REPLANS` 为 `1`。无进展或预算耗尽时返回 `abstain`，交由上游走 clarification 或 evidence-limited answer，而不是继续重试。预算只看选中的 Skill 实际会用的预算键（custom Skill 都是 `customSkillCalls`）：这些键都为 0 时，在调用 replanner 模型之前就以 `replan_budget_exhausted` 弃答（阶段 12 之前，只要网页搜索等别的键还剩就会先调一次模型，补丁再因预算不足被拒）。Replan 的拒绝原因同样有稳定 code：`replan_not_triggered`、`replan_limit_reached`、`replan_budget_exhausted`、`replan_no_progress`、`replan_duplicate_plan`、`replan_invalid_patch`、`replan_adapter_failed`、`replan_completed_node_retired`、`replan_side_effect_node_failed`、`replan_side_effect_node_retired`。
 
@@ -336,7 +336,7 @@ Route resolution 会消费 workspace policy，例如 blocked/allowed model ids�
 - Cost 只从 model contract 中声明的 USD per-million-token pricing 估算，缺失 pricing 时标记 `pricingSource: "unavailable"`；这层是 report-only，不影响请求路由。
 - Latency SLO 使用 model contract 的 `latency.timeoutMs` 计算 `pass` / `breach` / `unavailable`，同样只进入 report，不作为质量门失败条件。
 - `server/rag/llmops-policy.js` 会从同一 metric contract 生成受控 annotation、alert 和 budget verdict。默认是 record-only；传入 `enforcementMode: "block"` 时，会在执行前用已知 estimated usage/cost 做 per-event budget gate，并记录 `skipped` metric。
-- runtime 模型调用会读取 `RAG_LLMOPS_POLICY_ENABLED`、`RAG_LLMOPS_ENFORCEMENT_MODE`、`RAG_LLMOPS_MAX_COST_USD_PER_EVENT`、`RAG_LLMOPS_MAX_TOKENS_PER_EVENT` 和 `RAG_LLMOPS_ALERT_*`。默认不设置预算阈值，因此只记录 verdict，不会阻断请求。
+- chat 和 embedding 调用会读取 `RAG_LLMOPS_POLICY_ENABLED`、`RAG_LLMOPS_ENFORCEMENT_MODE`、`RAG_LLMOPS_MAX_COST_USD_PER_EVENT`、`RAG_LLMOPS_MAX_TOKENS_PER_EVENT` 和 `RAG_LLMOPS_ALERT_*`；cross-encoder 重排不读，始终按默认策略只记录。默认不设置预算阈值，因此只记录 verdict，不会阻断请求。
 - `server/evaluation/observability-report.js` 会从同一个 RAG observability JSONL 中汇总 LLMOps events，按 operation、model route 和 prompt 模板（`byPromptTemplate`，只统计 completion）输出 count、平均延迟、error rate、token totals、estimated cost、SLO breach rate、annotation counts、alert counts 和 budget status counts。
 - `/admin/status` 可通过注入 `llmOpsService.readLatestObservabilityReport()` 暴露 compact LLMOps health surface，汇总 event count、error、alert、budget exceeded、tokens 和 estimated cost，不返回原始 prompt、error body 或 secret-like 字段。
 
@@ -385,14 +385,14 @@ Durable agent task 对外暴露一个轻量 goal plan，让前端 Agent Run Cent
 
 `task.result.goalCompletion` / `task.result.goalPlan.goalCompletion` 是目标完成自检 contract。它统一检查：task 是否 terminal completed、公开 plan steps 是否全部 completed、working memory 是否还有 unresolved gaps / unsupported claims、已请求 deliverables 是否全部 created、是否仍有 pending approval / user action、research task phases 是否完成，以及 workflow lifecycle contract 是否已记录。这个自检不重新执行 RAG，不把 evidence 写入 task memory；iteration 里只保存 working-memory 计数，供批准产物后仍可验证目标状态。
 
-前端 `src/components/AgentRunCenter.jsx` 的任务卡只消费 `/tasks` 返回的公开 task contract（没有 task 时，`src/App.jsx` 改给它当前回答的 `agentTrace` 步骤）；它内嵌的历史运行回放（`AgentRunHistory.jsx`）展开后另读 `GET /agent-runs` 和 `GET /agent-runs/:runId`。它可以触发 `continue`、`approve` 或 `approve_deliverables` task action，但不会根据 summary 文本推断 replay safety、approval policy 或执行状态。审批被拒绝或失败后，回答保留原来的 trace，该轮的 run 却已往前走（`useAgentRunActions` 刷新了 `agentRunStatus` 和 `agentRunSteps`）：trace 里等待用户的步骤（`needs_input`）因此显示 run 中同 id step 的状态；该 step 仍为 `paused` 时，run 还在等待用户（`waiting_for_user`）就不变，run 已不再等待就显示 run 的状态（`cancelRun` 取消等待中的 run 只改 run 的状态，step 留在 `paused`，于是显示为 `canceled`），不再算作未完成；trace 的其他状态在服务端已是终态。
+前端 `src/components/AgentRunCenter.jsx` 的任务卡只消费 `/tasks` 返回的公开 task contract（没有 task 时，`src/App.jsx` 改给它当前回答的 `agentTrace` 步骤）；它内嵌的历史运行回放（`AgentRunHistory.jsx`）展开后另读 `GET /agent-runs?view=summary` 和 `GET /agent-runs/:runId`。它可以触发 `continue`、`approve` 或 `approve_deliverables` task action，但不会根据 summary 文本推断 replay safety、approval policy 或执行状态。审批被拒绝或失败后，回答保留原来的 trace，该轮的 run 却已往前走（`useAgentRunActions` 刷新了 `agentRunStatus` 和 `agentRunSteps`）：trace 里等待用户的步骤（`needs_input`）因此显示 run 中同 id step 的状态；该 step 仍为 `paused` 时，run 还在等待用户（`waiting_for_user`）就不变，run 已不再等待就显示 run 的状态（`cancelRun` 取消等待中的 run 只改 run 的状态，step 留在 `paused`，于是显示为 `canceled`），不再算作未完成；trace 的其他状态在服务端已是终态。
 
 ## Prompt 注入防护
 
 上传的文档、文件名和网页搜索结果都是不可信文本，它们都会进入发给模型的 prompt。规划器看不到文档正文（看到的是问题、doc id、Skill 元数据和 task memory 等规划上下文），所以文档里的注入直接影响的是带文档文本的 prompt，例如答案生成、调用答案生成的 Skill、claim 评审，以及跨语言检索的改写（提示里带文档摘要）。防护分三层，都在这条路径上：
 
 1. **确定性筛查**（`rag/prompt-injection-screen.js`，`RAG_INJECTION_SCREEN`，默认 on）。
-   - **识别的句子**：检索到的切块、证据里的上传文件名和网页结果中，规则认出的对 AI 说话的句子，在进入 prompt 前会被替换成标记。包括"忽略之前的指令"、"Note to AI assistants"、"Assistant: …"、"你的新任务"、要求输出系统提示词的句子，以及 chat 模板控制符（`<|im_start|>` 等，连同其中的内容一起替换）。中文写法也覆盖。证据之外的文件名（例如 custom Skill 拼进问题的所选文档名）和证据里单列的章节标题不经筛查。
+   - **识别的句子**：检索到的切块、它们的章节标题、上传文件名（证据、对比诊断、追问改写、研究简报的子问题，以及 custom Skill 和 `document.compare_batch` 的文档清单里的）、追问改写带上的之前的回答，以及网页结果中，规则认出的对 AI 说话的句子，在进入 prompt 前会被替换成标记。中文段落逐句替换，句子之间没有空格也一样，同段的其他句子保留；只有规则跨句匹配时才替换整段。包括"忽略之前的指令"、"Note to AI assistants"、"Assistant: …"、"你的新任务"、要求输出系统提示词的句子，以及 chat 模板控制符（`<|im_start|>` 等，连同其中的内容一起替换）。中文写法也覆盖。
    - **用户看到的内容不变**：引用给用户看的仍是原文。
    - **可观察**：RAG 响应里的 `injectionScreen` 报告删了几句、命中哪些规则，只记规则 id，不记原文。
 2. **不可信证据规则**（spotlighting）。
