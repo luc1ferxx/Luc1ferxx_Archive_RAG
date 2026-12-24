@@ -9,6 +9,7 @@ import {
   NEGATIVE_POLARITY_PATTERN,
   NUMBER_PATTERN,
   NUMERIC_CONSTRAINT_PATTERNS,
+  PROTECTED_PERIOD,
   REPORTIVE_STATED_WRAPPER_PATTERN,
   SOURCE_LABEL_PATTERN,
   SOURCE_LABEL_CAPTURE_PATTERN,
@@ -280,6 +281,16 @@ const normalizeChineseNumberWords = (value = "") =>
       return Number.isFinite(parsed) ? String(parsed) : match;
     }
   );
+
+// Around every cut into sentences, of a claim and of the evidence alike: the
+// period of "No. 12" or "U.S." ends no sentence.
+export const protectDottedAbbreviations = (value = "") =>
+  String(value ?? "").replace(DOTTED_ABBREVIATION_PATTERN, (match) =>
+    match.replaceAll(".", PROTECTED_PERIOD)
+  );
+
+export const restoreProtectedPeriods = (value = "") =>
+  String(value ?? "").replaceAll(PROTECTED_PERIOD, ".");
 
 export const normalizeDottedAbbreviationsForTokens = (value = "") =>
   String(value ?? "").replace(DOTTED_ABBREVIATION_PATTERN, (match) =>

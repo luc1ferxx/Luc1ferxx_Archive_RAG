@@ -2587,7 +2587,7 @@ test("comparison analysis keeps restricted employee scope distinct", () => {
   });
   const pair = analysis.pairwiseAnalysis[0];
 
-  assert.equal(pair.leftEntailedByRight, true);
+  assert.equal(pair.leftEntailedByRight, false);
   assert.equal(pair.rightEntailedByLeft, false);
   assert.equal(pair.semanticEvidenceMatch, false);
   assert.equal(pair.equivalenceMethod, "none");

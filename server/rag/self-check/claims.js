@@ -11,7 +11,6 @@ import {
   MONTH_PATTERN,
   PROTECTED_PERIOD,
   SOURCE_AFTER_PUNCTUATION_PATTERN,
-  DOTTED_ABBREVIATION_PATTERN,
 } from "./patterns.js";
 import {
   extractFactTerms,
@@ -20,6 +19,8 @@ import {
   normalizeGroupedSourceLabels,
   normalizeNumericSyntax,
   normalizeStructuralClaimLabel,
+  protectDottedAbbreviations,
+  restoreProtectedPeriods,
   stripClaimLeadLabel,
   stripSourceLabels,
   uniqueValues,
@@ -107,14 +108,6 @@ export const moveTrailingSourceLabelsBeforePunctuation = (value = "") =>
     SOURCE_AFTER_PUNCTUATION_PATTERN,
     (_match, punctuation, labels) => `${labels.trim()}${punctuation} `
   );
-
-export const protectDottedAbbreviations = (value = "") =>
-  String(value ?? "").replace(DOTTED_ABBREVIATION_PATTERN, (match) =>
-    match.replaceAll(".", PROTECTED_PERIOD)
-  );
-
-export const restoreProtectedPeriods = (value = "") =>
-  String(value ?? "").replaceAll(PROTECTED_PERIOD, ".");
 
 // RAG_CLAIM_SOURCE_INHERITANCE: within one line, a sentence without a source
 // label takes the labels of the next labelled sentence, else of the previous
@@ -204,6 +197,7 @@ export const splitAnswerStructure = (
     }
 
     if (isStructuralClaimLabel(line)) {
+      rawNodes.push({ type: "label", text: line.trim() });
       continue;
     }
 
@@ -225,6 +219,7 @@ export const splitAnswerStructure = (
         const rawNode = {
           type: "raw_claim",
           rawText: restoreProtectedPeriods(coordinatedClaim).trim(),
+          wholeSentence: restoreProtectedPeriods(rawClaim).trim(),
           section: currentSection,
           sectionId: currentSectionId,
           sectionLabel: currentSectionLabel,
@@ -251,7 +246,7 @@ export const splitAnswerStructure = (
   const nodes = [];
 
   for (const node of rawNodes) {
-    if (node.type === "heading") {
+    if (node.type !== "raw_claim") {
       nodes.push(node);
       continue;
     }
@@ -269,6 +264,10 @@ export const splitAnswerStructure = (
       sectionLabel: node.sectionLabel,
       sourceRanks: node.sourceRanks,
       ...(node.sourceRanksInherited ? { sourceRanksInherited: true } : {}),
+      // The sentence that was cut at "and" into this claim and others.
+      ...(node.wholeSentence !== node.rawText
+        ? { wholeSentence: stripSourceLabels(node.wholeSentence).trim() }
+        : {}),
     };
     // Skip formatting fragments, not words removed by the retrieval stop
     // list. Otherwise "It is not." survives verbatim beside a supported fact.

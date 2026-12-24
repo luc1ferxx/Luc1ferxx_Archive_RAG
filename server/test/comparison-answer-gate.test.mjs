@@ -9,6 +9,7 @@ import {
   prepareComparisonSourceBundle,
   writeComparisonAnswer,
 } from "../rag/answer-writer.js";
+import { buildComparisonAnalysisSummary } from "../rag/comparison-analysis-summary.js";
 import { analyzeComparison } from "../rag/comparison-engine.js";
 import { alignComparisonEvidence } from "../rag/evidence-aligner.js";
 import { evaluateClaimSupport } from "../rag/agent-self-check.js";
@@ -248,33 +249,30 @@ const SOFT_WRAPPED_CONFLICT = [
 test("comparison fallback quotes whole sentences from a soft-wrapped PDF paragraph", async () => {
   const comparison = buildComparison(SOFT_WRAPPED_CONFLICT);
   const response = await writeWithModelAnswer(comparison, "Summary:\n- Not structured.");
-  const bulletLines = response.text
-    .split("\n")
-    .filter((line) => line.startsWith("- "));
+  const quote = (docId, days) =>
+    `Employees may work remotely ${days} days per week with written approval from their direct manager. [Source ${docId === "alpha" ? 1 : 2}]`;
 
   assert.equal(response.trace?.modelRejectReason.code, "no_differences_section");
+  // Every quoted sentence is whole, and the heading keeps its own line.
+  assert.equal(
+    response.text,
+    [
+      "Summary:",
+      "- The cited evidence is worded the same except for the passages below, which may change its meaning. [Source 1] [Source 2]",
+      "Per document:",
+      "handbook-alpha.pdf:",
+      "- Remote Work Policy [Source 1]",
+      `- ${quote("alpha", 2)}`,
+      "handbook-gamma.pdf:",
+      "- Remote Work Policy [Source 2]",
+      `- ${quote("gamma", 3)}`,
+      "Differences:",
+      `- handbook-alpha states ${quote("alpha", 2)}`,
+      `- handbook-gamma states ${quote("gamma", 3)}`,
+      "Gaps or uncertainty:",
+    ].join("\n")
+  );
   assert.equal(response.trace?.modelRejectReason.fallback, "grounded_template");
-  assert.ok(
-    bulletLines.some((line) =>
-      line.includes(
-        "Employees may work remotely 2 days per week with written approval from their direct manager."
-      )
-    )
-  );
-  assert.ok(
-    bulletLines.some((line) =>
-      line.includes(
-        "Employees may work remotely 3 days per week with written approval from their direct manager."
-      )
-    )
-  );
-
-  for (const line of bulletLines) {
-    // Every quoted sentence is whole: no line ends mid-sentence before its
-    // source label, and no wrapped continuation or bare heading is quoted.
-    assert.match(line, /[.!?] \[Source \d+\]$/, line);
-    assert.doesNotMatch(line, /states (?:with written|direct manager|Remote Work Policy|Eligibility)/, line);
-  }
 
   // The rebuilt answer passes the same claim check the gate applies.
   const claimSupport = evaluateClaimSupport({
@@ -283,7 +281,7 @@ test("comparison fallback quotes whole sentences from a soft-wrapped PDF paragra
       citations: comparison.bundle.citations,
       retrievedContexts: comparison.bundle.retrievedContexts,
     }),
-    comparisonAnalysisSummary: comparison.analysis,
+    comparisonAnalysisSummary: buildComparisonAnalysisSummary(comparison.analysis),
   });
 
   assert.equal(claimSupport.unsupportedClaimCount, 0);
@@ -301,7 +299,9 @@ test("comparison fallback quotes one sentence of a Chinese paragraph, not all of
   );
 
   assert.equal(response.trace?.modelRejectReason.fallback, "grounded_template");
-  assert.deepEqual([...new Set(response.text.match(/^- .*$/gm))], [
+  assert.deepEqual(response.text.match(/^- .*$/gm).slice(1), [
+    "- 员工经经理批准每周可以远程工作 2 天。 [Source 1]",
+    "- 员工经经理批准每周可以远程工作 3 天。 [Source 2]",
     "- handbook-alpha states 员工经经理批准每周可以远程工作 2 天。 [Source 1]",
     "- handbook-gamma states 员工经经理批准每周可以远程工作 3 天。 [Source 2]",
   ]);
@@ -357,6 +357,7 @@ test("comparison fallback keeps a Title Case evidence line that states a number"
 // joinWrappedLines joins any line that starts in lowercase onto a previous line
 // without final punctuation, a heading included. The fallback must not glue a
 // heading onto the sentence under it, nor drop that sentence with the heading.
+// The heading is quoted as a line of its own: it says what the sentence is about.
 for (const heading of ["Notice Period", "## Notice Period"]) {
   test(`comparison fallback keeps the ${JSON.stringify(heading)} heading off the sentence under it`, async () => {
     const response = await writeWithModelAnswer(
@@ -385,6 +386,9 @@ for (const heading of ["Notice Period", "## Notice Period"]) {
       response.text,
       /vendor-gamma states the supplier must give 60 days written notice\. \[Source \d+\]/
     );
-    assert.doesNotMatch(response.text, /Notice Period/);
+    assert.deepEqual(response.text.match(/^.*Notice Period.*$/gm), [
+      "- Notice Period [Source 1]",
+      "- Notice Period [Source 2]",
+    ]);
   });
 }

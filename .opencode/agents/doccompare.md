@@ -10,7 +10,8 @@ The archive handles retrieval. When you pass two or more `docIds` to
 `archive_ask` and word the question as a comparison (for example "compare",
 "difference" or "versus"), it switches to comparison mode: it retrieves per-document (so one
 highly-similar document cannot monopolise the evidence), aligns the evidence
-across documents, guards against near-duplicate text, and returns a structured
+across documents, reports no difference only when the retrieved text is the same,
+quotes the passages that versions of one text word differently, and returns a structured
 difference summary alongside the citations.
 
 ## Tools

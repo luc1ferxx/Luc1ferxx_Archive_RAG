@@ -23,6 +23,8 @@ import {
   normalizeEvidenceText,
   normalizeSearchTextInContext,
   normalizeStructuralClaimLabel,
+  protectDottedAbbreviations,
+  restoreProtectedPeriods,
   uniqueValues,
 } from "./text.js";
 
@@ -336,9 +338,9 @@ const splitSupportSentences = (text = "") =>
     "splitSupportSentences",
     text,
     () =>
-      text
+      protectDottedAbbreviations(text)
         .split(SUPPORT_SENTENCE_SPLIT_PATTERN)
-        .map((sentence) => sentence.trim())
+        .map((sentence) => restoreProtectedPeriods(sentence).trim())
         .filter(Boolean),
     copyArray
   );

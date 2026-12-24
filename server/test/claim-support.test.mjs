@@ -5490,6 +5490,49 @@ test("claim check symmetry: a sentence quoted in part is checked against the who
   assert.equal(reworded.unsupportedClaimCount, 1);
 });
 
+test("claim check symmetry: a sentence copied whole holds in every part it is cut into", () => {
+  const sentence =
+    "The supplier is liable, but only for damage that it caused itself, and it is not liable for loss of profit.";
+  const supported = checkQuotedSentence(`${sentence} [Source 1]`, sentence);
+
+  assert.equal(supported.claims.length, 2);
+  assert.equal(supported.unsupportedClaimCount, 0, JSON.stringify(supported.claims));
+  // Cut at a semicolon, on both sides.
+  const listed = `The fee covers support; ${sentence.replace(".", "; and")}`;
+
+  assert.equal(
+    checkQuotedSentence(`${sentence.slice(0, -1)} [Source 1];`, listed).unsupportedClaimCount,
+    0
+  );
+
+  for (const other of [
+    sentence.replace("it caused itself", "the buyer caused"),
+    "The supplier is liable for loss of profit.",
+    "The supplier is liable, but only for damage that it caused itself.",
+  ]) {
+    assert.ok(checkQuotedSentence(`${other} [Source 1]`, sentence).unsupportedClaimCount > 0, other);
+  }
+
+  // Copied, but not from the source it names.
+  const citations = [
+    ...quotedSentenceCitation(sentence),
+    { docId: "doc-2", fileName: "other.pdf", excerpt: "The supplier delivers the goods within 10 days." },
+  ];
+
+  assert.ok(evaluateClaimSupport({ answerText: `${sentence} [Source 2]`, citations }).unsupportedClaimCount > 0);
+});
+
+test("claim check symmetry: the period of an abbreviation ends no sentence of the evidence", () => {
+  const sentence = "The goods are listed in Annex No. 1 and the prices in Annex No. 2.";
+  const supported = checkQuotedSentence(`${sentence} [Source 1]`, sentence);
+
+  assert.equal(supported.unsupportedClaimCount, 0, JSON.stringify(supported.claims));
+
+  const exchanged = "The goods are listed in Annex No. 2 and the prices in Annex No. 1.";
+
+  assert.equal(checkQuotedSentence(`${exchanged} [Source 1]`, sentence).unsupportedClaimCount, 1);
+});
+
 // Chinese prose puts no space after 。！？. A split that waited for whitespace
 // read a multi-sentence Chinese answer as one claim and a multi-sentence chunk
 // as one bag of characters: a right sentence failed on its neighbour's number,

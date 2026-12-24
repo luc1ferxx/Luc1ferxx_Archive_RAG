@@ -143,6 +143,7 @@ const computeClaimSupport = ({
       sectionLabel,
       sourceRanks,
       sourceRanksInherited,
+      wholeSentence,
     } = claim;
     const missingSourceRanks = sourceRanks.filter(
       (rank) => !citationByRank.has(rank)
@@ -175,6 +176,7 @@ const computeClaimSupport = ({
       );
     const defaultSupport = evaluateClaimAgainstCitations({
       claimText,
+      wholeSentence,
       citations: scopedCitations,
       documentLabelCitations: citations,
     });
@@ -238,6 +240,7 @@ const computeClaimSupport = ({
 
       return evaluateClaimAgainstCitations({
         claimText,
+        wholeSentence,
         citations: [citation],
         documentLabelCitations: citations,
       }).supported;

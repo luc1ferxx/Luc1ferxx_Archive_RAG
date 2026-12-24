@@ -471,7 +471,7 @@ pgvector 稀疏检索最多使用查询里前 64 个不同的词。
 | `RAG_QUERY_DECOMPOSITION_MAX_REQUIREMENTS` | `4` | 单次最多拆分需求数。 |
 | `RAG_MIN_RELEVANCE_SCORE` | `0.32` | 置信度门控最低相关分。 |
 | `RAG_MIN_QUERY_TERM_COVERAGE` | `0.51` | Query term coverage 门槛。 |
-| `RAG_NEAR_DUPLICATE_GUARD_ENABLED` | `true` | 近重复且无冲突时避免编造差异。 |
+| `RAG_NEAR_DUPLICATE_GUARD_ENABLED` | `true` | 检索到的原文文字相同时不调模型，直接回答没有实质差异；并在对比 prompt 里列出近重复和冲突信号，避免编造差异。 |
 | `RAG_SEMANTIC_CACHE` | `off` | 进程内的语义答案缓存（实验性）。`on`、`true`、`1`、`yes`、`memory`（不区分大小写）开启，其他值都是关。查找在路由和查询向量之后、检索之前：同一租户、同一文档集和文档版本、同一索引版本、同一提示词和模型等组成的键内，查询向量余弦达到阈值且通过词法守卫（`rag/semantic-cache-guard.js`）时，直接返回已存的答案，跳过检索、QA 门控和答案模型；弃答不缓存，没有 accessScope 的调用不走缓存。评测报告记录它，`quality:current` 和 `release:gate` 遇到开着缓存的报告以 `semantic_cache_enabled` 判失败。本地 qwen2.5:7b + nomic-embed-text 上，守卫 v2 在类内对照 0/30、留出 confirm 集 0/59 误命中（单侧 95% 上界 9.5%、5.0%），不能写成"已证明安全"。见 [retrieval-tuning.md](retrieval-tuning.md#语义答案缓存)。 |
 | `RAG_SEMANTIC_CACHE_THRESHOLD` | `0.97` | 命中所需的查询向量余弦下限，取值 (0, 1]，其他值按默认。只靠向量不够，命中还要通过词法守卫。 |
 | `RAG_SEMANTIC_CACHE_MAX_ENTRIES` | `500` | 条目数上限，超出按 LRU 淘汰；`0` 或非法值按默认。 |

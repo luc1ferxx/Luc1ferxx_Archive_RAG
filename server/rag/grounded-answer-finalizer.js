@@ -126,9 +126,19 @@ const buildFinalizedText = ({ claimSupport, citations, nodes = [] }) => {
   }
 
   const finalizedLines = [];
+  // The name of the document the next claims are about, for as long as none of
+  // them is kept.
+  let label = null;
 
   for (const node of nodes) {
+    if (node.type === "label") {
+      label = node.text;
+      continue;
+    }
+
     if (node.type === "heading") {
+      label = null;
+
       if (
         node.section !== "differences" ||
         supportedDifferenceSectionIds.has(node.sectionId)
@@ -148,7 +158,8 @@ const buildFinalizedText = ({ claimSupport, citations, nodes = [] }) => {
     const formattedClaim = formatSupportedClaim({ claim, citations });
 
     if (formattedClaim) {
-      finalizedLines.push(formattedClaim);
+      finalizedLines.push(...(label ? [label] : []), formattedClaim);
+      label = null;
     }
   }
 
@@ -186,9 +197,8 @@ export const finalizeGroundedAnswer = ({
 
   if (!claimSupport.checked) {
     const containsOnlyHeadings =
-      structure.nodes.length > 0 &&
       structure.claims.length === 0 &&
-      structure.nodes.every((node) => node.type === "heading");
+      structure.nodes.some((node) => node.type === "heading");
 
     return containsOnlyHeadings
       ? {

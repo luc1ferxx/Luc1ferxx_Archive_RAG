@@ -18,6 +18,7 @@ import {
   MODALITY_CLAIM_TERMS,
   NUMERIC_CONSTRAINT_SURFACE_TERMS,
   NO_DIFFERENCE_RELATION_PATTERN,
+  OTHER_WORDING_CLAIMS,
   EVIDENCE_SCOPED_NO_DIFFERENCE_PATTERN,
   SOURCE_SCOPED_EXCLUSIVE_PATTERN,
   SUPPORT_TOKEN_OVERLAP_THRESHOLD,
@@ -475,6 +476,8 @@ const isClaimAnchorSupported = ({
 
 export const evaluateClaimAgainstCitations = ({
   claimText,
+  // The sentence of the answer this claim was cut from, if it was.
+  wholeSentence = claimText,
   citations = [],
   documentLabelCitations = citations,
   forceComparisonClaim = false,
@@ -551,16 +554,20 @@ export const evaluateClaimAgainstCitations = ({
           ` ${normalizedFactualClaim} `
         ))
   );
-  const exactEvidenceSupportSegments = citations.flatMap((citation) =>
-    CHECKABLE_CITATION_FIELDS.map((field) =>
-      normalizeEvidenceText(citation?.[field])
-    ).filter(
-      (segment) =>
-        segment &&
-        normalizeExactEvidenceMatchText(segment) ===
-          normalizeExactEvidenceMatchText(factualClaimText)
+  // A sentence copied from the evidence holds as a whole, whatever the checks
+  // below make of a part of it: "... is liable for damage, [and] is not liable
+  // for loss of profit".
+  const copiedTexts = new Set(
+    [factualInputClaim, normalizeDocumentReportiveClaim({ claimText: wholeSentence, documentAliases })].map(
+      (text) => normalizeExactEvidenceMatchText(stripClaimLeadLabel(text))
     )
   );
+  const exactEvidenceSupportSegments = [
+    ...citations.flatMap((citation) =>
+      CHECKABLE_CITATION_FIELDS.map((field) => normalizeEvidenceText(citation?.[field]))
+    ),
+    ...buildCitationSupportSentences(citations).flatMap((sentence) => [sentence, ...sentence.split(/[;；]+/)]),
+  ].filter((segment) => segment && copiedTexts.has(normalizeExactEvidenceMatchText(segment)));
   const compoundSupportSegments =
     compoundNumericClaim && numericParentEligible
     ? citations.flatMap((citation) =>
@@ -1736,7 +1743,11 @@ export const evaluateNoDifferenceClaimSupport = ({
   scopedCitations,
   sourceRanks = [],
 } = {}) => {
-  if (!NO_DIFFERENCE_RELATION_PATTERN.test(claimText)) {
+  const isOtherWordingClaim = Object.values(OTHER_WORDING_CLAIMS).includes(
+    String(claimText ?? "").replace(/^[-*]\s+/, "")
+  );
+
+  if (!isOtherWordingClaim && !NO_DIFFERENCE_RELATION_PATTERN.test(claimText)) {
     return null;
   }
 
@@ -1756,14 +1767,17 @@ export const evaluateNoDifferenceClaimSupport = ({
   const scopedDocIds = scopedDocumentGroups
     .map((group) => group.docId)
     .filter(Boolean);
+  const isSameText = comparisonAnalysisSummary?.shouldShortCircuitNoMaterialDifference;
   const supported =
-    EVIDENCE_SCOPED_NO_DIFFERENCE_PATTERN.test(claimText) &&
+    (isOtherWordingClaim
+      ? isSameText === false
+      : EVIDENCE_SCOPED_NO_DIFFERENCE_PATTERN.test(claimText) &&
+        isSameText === true &&
+        explicitConflictPairs.length === 0) &&
     sourceRanks.length >= 2 &&
     scopedDocumentGroups.length >= 2 &&
     scopedDocIds.length === scopedDocumentGroups.length &&
-    haveSameValues(comparedDocIds, scopedDocIds) &&
-    comparisonAnalysisSummary?.shouldShortCircuitNoMaterialDifference === true &&
-    explicitConflictPairs.length === 0;
+    haveSameValues(comparedDocIds, scopedDocIds);
 
   return {
     supported,

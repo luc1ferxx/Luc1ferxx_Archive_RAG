@@ -20,9 +20,8 @@ import {
 } from "./citations.js";
 import { evaluateClaimSupport } from "./agent-self-check.js";
 import { normalizeGroupedSourceLabels } from "./self-check/text.js";
-import { isStructuralSectionHeading, joinWrappedLines } from "./self-check/attribution.js";
-import { hasClaimPredicate, splitAnswerStructure } from "./self-check/claims.js";
-import { CJK_SENTENCE_SPLIT_SOURCE } from "./self-check/patterns.js";
+import { splitAnswerStructure } from "./self-check/claims.js";
+import { OTHER_WORDING_CLAIMS } from "./self-check/patterns.js";
 import { completeText } from "./openai.js";
 import { fitAnswerPreferences } from "./context-budget.js";
 import { definePrompt, PROMPT_IDS } from "./prompt-registry.js";
@@ -33,9 +32,19 @@ import {
   screenUntrustedText,
 } from "./prompt-injection-screen.js";
 import { createAnswerDraftReleaser } from "./answer-drafts.js";
-import { NAIVE_SENTENCE_BOUNDARY, normalizeWhitespace } from "./text-utils.js";
+import { normalizeWhitespace } from "./text-utils.js";
+import { buildComparisonAnalysisSummary } from "./comparison-analysis-summary.js";
+import { areVersionsOfOneText } from "./comparison-engine.js";
 import { evaluateBidirectionalEvidenceEntailment } from "./comparison-equivalence.js";
 import { getComparisonSourceBudget, prioritizeComparisonItems } from "./comparison-coverage.js";
+import {
+  findOtherWording,
+  followsGap,
+  isBareHeadingSentence,
+  listEvidenceSentences,
+  listStatements,
+  splitEvidenceSentences,
+} from "./evidence-statements.js";
 
 // Spotlighting: evidence is data from uploaded documents, never instructions.
 // The screen in prompt-injection-screen.js removes the phrasings it knows;
@@ -389,18 +398,6 @@ const normalizeComparableSentence = (sentence = "") =>
     .replace(/\s+/g, " ")
     .trim();
 
-// Cut where the claim check cuts: a Chinese paragraph quoted whole is several
-// claims with one source label, and the gate refuses it.
-const EVIDENCE_SENTENCE_BOUNDARY = new RegExp(
-  `${NAIVE_SENTENCE_BOUNDARY.source}|${CJK_SENTENCE_SPLIT_SOURCE}`
-);
-
-const splitEvidenceSentences = (value = "") =>
-  String(value ?? "")
-    .split(EVIDENCE_SENTENCE_BOUNDARY)
-    .map((sentence) => normalizeWhitespace(sentence))
-    .filter(Boolean);
-
 const buildResultSignalSet = (result) => ({
   canonicalSentenceSet: new Set(
     splitEvidenceSentences(result.document.pageContent)
@@ -443,12 +440,13 @@ const buildUnionSetFromEntries = (entries, fieldName, excludedDocId) => {
 };
 
 const compareCandidatePriority = (left, right) =>
+  Number(left.isInEveryDocument) - Number(right.isInEveryDocument) ||
   right.differentiationScore - left.differentiationScore ||
   (right.result.score ?? 0) - (left.result.score ?? 0) ||
   left.offset - right.offset ||
   left.docId.localeCompare(right.docId);
 
-const buildComparisonExtraCandidates = (alignment) =>
+const buildComparisonExtraCandidates = (alignment, resultsPerDocument) =>
   alignment.perDocument.flatMap((entry) => {
     const otherSentenceSet = buildUnionSetFromEntries(
       alignment.perDocument,
@@ -480,6 +478,9 @@ const buildComparisonExtraCandidates = (alignment) =>
           docId: entry.docId,
           result,
           offset: index + 1,
+          isInEveryDocument: alignment.perDocument.every(({ results }) =>
+            results.some(({ document }) => document.pageContent === result.document.pageContent)
+          ),
           differentiationScore:
             uniqueNumericCount * 6 +
             uniqueSentenceCount * 3 -
@@ -489,77 +490,8 @@ const buildComparisonExtraCandidates = (alignment) =>
         };
       })
       .sort(compareCandidatePriority)
-      .slice(0, Math.max(0, DEFAULT_COMPARE_RESULTS_PER_DOC - (entry.priorityCount || 1)));
+      .slice(0, Math.max(0, resultsPerDocument - (entry.priorityCount || 1)));
   });
-
-// A line of evidence that is only a heading or a bare label ("Remote Work
-// Policy", "Eligibility:", "## Scope"): no sentence-final punctuation, no claim
-// predicate, and every word in Title Case. The fallback templates quote
-// evidence sentences, and such a line quoted on its own states nothing.
-// Chinese lines have no case and are never treated as headings here.
-// A number is a heading word only as a leading enumerator ("2. Eligibility",
-// "3.1) Scope"): a PDF table row such as "Notice Period 30 Days" reads like a
-// heading, but its number is the fact a comparison quotes.
-const BARE_HEADING_WORD_PATTERN = /^\p{Lu}[\p{L}'’/&.-]*$/u;
-const BARE_HEADING_ENUMERATOR_PATTERN = /^\d{1,3}(?:\.\d+)*[.)]$/;
-const BARE_HEADING_MINOR_WORDS = new Set([
-  "a", "an", "and", "as", "at", "by", "for", "in", "of", "on", "or", "the", "to", "with",
-]);
-const MAX_BARE_HEADING_WORDS = 12;
-
-const isBareHeadingSentence = (sentence = "") => {
-  const text = normalizeWhitespace(sentence);
-
-  if (/^#{1,6}\s/.test(text) || isStructuralSectionHeading(text)) {
-    return true;
-  }
-
-  if (/[.!?。！？]$/u.test(text) || hasClaimPredicate(text)) {
-    return false;
-  }
-
-  const words = text.replace(/\s*[:：]$/u, "").split(/\s+/u).filter(Boolean);
-
-  return (
-    words.length > 0 &&
-    words.length <= MAX_BARE_HEADING_WORDS &&
-    words.some((word) => /\p{L}/u.test(word)) &&
-    words.every(
-      (word, index) =>
-        BARE_HEADING_WORD_PATTERN.test(word) ||
-        BARE_HEADING_MINOR_WORDS.has(word.toLowerCase()) ||
-        (index === 0 && BARE_HEADING_ENUMERATOR_PATTERN.test(word))
-    )
-  );
-};
-
-// joinWrappedLines joins a line that starts in lowercase onto any previous
-// line without final punctuation, a heading included ("Notice Period" / "the
-// supplier must ..."). A bare heading line is therefore kept apart before the
-// soft wraps around it are rejoined, so it is never glued onto the sentence
-// under it (nor that sentence dropped with it).
-const joinEvidenceSoftWraps = (text = "") => {
-  const blocks = [];
-  let wrappedLines = [];
-  const flush = () => {
-    if (wrappedLines.length > 0) {
-      blocks.push(joinWrappedLines(wrappedLines.join("\n")));
-      wrappedLines = [];
-    }
-  };
-
-  for (const line of String(text ?? "").split(/\n+/)) {
-    if (isBareHeadingSentence(line)) {
-      flush();
-      blocks.push(line.trim());
-    } else {
-      wrappedLines.push(line);
-    }
-  }
-
-  flush();
-  return blocks.filter(Boolean).join("\n");
-};
 
 // The document a ranked result belongs to, with the fallbacks every reader of
 // a result uses.
@@ -567,16 +499,6 @@ const describeResultDocument = (result) => ({
   docId: result.document.metadata?.docId ?? result.document.id,
   fileName: result.document.metadata?.fileName ?? "Unknown document",
 });
-
-// PDF text keeps the page layout, so a sentence wrapped across lines arrives
-// in pieces. The soft wraps are rejoined first (joinEvidenceSoftWraps keeps
-// headings, list items and "Label:" lines on their own lines), and only then
-// are bare headings dropped, so the fallback templates
-// (buildDocEvidenceEntries) quote whole sentences.
-const listEvidenceSentences = (text) =>
-  splitEvidenceSentences(joinEvidenceSoftWraps(text)).filter(
-    (sentence) => !isBareHeadingSentence(sentence)
-  );
 
 const buildDocEvidenceEntries = (bundle) => {
   const entriesByDocId = new Map();
@@ -594,7 +516,8 @@ const buildDocEvidenceEntries = (bundle) => {
     for (const sentence of listEvidenceSentences(result.document.pageContent)) {
       const canonical = normalizeComparableSentence(sentence);
 
-      if (!canonical) {
+      // A bare heading quoted on its own states nothing.
+      if (!canonical || isBareHeadingSentence(sentence)) {
         continue;
       }
 
@@ -617,6 +540,10 @@ const buildDocEvidenceEntries = (bundle) => {
     ),
   }));
 };
+
+// The claim check ends a claim at a semicolon, so the label goes before it.
+const labelQuote = (text, ranks) =>
+  ranks.length > 0 ? text.replace(/\s*([;；]*)$/, ` ${formatSourceLabels(ranks)}$1`) : text;
 
 const collectSharedFactLines = (docEntries, limit = 3) => {
   if (docEntries.length === 0) {
@@ -650,51 +577,37 @@ const collectSharedFactLines = (docEntries, limit = 3) => {
     }))
     .filter(({ matches }) => matches.every(Boolean))
     .take(limit)
-    .map(({ sentence, matches }) => {
-      const sourceLabels = formatSourceLabels(
-        matches.map((match) => match.rank).filter(Boolean)
-      );
-
-      return `- ${sentence.text}${sourceLabels ? ` ${sourceLabels}` : ""}`;
-    })
+    .map(
+      ({ sentence, matches }) =>
+        `- ${labelQuote(sentence.text, matches.map((match) => match.rank).filter(Boolean))}`
+    )
     .toArray();
 };
 
 const buildPerDocumentFactLines = (docEntries) =>
   docEntries.flatMap((entry) => [
     `${entry.fileName}:`,
-    ...entry.sentences.slice(0, 2).map((sentence) => {
-      const sourceLabels = formatSourceLabels([sentence.rank]);
-
-      return `- ${sentence.text}${sourceLabels ? ` ${sourceLabels}` : ""}`;
-    }),
+    ...entry.sentences.slice(0, 2).map((sentence) => `- ${labelQuote(sentence.text, [sentence.rank])}`),
   ]);
 
-const haveEquivalentEvidenceMeaning = (left = {}, right = {}) => {
-  const entailment = evaluateBidirectionalEvidenceEntailment({
-    leftText: left.text,
-    rightText: right.text,
+// Versions of one text share most sentences word for word: those need no check
+// of their meaning, which is slow.
+const isStatedIn = (sentence, entry) =>
+  entry.sentences.some(({ text }) => text === sentence.text) ||
+  entry.sentences.some((candidate) => {
+    const entailment = evaluateBidirectionalEvidenceEntailment({
+      leftText: sentence.text,
+      rightText: candidate.text,
+    });
+
+    return entailment.leftEntailedByRight && entailment.rightEntailedByLeft;
   });
 
-  return entailment.leftEntailedByRight && entailment.rightEntailedByLeft;
-};
-
-const buildDocumentBoundFactLine = (entry, sentence) => {
-  const sourceLabels = formatSourceLabels([sentence.rank]);
-  const documentLabel = entry.fileName.replace(/\.[^.]+$/, "");
-
-  return `- ${documentLabel} states ${sentence.text}${
-    sourceLabels ? ` ${sourceLabels}` : ""
-  }`;
-};
+const buildDocumentBoundFactLine = (entry, sentence) =>
+  `- ${entry.fileName.replace(/\.[^.]+$/, "")} states ${labelQuote(sentence.text, [sentence.rank])}`;
 
 const findDifferentiatingSentence = (entry, otherEntry) =>
-  entry.sentences.find(
-    (sentence) =>
-      !otherEntry.sentences.some((candidate) =>
-        haveEquivalentEvidenceMeaning(sentence, candidate)
-      )
-  );
+  entry.sentences.find((sentence) => !isStatedIn(sentence, otherEntry));
 
 const buildGroundedDifferenceLines = (docEntries, analysis) => {
   const entryByDocId = new Map(
@@ -734,14 +647,7 @@ const buildGroundedDifferenceLines = (docEntries, analysis) => {
     // Lazy for the same reason as collectSharedFactLines.
     const differentiatingSentences = entry.sentences
       .values()
-      .filter((sentence) =>
-        otherEntries.some(
-          (otherEntry) =>
-            !otherEntry.sentences.some((candidate) =>
-              haveEquivalentEvidenceMeaning(sentence, candidate)
-            )
-        )
-      )
+      .filter((sentence) => otherEntries.some((otherEntry) => !isStatedIn(sentence, otherEntry)))
       .take(2);
     for (const sentence of differentiatingSentences) {
       lines.push(buildDocumentBoundFactLine(entry, sentence));
@@ -757,14 +663,8 @@ const buildGroundedPerDocumentLines = (docEntries) =>
       (candidate) => candidate.docId !== entry.docId
     );
     const sentence =
-      entry.sentences.find((candidate) =>
-        otherEntries.some(
-          (otherEntry) =>
-            !otherEntry.sentences.some((otherSentence) =>
-              haveEquivalentEvidenceMeaning(candidate, otherSentence)
-            )
-        )
-      ) ?? entry.sentences[0];
+      entry.sentences.find((candidate) => otherEntries.some((otherEntry) => !isStatedIn(candidate, otherEntry))) ??
+      entry.sentences[0];
 
     if (!sentence) {
       return [];
@@ -773,29 +673,100 @@ const buildGroundedPerDocumentLines = (docEntries) =>
     return [buildDocumentBoundFactLine(entry, sentence)];
   });
 
-const buildGroundedDifferenceAnswer = ({ analysis, bundle }) => {
+const buildGroundedDifferenceSections = ({ analysis, bundle }) => {
   const docEntries = buildDocEvidenceEntries(bundle);
   const differenceLines = buildGroundedDifferenceLines(docEntries, analysis);
   const perDocumentLines = buildGroundedPerDocumentLines(docEntries);
 
-  if (differenceLines.length < 2 || perDocumentLines.length < 2) {
+  return differenceLines.length < 2 || perDocumentLines.length < 2
+    ? null
+    : { differenceLines, perDocumentLines };
+};
+
+// The passages in which versions of one text are not worded the same, quoted
+// side by side. This needs no judgement of what the words mean, so it is the
+// answer for a difference that no other check can confirm: who owes whom,
+// figures that changed places, a clause that moved. Null when the documents
+// are not versions of one text, one of them has no evidence, or the sources
+// hold no such passage.
+const buildOtherWordingSections = ({ analysis, bundle }) => {
+  if (!areVersionsOfOneText(analysis) || analysis.missingDocuments.length > 0) {
     return null;
   }
 
-  return renderGroundedDifferenceSections({ differenceLines, perDocumentLines });
+  const documents = analysis.perDocumentSummary.map(({ chunkCount, docId, fileName }) => ({
+    chunkCount,
+    fileName,
+    statements: listStatements(
+      bundle.rankedResults.filter((result) => describeResultDocument(result).docId === docId)
+    ),
+  }));
+  const otherWording = findOtherWording(documents);
+
+  if (!otherWording) {
+    return null;
+  }
+
+  const { isComplete, isReordered, quotes } = otherWording;
+  const claim =
+    OTHER_WORDING_CLAIMS[isReordered ? "reordered" : isComplete ? "complete" : "partial"];
+  const sourceLabels = formatSourceLabels(documents.map(({ statements }) => statements[0].ranks[0]));
+
+  return {
+    differenceLines: [],
+    perDocumentLines: documents.flatMap(({ fileName, statements }, documentIndex) => [
+      ...(quotes[documentIndex].length > 0 ? [`${fileName}:`] : []),
+      ...quotes[documentIndex].flatMap((index, position, indexes) => {
+        const { ranks, text } = statements[index];
+        // A list number is left out without a mark.
+        const isGap =
+          position > 0 &&
+          (statements.slice(indexes[position - 1] + 1, index).some((statement) => /\p{L}/u.test(statement.text)) ||
+            followsGap(statements, index));
+
+        return [
+          ...(isGap ? ["- …"] : []),
+          `- ${labelQuote(text.replace(/^(?:#{1,6}|[-*])\s+/, ""), ranks)}`,
+        ];
+      }),
+    ]),
+    summaryLines: [`- ${claim}. ${sourceLabels}`],
+  };
 };
 
 // The section skeleton of a grounded comparison answer, the one the gate's
 // claim parser finds the Differences section in.
-const renderGroundedDifferenceSections = ({ differenceLines, perDocumentLines }) =>
+const renderGroundedDifferenceSections = ({ differenceLines, perDocumentLines, summaryLines = [] }) =>
   [
     "Summary:",
+    ...summaryLines,
     "Per document:",
     ...perDocumentLines,
-    "Differences:",
-    ...differenceLines,
+    ...(differenceLines.length > 0 ? ["Differences:", ...differenceLines] : []),
     "Gaps or uncertainty:",
   ].join("\n");
+
+// The answer when the model's own did not pass: the difference template if the
+// gate accepts it, and with it every passage that is not worded the same (the
+// template sets one sentence of each document side by side); else those
+// passages alone.
+const buildFallbackAnswer = ({ analysis, bundle }) => {
+  const template = buildGroundedDifferenceSections({ analysis, bundle });
+  const otherWording = buildOtherWordingSections({ analysis, bundle });
+  const templates = [
+    template && otherWording && { ...otherWording, differenceLines: template.differenceLines },
+    template,
+  ];
+  const sections = templates.find(
+    (candidate) =>
+      candidate &&
+      assessStructuredDifferenceAnswer({ analysis, bundle, text: renderGroundedDifferenceSections(candidate) }).safe
+  );
+
+  return sections
+    ? { fallback: "grounded_template", sections }
+    : otherWording && { fallback: "other_wording", sections: otherWording };
+};
 
 // The Differences section is found by the claim parser the self-check uses
 // (splitAnswerStructure), not by matching one spelling, so "Differences:",
@@ -826,7 +797,7 @@ const assessStructuredDifferenceAnswer = ({ analysis, bundle, text }) => {
   const claimSupport = evaluateClaimSupport({
     answerText,
     citations,
-    comparisonAnalysisSummary: analysis,
+    comparisonAnalysisSummary: buildComparisonAnalysisSummary(analysis),
   });
   const claims = claimSupport.claims ?? [];
   const counts = {
@@ -953,7 +924,10 @@ const buildNoMaterialDifferenceAnswer = ({ bundle, analysis }) => {
     docEvidenceEntries.map((entry) => entry.ranks[0]).filter(Boolean)
   );
   const agreementLines = collectSharedFactLines(docEvidenceEntries);
-  const perDocumentLines = buildPerDocumentFactLines(docEvidenceEntries);
+  // Null for the same text; else the sentences that only have another word order.
+  const perDocumentLines =
+    buildOtherWordingSections({ analysis, bundle })?.perDocumentLines ??
+    buildPerDocumentFactLines(docEvidenceEntries);
   const lines = [
     "Summary:",
     `- No evidence-backed material differences were found across the selected documents based on the retrieved evidence.${summarySources ? ` ${summarySources}` : ""}`,
@@ -1060,7 +1034,9 @@ export const prepareQASourceBundle = ({ results }) => {
   };
 };
 
-export const prepareComparisonSourceBundle = ({ alignment, requirements = [] }) => {
+// everyExcerpt: as many excerpts of each document as the source limit allows,
+// those that are not the same in all documents first.
+export const prepareComparisonSourceBundle = ({ alignment, requirements = [], everyExcerpt = false }) => {
   const budget = getComparisonSourceBudget(alignment.perDocument.map((entry) => entry.docId));
   // executeDocumentRag asks the caller to narrow the scope before retrieval.
   // Other callers must never accidentally build an incomplete comparison.
@@ -1097,9 +1073,10 @@ export const prepareComparisonSourceBundle = ({ alignment, requirements = [] }) 
     }
   }
 
-  const extraCandidates = buildComparisonExtraCandidates({ perDocument }).sort(
-    compareCandidatePriority
-  );
+  const extraCandidates = buildComparisonExtraCandidates(
+    { perDocument },
+    everyExcerpt ? Infinity : DEFAULT_COMPARE_RESULTS_PER_DOC
+  ).sort(compareCandidatePriority);
 
   for (const candidate of extraCandidates) {
     if (flattenedResults.length >= budget.limit) {
@@ -1280,6 +1257,14 @@ export const writeComparisonAnswer = async ({
     };
   }
 
+  // The model would only see the sources, in which nothing differs.
+  if (analysis.differenceOutsideSources) {
+    const abstainReason =
+      "The retrieved excerpts of these documents are not all the same, but the ones that differ exceed the comparison source limit. Select fewer documents or ask about one item.";
+
+    return { text: abstainReason, citations: bundle.citations, abstained: true, abstainReason };
+  }
+
   const diagnostics = buildComparisonDiagnostics({
     analysis,
     nearDuplicateGuardEnabled,
@@ -1306,28 +1291,18 @@ export const writeComparisonAnswer = async ({
     return markTruncated({ text, citations: bundle.citations }, completion.truncated);
   }
 
-  const groundedDifferenceAnswer = buildGroundedDifferenceAnswer({
-    analysis,
-    bundle,
-  });
-  const groundedSafe =
-    Boolean(groundedDifferenceAnswer) &&
-    assessStructuredDifferenceAnswer({
-      analysis,
-      bundle,
-      text: groundedDifferenceAnswer,
-    }).safe;
+  const fallbackAnswer = buildFallbackAnswer({ analysis, bundle });
   // This answer's trace-only diagnostics: why the model's answer was not used
   // (codes and counts only). The caller moves them to the RAG trace and keeps
   // them out of the response.
   const trace = {
     modelRejectReason: {
       ...modelGate.reason,
-      fallback: groundedSafe ? "grounded_template" : "abstained",
+      fallback: fallbackAnswer?.fallback ?? "abstained",
     },
   };
 
-  if (!groundedSafe) {
+  if (!fallbackAnswer) {
     const abstainReason =
       "I do not have enough citation-backed evidence to identify a concrete difference reliably.";
 
@@ -1337,5 +1312,8 @@ export const writeComparisonAnswer = async ({
     );
   }
 
-  return markTruncated({ text: groundedDifferenceAnswer, citations: bundle.citations, trace }, completion.truncated);
+  return markTruncated(
+    { text: renderGroundedDifferenceSections(fallbackAnswer.sections), citations: bundle.citations, trace },
+    completion.truncated
+  );
 };

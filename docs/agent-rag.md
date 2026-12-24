@@ -65,8 +65,8 @@ flowchart LR
 2. 对每份文档分别检索若干条证据：检索计划带 `topKPerDoc` 时用计划的值（agent 的检索计划都带），否则用 `RAG_COMPARE_TOP_K_PER_DOC`。
 3. 对每份文档独立 rerank。
 4. 对齐证据，分析 shared terms、近重复、数值差异和显式冲突。
-5. 如果证据高度近似且无冲突，走 deterministic no-difference guard。
-6. 否则生成结构化 comparison answer：Summary、Per document、Agreements、Differences、Gaps。
+5. 每份文档检索到的全部片段文字相同时，不调模型，直接回答没有实质差异。词语重合再高也不算相同：数字对调、换了责任方、`may` 改成 `must` 都只差一两个词。换行、分页和 `5.0`/`5` 的写法不算差别。
+6. 否则由模型生成结构化 comparison answer：Summary、Per document、Agreements、Differences、Gaps。过不了闸门就换成有依据的模板；同一份文本的不同版本会按文档并排引出措辞不同的段落（`rag/evidence-statements.js`），不判断意思变没变。
 
 ## Skill registry
 
@@ -219,7 +219,7 @@ Approval 仍然绑定原始 input hash：交给 Capability 的每个审批都必
 | --- | --- | --- | --- |
 | 上传 PDF | `src/components/PdfUploader.jsx` 调分片上传接口（`/upload/init`、`/upload/chunk`、`/upload/complete`） | `server/routes/uploads.js` 校验文件名、魔数、session 和 access scope | `server/rag/index.js` 用 `pdf-loader.js` 解析 PDF，`chunker.js` 切块，`doc-registry.js` 写 PostgreSQL，`vector-store*.js` 写索引 |
 | 普通问答 | `src/components/ChatComponent.jsx` 经 `streamChatAnswer` 调 `/chat/stream`（进度和校验过的草稿实时推送，最终结果与 `/chat` 相同） | `server/routes/chat.js` 接请求，`server/rag/agent.js` 编排 bootstrap、planner、clarification 和 execution plan | `agent-document-loop.js`、`document-rag-execution.js`、retrievers、self-check、finalization flow |
-| 多文档对比 | 同一个 `/chat` 请求传入多个 `docIds` | `query-router.js` 判断是否走对比路径 | `retrievers/per-doc-retriever.js`、`comparison-engine.js`、`evidence-aligner.js` 保留文档边界 |
+| 多文档对比 | 同一个 `/chat` 请求传入多个 `docIds` | `query-router.js` 判断是否走对比路径 | `retrievers/per-doc-retriever.js`、`comparison-sources.js`、`comparison-engine.js`、`evidence-aligner.js` 保留文档边界 |
 | arXiv 推荐导入 | 用户点击文档旁的“查找相关 arXiv 论文”调 suggestion，arXiv panel 调 task action | `arxiv-enrichment.js` 生成清理后的 topic 和候选 token，task service 记录等待确认并存下这份候选 | `job-orchestrator.js` 派发 runner，`arxiv-importer.js` 下载、去重并复用 ingestion |
 | Agent goal task | `/agent-tasks` 创建 durable goal，前端 Agent Run Center 消费 `/tasks` 返回的公开 plan | `agent-tasks.js` 驱动多轮 task loop，`agent-goal-plan.js` 生成公开计划合同 | `job-orchestrator.js` 调 runner，`runAgentRag()` 执行每轮 `/chat` 路径，task action 可继续或批准 |
 | Agent run 恢复 | 前端 recovery controls 调 `/agent-runs/*`，启动时也扫描 recoverable run | `agent-run-recovery.js` 判断能否自动续跑：只续跑图，guarded graph 需私有 checkpoint 与 step 对账、无待审批且外层 plan 只有 `custom_skills`；其余中断的 run 一般转人工。已标过人工、仍在等待的 run 会被跳过；标过之后又被批准或重试、执行中再次中断的（回到 `running`），原执行者的租约过期后一般由下一次扫描再转一次人工。已被领取过续跑的 custom Skill 图，领取绑定了租约 epoch 的，在原执行者的租约过期或释放后由下一次扫描接手（能对账就换一个 claim 续跑，否则转人工），不带 epoch 的仍被跳过（可能一直停在 `running`）。replay safety matrix 决定哪类失败 step 能由人重试，并给出原因码 | 符合上述窄条件的 graph-only run 用专用续跑路径复用已完成 node，未知 in-flight 或不一致时一般转人工；`agent-run-step-executor.js` 只执行审批后的 capability step 和人工重试的 step（重试接口也接受已经成功的 step），不恢复中断的 step |

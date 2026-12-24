@@ -57,3 +57,45 @@ test("a rewritten sentence ends with the full stop of its own language", () => {
     ].join("\n")
   );
 });
+
+test("a document's name stays above the claims that are kept, and goes with the ones that are not", () => {
+  const { text } = finalizeGroundedAnswer({
+    answerText: [
+      "Per document:",
+      "alpha.pdf:",
+      "- The fee is waived. [Source 1]",
+      "- Payment is due in 45 days. [Source 1]",
+      "gamma.pdf:",
+      "- Payment is due in 30 days. [Source 2]",
+      "delta.pdf:",
+      "- The fee is waived. [Source 3]",
+      "Gaps or uncertainty:",
+    ].join("\n"),
+    citations: [
+      { rank: 1, docId: "alpha", fileName: "alpha.pdf", excerpt: "Payment is due in 45 days." },
+      { rank: 2, docId: "gamma", fileName: "gamma.pdf", excerpt: "Payment is due in 30 days." },
+      { rank: 3, docId: "delta", fileName: "delta.pdf", excerpt: "Payment is due in 60 days." },
+    ],
+  });
+
+  assert.equal(
+    text,
+    [
+      "Per document",
+      "alpha.pdf:",
+      "Payment is due in 45 days. [Source 1]",
+      "gamma.pdf:",
+      "Payment is due in 30 days. [Source 2]",
+      "Gaps or uncertainty",
+    ].join("\n")
+  );
+});
+
+test("an answer of headings and document names alone states nothing", () => {
+  const finalized = finalizeGroundedAnswer({
+    answerText: "Summary:\nPer document:\nalpha.pdf:\nDifferences:",
+    citations: [{ rank: 1, docId: "alpha", fileName: "alpha.pdf", excerpt: "Payment is due in 45 days." }],
+  });
+
+  assert.equal(finalized.abstained, true);
+});
