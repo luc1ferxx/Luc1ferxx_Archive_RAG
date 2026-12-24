@@ -54,6 +54,7 @@ import {
   NUMERIC_MEASUREMENT_TERMS,
 } from "./numeric-facts.js";
 import {
+  buildCitationCopySentences,
   buildCitationSupportSegments,
   buildCitationSupportSentences,
   getCitationDocIds,
@@ -88,6 +89,7 @@ const normalizeExactEvidenceMatchText = (value = "") =>
   normalizeEvidenceText(value)
     .replace(/\s+/g, " ")
     .trim()
+    .replace(/^[-*]\s+/, "")
     .replace(/[.!?。！？]+$/u, "")
     .toLocaleLowerCase();
 
@@ -481,6 +483,8 @@ export const evaluateClaimAgainstCitations = ({
   citations = [],
   documentLabelCitations = citations,
   forceComparisonClaim = false,
+  // Whether a part between two semicolons can be copied by itself.
+  allowCopiedParts = false,
 } = {}) => {
   // A bare verdict ("Yes [Source 1]") has no proposition to match. Empty
   // token sets otherwise get full overlap with any same-polarity sentence.
@@ -556,18 +560,30 @@ export const evaluateClaimAgainstCitations = ({
   );
   // A sentence copied from the evidence holds as a whole, whatever the checks
   // below make of a part of it: "... is liable for damage, [and] is not liable
-  // for loss of profit".
-  const copiedTexts = new Set(
-    [factualInputClaim, normalizeDocumentReportiveClaim({ claimText: wholeSentence, documentAliases })].map(
-      (text) => normalizeExactEvidenceMatchText(stripClaimLeadLabel(text))
-    )
-  );
+  // for loss of profit". The answer can put words before it, "contract-a
+  // states" or "Deadline:", which are kept here for each reading.
+  const introductionByCopy = new Map();
+
+  for (const text of uniqueValues([claimText, wholeSentence])) {
+    const written = normalizeExactEvidenceMatchText(text);
+    const reported = normalizeDocumentReportiveClaim({ claimText: text, documentAliases });
+
+    for (const copy of [text, reported, stripClaimLeadLabel(reported)].map(normalizeExactEvidenceMatchText)) {
+      if (copy && !introductionByCopy.has(copy)) {
+        introductionByCopy.set(copy, written.endsWith(copy) ? written.slice(0, -copy.length) : written);
+      }
+    }
+  }
+
   const exactEvidenceSupportSegments = [
     ...citations.flatMap((citation) =>
       CHECKABLE_CITATION_FIELDS.map((field) => normalizeEvidenceText(citation?.[field]))
     ),
-    ...buildCitationSupportSentences(citations).flatMap((sentence) => [sentence, ...sentence.split(/[;；]+/)]),
-  ].filter((segment) => segment && copiedTexts.has(normalizeExactEvidenceMatchText(segment)));
+    ...buildCitationCopySentences(citations).flatMap((sentence) => [
+      sentence,
+      ...(allowCopiedParts ? sentence.split(/[;；]+/) : []),
+    ]),
+  ].filter((segment) => introductionByCopy.has(normalizeExactEvidenceMatchText(segment)));
   const compoundSupportSegments =
     compoundNumericClaim && numericParentEligible
     ? citations.flatMap((citation) =>
@@ -725,6 +741,9 @@ export const evaluateClaimAgainstCitations = ({
 
   return {
     supported: bestCheck.supported,
+    // What the answer puts before the sentence it copies; null for no copy.
+    copyIntroduction:
+      introductionByCopy.entries().find(([copy]) => exactEvidenceSupportKeys.has(copy))?.[1] ?? null,
     tokenOverlap: bestCheck.tokenOverlap,
     anchors: [
       ...anchors.map((anchor) => anchor.text),

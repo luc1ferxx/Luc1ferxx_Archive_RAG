@@ -468,7 +468,7 @@ node evaluation/run-doccompare-verification.mjs --self-test
 
 用 synthetic eval 那套 deterministic provider 跑完整流程，不需要 key 和网络，用来确认 harness 本身能跑通 —— 避免 harness 的崩溃在别人第一次真实运行时才被发现。
 
-**预期结果是 18/18**（`evaluation/run-doccompare-verification.mjs` 开头的说明）。对比答案在近重复短路（`shouldShortCircuitNoMaterialDifference`，不调模型）之外有三级（`rag/answer-writer.js` 的 `writeComparisonAnswer`）—— 模型文本过 `assessStructuredDifferenceAnswer` 就用它；否则退到引擎构造的 `buildFallbackAnswer`（差异模板，或同一文本两个版本里措辞不同的段落）；都没有才弃答。自检的双文档对比（`compare.*`）走引擎构造的那一级。
+**预期结果是 18/18**（`evaluation/run-doccompare-verification.mjs` 开头的说明）。对比答案有两种情况不调模型（`rag/answer-writer.js` 的 `writeComparisonAnswer`）：检索到的片段文字相同（`shouldShortCircuitNoMaterialDifference`），或者不同的片段超出来源上限放不下（`differenceOutsideSources`，弃答）。其余情况有三级 —— 模型文本过 `assessStructuredDifferenceAnswer` 就用它；否则退到引擎构造的 `buildFallbackAnswer`（差异模板，同一文本的两个版本再加上措辞不同的段落）；都没有才弃答。自检的双文档对比（`compare.*`）走引擎构造的那一级。
 
 **不要以为对比答案路径在别处被覆盖了。** `test/rag.test.mjs` 的 `the MCP ask tool carries a real comparison summary onto the wire` 跑在该文件全局的 stub provider 下，`completeText` 返回的是手写死字符串，断言的只有引擎算出来的结构化字段（`comparedDocIds`、`evidenceBalance`、`explicitConflictPairs`）和引文。它真正覆盖的是**对比引擎**和 MCP 序列化接缝，不是「模型写出了正确的对比」—— 这条测试的名字夸大了它检查的内容。
 

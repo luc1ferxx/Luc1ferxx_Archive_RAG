@@ -162,9 +162,38 @@ const computeClaimSupport = ({
         getCitationIdentity(citation, index)
       )
     );
+    const checkAgainst = (evidence) =>
+      evaluateClaimAgainstCitations({
+        claimText,
+        wholeSentence,
+        citations: evidence,
+        documentLabelCitations: citations,
+        // The quotes of a comparison are cut at semicolons.
+        // shortcut: a part of "... does not mean that: ...; ..." then holds
+        // without the words that open the list. Check the parts of one sentence
+        // together if comparison answers turn out to leave those words out.
+        allowCopiedParts: Boolean(comparisonAnalysisSummary),
+      });
+    const defaultSupport = checkAgainst(scopedCitations);
+    const supportByRank = new Map(
+      sourceRanks
+        .filter((rank) => citationRankCounts.get(rank) === 1)
+        // With one scoped citation this is the defaultSupport call again, with
+        // the same arguments: reuse its answer.
+        .map((rank) => [
+          rank,
+          scopedCitations.length === 1 ? defaultSupport : checkAgainst([citationByRank.get(rank)]),
+        ])
+    );
+    // Every source it cites has this sentence word for word, so it holds
+    // whatever it names or relates ("All contracts ...", "... in 2026"). Only
+    // the words before it ("contract-b states") say whose sentence it is.
+    const isCopy =
+      sourceRanks.length > 0 &&
+      sourceRanks.every((rank) => (supportByRank.get(rank)?.copyIntroduction ?? null) !== null);
     const explicitlyAttributedCitationIdentities =
       getExplicitlyAttributedCitationIdentities({
-        claimText,
+        claimText: isCopy ? defaultSupport.copyIntroduction : claimText,
         citations,
       });
     const explicitlyAttributedCitationIdentitySet = new Set(
@@ -174,28 +203,6 @@ const computeClaimSupport = ({
       explicitlyAttributedCitationIdentities.filter(
         (identity) => !scopedCitationIdentities.has(identity)
       );
-    const defaultSupport = evaluateClaimAgainstCitations({
-      claimText,
-      wholeSentence,
-      citations: scopedCitations,
-      documentLabelCitations: citations,
-    });
-    const contrastSupport = evaluateContrastClaimSupport({
-      claimText,
-      scopedCitations,
-      sourceRanks,
-    });
-    const agreementSupport = evaluateAgreementClaimSupport({
-      claimText,
-      scopedCitations,
-      sourceRanks,
-    });
-    const exclusiveSupport = evaluateExclusiveClaimSupport({
-      allCitations: citations,
-      claimText,
-      scopedCitations,
-      sourceRanks,
-    });
     const noDifferenceSupport = evaluateNoDifferenceClaimSupport({
       claimText,
       comparisonAnalysisSummary,
@@ -204,46 +211,33 @@ const computeClaimSupport = ({
     });
     const relationSupport = combineRelationSupportChecks([
       noDifferenceSupport,
-      contrastSupport,
-      agreementSupport,
-      exclusiveSupport,
+      ...(isCopy
+        ? []
+        : [
+            evaluateContrastClaimSupport({ claimText, scopedCitations, sourceRanks }),
+            evaluateAgreementClaimSupport({ claimText, scopedCitations, sourceRanks }),
+            evaluateExclusiveClaimSupport({
+              allCitations: citations,
+              claimText,
+              scopedCitations,
+              sourceRanks,
+            }),
+          ]),
     ]);
     const tokenOverlap =
       relationSupport?.tokenOverlap ?? defaultSupport.tokenOverlap;
     const missingAnchors =
       relationSupport?.missingAnchors ?? defaultSupport.missingAnchors;
     const individuallySupportedSourceRanks = sourceRanks.filter((rank) => {
-      if (
-        !citationByRank.has(rank) ||
-        (citationRankCounts.get(rank) ?? 0) !== 1
-      ) {
-        return false;
-      }
-
       const citation = citationByRank.get(rank);
-      const citationIndex = citations.indexOf(citation);
 
-      if (
-        explicitlyAttributedCitationIdentitySet.size > 0 &&
-        !explicitlyAttributedCitationIdentitySet.has(
-          getCitationIdentity(citation, citationIndex)
-        )
-      ) {
-        return false;
-      }
-
-      // With one scoped citation this is the defaultSupport call again, with
-      // the same arguments: reuse its answer.
-      if (scopedCitations.length === 1 && scopedCitations[0] === citation) {
-        return defaultSupport.supported;
-      }
-
-      return evaluateClaimAgainstCitations({
-        claimText,
-        wholeSentence,
-        citations: [citation],
-        documentLabelCitations: citations,
-      }).supported;
+      return (
+        Boolean(supportByRank.get(rank)?.supported) &&
+        (explicitlyAttributedCitationIdentitySet.size === 0 ||
+          explicitlyAttributedCitationIdentitySet.has(
+            getCitationIdentity(citation, citations.indexOf(citation))
+          ))
+      );
     });
     const verifiedSourceRanks = (relationSupport
       ? uniqueValues([

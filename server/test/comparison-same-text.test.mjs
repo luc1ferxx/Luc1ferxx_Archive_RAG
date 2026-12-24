@@ -31,7 +31,8 @@ after(async () => {
 });
 
 // The steps of a comparison after retrieval, with a model whose answer never
-// passes. texts: { docId: text | [text of page 1, ...] }.
+// passes. texts: { docId: text | [text of page 1, ...] }. retrieved: how many
+// excerpts of each document, or which, or which by docId.
 const compare = async (texts, { query = "Compare the two contracts.", retrieved = 3 } = {}) => {
   const perDocumentResults = new Map();
   const documents = Object.entries(texts).map(([docId, text]) => {
@@ -44,7 +45,10 @@ const compare = async (texts, { query = "Compare the two contracts.", retrieved 
 
     perDocumentResults.set(
       docId,
-      chunks.slice(0, retrieved).map((document, index) => ({ document, score: 0.9 - index * 0.01 }))
+      [retrieved[docId] ?? (typeof retrieved === "number" ? [...chunks.keys()].slice(0, retrieved) : retrieved)]
+        .flat()
+        .flatMap((index) => chunks[index] ?? [])
+        .map((document, index) => ({ document, score: 0.9 - index * 0.01 }))
     );
     return { docId, fileName, chunkCount: chunks.length };
   });
@@ -89,6 +93,27 @@ const assertEveryLineSupported = ({ evidenceCitations, response, summary }) => {
   assert.equal(finalized.claimSupport.checked, true);
   assert.deepEqual(finalized.removedClaims, []);
   assert.equal(finalized.text, response.text);
+};
+
+const quotedLines = (answer, docId) =>
+  (answer.split(`contract-${docId}.pdf:\n`)[1] ?? "")
+    .split(/\n(?:contract-\w+\.pdf|Differences|Gaps or uncertainty):/)[0]
+    .replace(/ ?\[Source \d+\]|^- /gm, "")
+    .split("\n")
+    .filter(Boolean);
+
+// A line that is quoted for one document only is not in the other.
+const assertNothingOneSided = (answer, texts) => {
+  const withoutSpace = (text) => [text].flat().join("").replace(/\s+/g, "");
+  const docIds = Object.keys(texts);
+
+  for (const docId of docIds) {
+    for (const other of docIds) {
+      for (const line of quotedLines(answer, docId).filter((quoted) => !quotedLines(answer, other).includes(quoted))) {
+        assert.ok(!withoutSpace(texts[other]).includes(withoutSpace(line)), `only for ${docId}: ${line}\n${answer}`);
+      }
+    }
+  }
 };
 
 const enContract = (clauses) =>
@@ -161,17 +186,7 @@ const NOT_THE_SAME = {
 for (const [name, [contract, left, right]] of Object.entries(NOT_THE_SAME)) {
   test(`contracts that are not worded the same are quoted, not called the same: ${name}`, async () => {
     const result = await compare({ alpha: contract(left), gamma: contract(right) });
-    const quoted = (docId) => {
-      const answer = result.response.text;
-      const from = answer.indexOf(`contract-${docId}.pdf:`);
-
-      assert.notEqual(from, -1, answer);
-      return answer
-        .slice(from)
-        .split(/\n(?:contract-\w+\.pdf|Differences|Gaps or uncertainty):/)[0]
-        .replace(/ ?\[Source \d+\]|^- /gm, "")
-        .replace(/\s+/g, "");
-    };
+    const quoted = (docId) => quotedLines(result.response.text, docId).join("").replace(/\s+/g, "");
     // The sentence or line of each side that the other side does not have, or
     // all of them when only their order is another.
     const pieces = (text) => text.split(/\n|(?<=[。；])|(?<=[.](?<!No\.)) /);
@@ -187,6 +202,7 @@ for (const [name, [contract, left, right]] of Object.entries(NOT_THE_SAME)) {
         assert.ok(quoted(docId).includes(piece.replace(/\s+/g, "")), `${docId}: ${piece}\n${result.response.text}`);
       }
     }
+    assertNothingOneSided(result.response.text, { alpha: contract(left), gamma: contract(right) });
     assertEveryLineSupported(result);
   });
 }
@@ -269,16 +285,23 @@ test("a long list is quoted with its first line and one source label for every i
   assertEveryLineSupported(result);
 });
 
+// Made-up words, all different: with many of them, two texts that differ in a
+// few sentences are versions of one text.
+const LETTERS = "abcdefghijklmnopqrstuvwxyz";
+const words = (seed, count) =>
+  Array.from({ length: count }, (_, index) => seed + LETTERS[Math.floor(index / 26)] + LETTERS[index % 26]).join(" ");
+const sentences = Array.from(
+  { length: 45 },
+  (_, index) => `The ${words(LETTERS[index % 26] + LETTERS[index % 25], 8)} of the Buyer.`
+);
+const notes = (topic, count = 9) =>
+  Array.from(
+    { length: count },
+    (_, index) => `The parties keep a written record number ${index + 1} of the ${topic} on the site of the buyer.`
+  ).join(" ");
 // Three excerpts; only the last one holds the figure.
-const longContract = (figure) => {
-  const notes = (topic) =>
-    Array.from(
-      { length: 9 },
-      (_, index) => `The parties keep a written record number ${index + 1} of the ${topic} on the site of the buyer.`
-    ).join(" ");
-
-  return `Notice Period\nThe notice period is 30 days for both parties. ${notes("notices")}\nPenalty For Late Delivery\nThe penalty for late delivery is owed from the first day of the delay. ${notes("deliveries")}\nAmount Of The Penalty\nThe penalty for late delivery is ${figure}% of the price for each week. ${notes("payments")}`;
-};
+const longContract = (figure) =>
+  `Notice Period\nThe notice period is 30 days for both parties. ${notes("notices")}\nPenalty For Late Delivery\nThe penalty for late delivery is owed from the first day of the delay. ${notes("deliveries")}\nAmount Of The Penalty\nThe parties agree on one amount. The penalty for late delivery is ${figure}% of the price for each week. ${notes("payments")}`;
 const TWO_ITEMS = "Compare the notice period and the penalty for late delivery.";
 
 test("a difference that only the third excerpt holds becomes a source", async () => {
@@ -293,6 +316,19 @@ test("a difference that only the third excerpt holds becomes a source", async ()
 
   assert.equal(same.modelCalls, 0);
   assert.match(same.response.text, NO_DIFFERENCE);
+
+  // Also when the documents are no versions of one text.
+  const other = (closing) => longContract(5).replace(/Amount Of The Penalty[^]*/, `Final Provisions\n${closing}`);
+  const { modelCalls, response } = await compare(
+    {
+      alpha: other("The courts of Hamburg decide all disputes about this contract, and German law applies to it without any exception."),
+      gamma: other("Neither side may transfer its claims to somebody else unless the other one has agreed beforehand by registered letter."),
+    },
+    { query: TWO_ITEMS }
+  );
+
+  assert.equal(modelCalls, 1);
+  assert.doesNotMatch(response.text, NO_DIFFERENCE);
 });
 
 test("more documents than sources to show the difference with are not called the same", async () => {
@@ -304,11 +340,257 @@ test("more documents than sources to show the difference with are not called the
   assert.equal(differs.modelCalls, 0);
   assert.equal(differs.response.abstained, true);
   assert.match(differs.response.text, /are not all the same, but the ones that differ exceed the comparison source limit/);
+  // With a source, the finalizer would put its own sentence in place of the advice.
+  assert.deepEqual(differs.response.citations, []);
   assert.equal(differs.summary.shouldShortCircuitNoMaterialDifference, false);
 
   const same = await compare(contracts(5, 5));
 
   assert.match(same.response.text, NO_DIFFERENCE);
+});
+
+const WORSE_THAN_COMPLETE = /worded in another way at least in the passages below/;
+
+test("text that the other document has outside its retrieved excerpts is not quoted as if it were missing there", async () => {
+  // The longer clause pushes the sentences after it into later excerpts.
+  const grown = (condition, rest = notes("deliveries", 20)) =>
+    `Fees And Payment\nThe contractor cleans the offices on every working day. The contractor may raise the fee by up to 3%${condition}. ${rest}`;
+  const condition =
+    ", provided that the buyer of the site has the written record of the deliveries on every working day of the parties";
+  const texts = { alpha: grown(""), gamma: grown(condition) };
+
+  for (const retrieved of [1, [0, 2]]) {
+    const result = await compare(texts, { retrieved });
+
+    assert.match(result.response.text, /raise the fee by up to 3%\. \[Source 1\]/);
+    assert.match(result.response.text, /working day of the parties\. \[Source 2\]/);
+    assertNothingOneSided(result.response.text, texts);
+    assertEveryLineSupported(result);
+  }
+
+  // The excerpt of one of them ends with the changed clause: what comes after it
+  // in the other is quoted for neither.
+  const closing = (clause) =>
+    `Fees And Payment\n${sentences.slice(0, 12).join(" ")} The penalty is ${clause}. ${sentences.slice(12, 20).join(" ")}`;
+  const last = { alpha: closing("5% of the price"), gamma: closing(`10% of the price${condition}`) };
+  const atTheEnd = await compare(last, { retrieved: 1 });
+
+  assert.deepEqual(quotedLines(atTheEnd.response.text, "alpha").slice(-1), ["The penalty is 5% of the price."]);
+  assertNothingOneSided(atTheEnd.response.text, last);
+
+  // Of three documents, two show another clause; the quotes of the third one
+  // say that something is missing there.
+  const rest = (figure) => `${notes("deliveries", 8)} The penalty is ${figure}% of the price. ${notes("payments", 5)}`;
+  const { response } = await compare(
+    { alpha: grown("", rest(5)), gamma: grown(condition, rest(5)), delta: grown("", rest(10)) },
+    { retrieved: 1 }
+  );
+
+  assert.ok(quotedLines(response.text, "alpha").includes("The penalty is 5% of the price."), response.text);
+  assert.ok(quotedLines(response.text, "delta").includes("The penalty is 10% of the price."), response.text);
+  assert.equal(quotedLines(response.text, "gamma").at(-1), "…", response.text);
+
+  // Without the excerpt that holds the clause there is nothing to quote.
+  for (const retrieved of [[1], [1, 2], [2, 3]]) {
+    assert.doesNotMatch((await compare(texts, { retrieved })).response.text, /worded/, String(retrieved));
+  }
+});
+
+test("a clause that one document lacks is quoted with the sentences around it in both", async () => {
+  const contract = (clause) =>
+    `Price And Payment\nThe buyer pays by bank transfer. ${clause}The supplier may raise its prices once a year. The parties sign two copies.`;
+  const discount = "The buyer may deduct 2% of the price when it pays within 10 days. ";
+  const around = ["The buyer pays by bank transfer.", "The supplier may raise its prices once a year."];
+
+  for (const [left, right] of [[discount, ""], ["", discount]]) {
+    const { response } = await compare({ alpha: contract(left), gamma: contract(right) });
+    const [alpha, gamma] = ["alpha", "gamma"].map((docId) => quotedLines(response.text, docId));
+
+    for (const line of around) assert.ok(alpha.includes(line) && gamma.includes(line), response.text);
+    assert.equal(alpha.includes(discount.trim()), left !== "", response.text);
+    assert.equal(gamma.includes(discount.trim()), right !== "", response.text);
+  }
+});
+
+test("three versions get the same excerpts as sources, and the answer does not claim to show every change", async () => {
+  const texts = { alpha: longContract(5), gamma: longContract(5), delta: longContract(10) };
+  // Nine excerpts for eight sources; the one that differs fits the question best.
+  const result = await compare(texts, { retrieved: [2, 0, 1] });
+
+  for (const [docId, figure] of [["alpha", 5], ["gamma", 5], ["delta", 10]]) {
+    assert.ok(
+      quotedLines(result.response.text, docId).includes(`The penalty for late delivery is ${figure}% of the price for each week.`),
+      result.response.text
+    );
+  }
+  assert.match(result.response.text, WORSE_THAN_COMPLETE);
+  assertNothingOneSided(result.response.text, texts);
+  assertEveryLineSupported(result);
+
+  // Without the third version, every excerpt is a source and every change is shown.
+  const { alpha, delta } = texts;
+  const two = await compare({ alpha, delta }, { retrieved: [2, 0, 1] });
+
+  assert.match(two.response.text, /worded the same except for the passages below/);
+});
+
+test("versions are recognized by all their excerpts, not only by those that become a source", async () => {
+  const contract = (condition) =>
+    `Delivery Terms\nThe goods are ${words("mo", 80)}.\nPayment Terms\nThe price is ${words("ka", 80)}.\nPenalty Terms\nThe parties agree on one amount. The penalty is 5% of the price${condition}. The order is ${words("ru", 80)}.`;
+  const { response } = await compare(
+    { alpha: contract(""), gamma: contract(""), delta: contract(` if ${words("ze", 60)}`) },
+    { retrieved: [2, 0, 1] }
+  );
+
+  assert.match(response.text, WORSE_THAN_COMPLETE);
+});
+
+test("the first sentence of the answer says so when not every change is shown", async () => {
+  const contract = (offset, count) =>
+    Array.from({ length: count }, (_, index) =>
+      `The price of article ${index + 1} is ${100 + index * 10 + offset} euros. The order number of article ${index + 1} is printed on the box.`
+    ).join(" ");
+  const few = await compare({ alpha: contract(0, 6), gamma: contract(5, 6) });
+  const many = await compare({ alpha: contract(0, 7), gamma: contract(5, 7) });
+
+  assert.match(few.response.text, /worded the same except for the passages below/);
+  assert.equal(quotedLines(few.response.text, "gamma").filter((line) => /price of article/.test(line)).length, 6);
+  assert.match(many.response.text, WORSE_THAN_COMPLETE);
+
+  // The places in the excerpt that fits the question best come first.
+  const pages = (offset, days) => [contract(offset, 7), `Notice Period\nThe period is agreed. The notice period is ${days} days.`];
+  const ranked = await compare({ alpha: pages(0, 30), gamma: pages(5, 60) }, { retrieved: [1, 0] });
+
+  assert.ok(quotedLines(ranked.response.text, "gamma").includes("The notice period is 60 days."), ranked.response.text);
+});
+
+test("a quote says where text before it was not retrieved", async () => {
+  const signed =
+    "Every record is signed by the driver who brings the goods and by the member of the staff of the buyer who takes the goods at the gate.";
+  const contract = (figure) =>
+    `Delivery Records\n${notes("deliveries", 8)} ${signed} The penalty is ${figure}% of the price for each week of the delay. ${notes("payments", 5)}`;
+  const { response } = await compare({ alpha: contract(5), gamma: contract(10) }, { retrieved: [1] });
+
+  assert.deepEqual(quotedLines(response.text, "alpha"), [
+    "Delivery Records",
+    "…",
+    signed,
+    "The penalty is 5% of the price for each week of the delay.",
+  ]);
+});
+
+test("a line that a document repeats is not taken for the overlap of two excerpts", async () => {
+  const line = "The consultant runs one workshop of six hours with up to twelve members of the staff at the main office of the client in London.";
+
+  for (let before = 0; before < 12; before += 1) {
+    const invoice = (count) =>
+      [
+        "Statement Of Work",
+        ...Array.from({ length: before }, (_, index) => `The consultant prepares report ${index + 1} for the steering committee of the client.`),
+        ...Array(count).fill(line),
+        "The invoice is payable within 30 days.",
+      ].join("\n");
+    const { response } = await compare({ alpha: invoice(5), gamma: invoice(6) }, { retrieved: 99 });
+
+    assert.doesNotMatch(response.text, NO_DIFFERENCE, String(before));
+  }
+});
+
+test("a change that cannot be quoted is not hidden behind the same line for both documents", async () => {
+  const contract = (reply, days) =>
+    `Staff Handbook\nIs smoking allowed on the terrace?\n${reply}\nLeave is requested ${days} days in advance.\nThe handbook is reviewed once a year.`;
+
+  assert.equal((await compare({ alpha: contract("Yes.", 5), gamma: contract("No.", 5) })).response.abstained, true);
+  assert.match(
+    (await compare({ alpha: contract("Yes.", 5), gamma: contract("No.", 8) })).response.text,
+    WORSE_THAN_COMPLETE
+  );
+  // A line that is another document's file name would read as the start of its quotes.
+  const named = await compare({
+    alpha: contract("Yes, see the plan.\ncontract-gamma.pdf", 5),
+    gamma: contract("Yes, see the plan.\ncontract-gamma.pdf", 8),
+  });
+
+  assert.equal(named.response.text.match(/contract-gamma\.pdf/g).length, 1, named.response.text);
+  assertEveryLineSupported(named);
+});
+
+test("a changed cell or list item is quoted with its row or the line that opens the list", async () => {
+  const table = (price) =>
+    [["1001", "Desk", 320], ["1002", "Office chair", price], ["1003", "Lamp", 38]]
+      .map(([article, item, net]) =>
+        `Article: ${article}; Item: ${item}; Colour: grey; Size: 60 cm; Pack: 1 piece; Unit: EUR; Discount: 5%; Net price: ${net}.00 EUR`)
+      .join("\n");
+  const row = await compare({ alpha: table(171), gamma: table(162) });
+
+  assert.deepEqual(quotedLines(row.response.text, "alpha").slice(0, 2), ["Article: 1002;", "Item: Office chair;"], row.response.text);
+  assert.ok(quotedLines(row.response.text, "gamma").includes("Net price: 162.00 EUR"), row.response.text);
+  assert.doesNotMatch(row.response.text, /Lamp|Desk/);
+  assertEveryLineSupported(row);
+
+  const list = (days) =>
+    enContract(
+      `The supplier shall not be liable to the buyer for any of the following:\n1. Loss of profit.\n2. Loss of data.\n3. Loss of business.\n4. Loss of interest.\n5. Damage to the packaging.\n6. Delays of up to ${days} days.`
+    );
+  const item = await compare({ alpha: list(10), gamma: list(20) });
+
+  for (const [docId, days] of [["alpha", 10], ["gamma", 20]]) {
+    const lines = quotedLines(item.response.text, docId);
+
+    assert.ok(lines.includes("The supplier shall not be liable to the buyer for any of the following:"), item.response.text);
+    assert.ok(lines.includes(`Delays of up to ${days} days.`), item.response.text);
+    assert.ok(!lines.some((line) => /^\d+\.$/.test(line)), item.response.text);
+  }
+  assertEveryLineSupported(item);
+});
+
+test("one text in two page layouts is not quoted as two texts when some of its excerpts are missing", async () => {
+  const text = longContract(5).replaceAll("the buyer", "the Buyer");
+  const layouts = [
+    text,
+    text.replace(/(.{70}\S*) /g, "$1\n"),
+    // A line that starts with a capital letter reads like a new sentence.
+    text.replace(/ (?=Buyer)/g, "\n"),
+    pagesBefore(text, "The parties keep a written record number 4 of the deliveries"),
+    pagesBefore(text, "The penalty for late delivery is owed"),
+  ];
+
+  for (const gamma of layouts) {
+    for (const retrieved of [1, 2, [0, 2], [1, 2], [2, 3], [1, 3]]) {
+      const { response } = await compare({ alpha: text, gamma }, { retrieved });
+
+      assert.doesNotMatch(response.text, /worded/, `${JSON.stringify(retrieved)}\n${response.text}`);
+    }
+  }
+
+  // The excerpts end at other sentences, and no line is the same.
+  const alpha = `Delivery Records\n${sentences.join(" ")}`;
+  const gamma = pagesBefore(alpha.replaceAll(" Buyer", "\nBuyer"), sentences[16].replace(" Buyer", "\nBuyer"));
+
+  for (const alphaLast of [2, 3]) {
+    for (const gammaLast of [2, 3, 4]) {
+      const { response } = await compare({ alpha, gamma }, { retrieved: { alpha: [0, alphaLast], gamma: [0, gammaLast] } });
+
+      assert.doesNotMatch(response.text, /worded/, `${alphaLast} ${gammaLast}\n${response.text}`);
+    }
+  }
+});
+
+test("equal documents are called the same for every number of documents the sources can show", async () => {
+  for (const count of [2, 3, 5, 7, 8]) {
+    const texts = Object.fromEntries(Array.from({ length: count }, (_, index) => [`doc${index}`, enContract("The fee is 500 euros.")]));
+    const { modelCalls, response } = await compare(texts, { query: "Compare the fee and the price and the notices." });
+
+    assert.equal(modelCalls, 0, String(count));
+    assert.match(response.text, NO_DIFFERENCE, String(count));
+
+    // The same number of excerpts for each, however many items are asked about.
+    const long = await compare(Object.fromEntries(Object.keys(texts).map((docId) => [docId, longContract(5)])), { query: TWO_ITEMS });
+    const perDocument = Object.values(Object.groupBy(long.response.citations, ({ docId }) => docId)).map(({ length }) => length);
+
+    assert.match(long.response.text, NO_DIFFERENCE, String(count));
+    assert.deepEqual(perDocument, Array(count).fill(Math.min(2, Math.floor(8 / count))));
+  }
 });
 
 test("the server's sentence above the passages holds only while the documents are not shown to be the same", async () => {

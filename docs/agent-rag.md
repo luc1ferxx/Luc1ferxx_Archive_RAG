@@ -65,8 +65,8 @@ flowchart LR
 2. 对每份文档分别检索若干条证据：检索计划带 `topKPerDoc` 时用计划的值（agent 的检索计划都带），否则用 `RAG_COMPARE_TOP_K_PER_DOC`。
 3. 对每份文档独立 rerank。
 4. 对齐证据，分析 shared terms、近重复、数值差异和显式冲突。
-5. 每份文档检索到的全部片段文字相同时，不调模型，直接回答没有实质差异。词语重合再高也不算相同：数字对调、换了责任方、`may` 改成 `must` 都只差一两个词。换行、分页和 `5.0`/`5` 的写法不算差别。
-6. 否则由模型生成结构化 comparison answer：Summary、Per document、Agreements、Differences、Gaps。过不了闸门就换成有依据的模板；同一份文本的不同版本会按文档并排引出措辞不同的段落（`rag/evidence-statements.js`），不判断意思变没变。
+5. 每份文档检索到的全部片段文字相同时，不调模型，直接回答没有实质差异。词语重合再高也不算相同：数字对调、换了责任方、`may` 改成 `must` 都只差一两个词。换行、分页和 `5.0`/`5` 的写法不算差别。片段不全相同，但不同的那些超出来源上限放不下时，也不调模型：弃答，并请用户少选几份文档或只问一项。
+6. 否则由模型生成结构化 comparison answer：Summary、Per document、Agreements、Differences、Gaps。过不了闸门就换成有依据的差异模板；同一份文本的不同版本还会按文档并排引出措辞不同的段落（`rag/evidence-statements.js`；模板过不了闸门时只引这些段落），不判断意思变没变。两样都没有就弃答。
 
 ## Skill registry
 

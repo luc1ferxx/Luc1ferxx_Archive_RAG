@@ -91,6 +91,36 @@ test("a document's name stays above the claims that are kept, and goes with the 
   );
 });
 
+test("a document's name is not printed above a claim about another document", () => {
+  const { text } = finalizeGroundedAnswer({
+    answerText: [
+      "These contracts have a penalty:",
+      "- alpha.pdf",
+      "- gamma.pdf",
+      "The penalty is 5% of the price. [Source 1]",
+      "gamma.pdf:",
+      "- The fee is waived. [Source 2]",
+      "Payment is due in 45 days. [Source 1]",
+    ].join("\n"),
+    citations: [
+      { rank: 1, docId: "alpha", fileName: "alpha.pdf", excerpt: "The penalty is 5% of the price. Payment is due in 45 days." },
+      { rank: 2, docId: "gamma", fileName: "gamma.pdf", excerpt: "Payment is due in 30 days." },
+    ],
+  });
+
+  assert.equal(text, "The penalty is 5% of the price. [Source 1]\nPayment is due in 45 days. [Source 1]");
+});
+
+test("a sentence cut in two parts ends in one mark", () => {
+  const sentence = "The supplier must deliver in 5 days, and the buyer must pay in 30 days.";
+  const { text } = finalizeGroundedAnswer({
+    answerText: `${sentence} [Source 1]\nThe goods are blue. [Source 1]`,
+    citations: [{ rank: 1, docId: "alpha", fileName: "alpha.pdf", excerpt: sentence }],
+  });
+
+  assert.equal(text, "The supplier must deliver in 5 days. [Source 1]\nthe buyer must pay in 30 days. [Source 1]");
+});
+
 test("an answer of headings and document names alone states nothing", () => {
   const finalized = finalizeGroundedAnswer({
     answerText: "Summary:\nPer document:\nalpha.pdf:\nDifferences:",

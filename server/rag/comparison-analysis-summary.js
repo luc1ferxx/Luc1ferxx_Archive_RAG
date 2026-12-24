@@ -41,22 +41,16 @@ export const buildComparisonAnalysisSummary = (analysis = {}) => ({
   ),
 });
 
-export const buildComparisonAnalysisFromEvidence = ({
-  documents = [],
-  perDocumentResults = new Map(),
-  query = "",
-} = {}) => {
-  const alignment = alignComparisonEvidence({
-    query,
-    documents,
-    perDocumentResults,
-  });
+export const analyzeAlignedEvidence = ({ alignment, query = "" }) => {
   const analysis = analyzeComparison({ alignment });
   // Agreement on the available excerpts does not establish agreement on
   // every requested item. Recompute from the actual contexts on replay too.
   const requirements = buildEvidenceRequirements({ query, mode: "compare" });
   if (requirements.length > 1) {
-    analysis.requirementCoverage = buildComparisonCoverage({ requirements, resultsByDocument: perDocumentResults });
+    analysis.requirementCoverage = buildComparisonCoverage({
+      requirements,
+      resultsByDocument: new Map(alignment.perDocument.map(({ docId, results }) => [docId, results])),
+    });
     if (analysis.requirementCoverage.some(({ missingDocIds }) => missingDocIds.length)) {
       analysis.shouldShortCircuitNoMaterialDifference = false;
     }
@@ -68,6 +62,16 @@ export const buildComparisonAnalysisFromEvidence = ({
     summary: buildComparisonAnalysisSummary(analysis),
   };
 };
+
+export const buildComparisonAnalysisFromEvidence = ({
+  documents = [],
+  perDocumentResults = new Map(),
+  query = "",
+} = {}) =>
+  analyzeAlignedEvidence({
+    alignment: alignComparisonEvidence({ query, documents, perDocumentResults }),
+    query,
+  });
 
 export const buildComparisonAnalysisFromContexts = ({
   documents = [],

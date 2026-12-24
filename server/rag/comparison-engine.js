@@ -91,6 +91,8 @@ const hasComparableEvidence = (entry = {}) =>
   entry.hasComparableEvidence ??
   (entry.results?.length > 0 && entry.canonicalSentenceSet?.size > 0);
 
+const withoutFigures = (terms) => new Set([...terms].filter((term) => !/\d/.test(term)));
+
 const analyzePair = (leftEntry, rightEntry) => {
   const leftNumericBindings = leftEntry.numericBindingsBySentence ?? new Map();
   const rightNumericBindings = rightEntry.numericBindingsBySentence ?? new Map();
@@ -156,11 +158,11 @@ const analyzePair = (leftEntry, rightEntry) => {
     rightEntailedByLeft:
       semanticEvidenceMatch ||
       isSubsetOf(rightEntry.plainOrderStatements, leftEntry.plainOrderStatements),
-    equivalenceMethod: exactEvidenceMatch
-      ? "exact"
-      : semanticEvidenceMatch
-        ? "bidirectional_claim_support"
-        : "none",
+    equivalenceMethod: exactEvidenceMatch ? "exact" : semanticEvidenceMatch ? "word_order" : "none",
+    // Nearly the same words, whatever the figures: two versions of one text.
+    isVersionPair:
+      getJaccardSimilarity(withoutFigures(leftEntry.termSet), withoutFigures(rightEntry.termSet)) >=
+      NEAR_DUPLICATE_TERM_JACCARD,
     explicitConflict,
     numericBindingConflict,
     semanticConflict,
@@ -168,12 +170,6 @@ const analyzePair = (leftEntry, rightEntry) => {
     numericTokensOnlyInRight,
   };
 };
-
-// Whether the documents are versions of one text: every two of them use nearly
-// the same words.
-export const areVersionsOfOneText = ({ pairwiseAnalysis = [] }) =>
-  pairwiseAnalysis.length > 0 &&
-  pairwiseAnalysis.every(({ termJaccard }) => termJaccard >= NEAR_DUPLICATE_TERM_JACCARD);
 
 export const analyzeComparison = ({ alignment }) => {
   const evidenceCounts = alignment.perDocument.map((entry) => entry.results.length);
@@ -217,6 +213,8 @@ export const analyzeComparison = ({ alignment }) => {
     explicitConflictPairs,
     likelyNoMaterialDifferencePairs,
     shouldShortCircuitNoMaterialDifference,
+    areVersionsOfOneText:
+      pairwiseAnalysis.length > 0 && pairwiseAnalysis.every(({ isVersionPair }) => isVersionPair),
     perDocumentSummary: alignment.perDocument.map((entry) => ({
       docId: entry.docId,
       fileName: entry.fileName,

@@ -1,35 +1,45 @@
 import { prepareComparisonSourceBundle } from "./answer-writer.js";
-import { buildComparisonAnalysisFromContexts } from "./comparison-analysis-summary.js";
-import { analyzeComparison, areVersionsOfOneText } from "./comparison-engine.js";
+import { getResultKey } from "./citations.js";
+import { analyzeAlignedEvidence, buildComparisonAnalysisFromContexts } from "./comparison-analysis-summary.js";
+import { getMaxComparisonSources } from "./config.js";
 
 // The sources of a comparison and what they say. Whether the documents are the
-// same is read from every retrieved excerpt, not only from those that become a
-// source: versions of one text differ in a few places, and any excerpt can
-// hold one. They get as many sources as the limit allows, and so does a
-// comparison whose usual two excerpts of each document say something else than
-// all of them.
+// same, or versions of one text, is read from every retrieved excerpt, not
+// only from those that become a source: versions differ in a few places, and any
+// excerpt can hold one. They get as many sources as the limit allows, the same
+// number for each document: an excerpt of one of them alone shows nothing.
 export const selectComparisonSources = ({ documents, query, requirements, retrievalAlignment }) => {
-  const retrieved = analyzeComparison({ alignment: retrievalAlignment });
-  const isSame = retrieved.shouldShortCircuitNoMaterialDifference;
-  const select = (everyExcerpt) => {
-    const bundle = prepareComparisonSourceBundle({ alignment: retrievalAlignment, requirements, everyExcerpt });
+  const { analysis: retrieved, summary } = analyzeAlignedEvidence({ alignment: retrievalAlignment, query });
+  const { areVersionsOfOneText, shouldShortCircuitNoMaterialDifference: isSame } = retrieved;
+  const share = Math.floor(getMaxComparisonSources() / documents.length);
+  const select = (resultsPerDocument) => {
+    const bundle = prepareComparisonSourceBundle({ alignment: retrievalAlignment, requirements, resultsPerDocument });
 
     return {
       bundle,
       ...buildComparisonAnalysisFromContexts({ query, documents, retrievedContexts: bundle.retrievedContexts }),
     };
   };
-  let selected = select(!isSame && areVersionsOfOneText(retrieved));
+  const isLikeRetrieved = ({ analysis }) => analysis.shouldShortCircuitNoMaterialDifference === isSame;
+  let selected = select(areVersionsOfOneText && !isSame ? share : null);
 
-  if (selected.analysis.shouldShortCircuitNoMaterialDifference !== isSame) {
-    selected = select(true);
+  if (!isLikeRetrieved(selected)) {
+    selected = select(share);
   }
 
-  if (selected.analysis.shouldShortCircuitNoMaterialDifference && !isSame) {
-    selected.analysis.differenceOutsideSources = true;
-    selected.analysis.shouldShortCircuitNoMaterialDifference = false;
-    selected.summary.shouldShortCircuitNoMaterialDifference = false;
+  // The limit left out the excerpts that show it.
+  if (!isLikeRetrieved(selected)) {
+    selected.analysis.shouldShortCircuitNoMaterialDifference = isSame;
+    selected.analysis.differenceOutsideSources = !isSame;
+    selected.summary = summary;
   }
+
+  const sources = new Set(selected.bundle.rankedResults.map(getResultKey));
+
+  selected.analysis.areVersionsOfOneText = areVersionsOfOneText;
+  selected.analysis.hasMoreExcerpts = retrievalAlignment.perDocument.some(({ results }) =>
+    results.some((result) => !sources.has(getResultKey(result)))
+  );
 
   return selected;
 };

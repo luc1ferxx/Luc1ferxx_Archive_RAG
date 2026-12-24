@@ -1035,13 +1035,15 @@ const validateSyntheticIntegrity = ({
         : evaluateClaimSupport({
             answerText: caseResult?.answer,
             citations: trustedCitations,
-            comparisonAnalysisSummary: expectsNoMaterialDifference
+            // Whether the documents are the same, as the corpus has it and not
+            // as the report claims.
+            comparisonAnalysisSummary: expectedCase.type === "compare"
               ? {
                   comparedDocIds: trustedCitations.map(
                     (citation) => citation.docId
                   ),
                   explicitConflictPairs: [],
-                  shouldShortCircuitNoMaterialDifference: true,
+                  shouldShortCircuitNoMaterialDifference: expectsNoMaterialDifference,
                 }
               : null,
           });

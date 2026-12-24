@@ -306,9 +306,9 @@ export const finalizeAgentRun = async ({
   );
   const comparisonAnalysisSummary = customComparisonResult
     ? getComparisonAnalysisSummary(customComparisonResult)
-    : !primaryCustomResult && !effectiveResearchBrief && effectiveRagResult?.ok
-    ? effectiveRagResult.value.comparisonAnalysisSummary ?? null
-    : null;
+    : primaryCustomResult
+    ? null
+    : getComparisonAnalysisSummary(effectiveResearchBrief ?? (effectiveRagResult?.ok ? effectiveRagResult : null));
   const verifyMixedResearchGraph = Boolean(
     customSkillGraphExecuted && primaryCustomResult && effectiveResearchBrief
   );

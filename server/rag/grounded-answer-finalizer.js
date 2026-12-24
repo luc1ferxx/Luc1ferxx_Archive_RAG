@@ -1,6 +1,6 @@
 import { evaluateClaimSupport } from "./agent-self-check.js";
 import { filterCitationsToSourceRanks } from "./source-labels.js";
-import { isStructuralSectionHeading } from "./self-check/attribution.js";
+import { createStructuralClaimLabelTest, isStructuralSectionHeading } from "./self-check/attribution.js";
 import { splitAnswerStructure } from "./self-check/claims.js";
 import { normalizeStructuralClaimLabel } from "./self-check/text.js";
 
@@ -94,7 +94,8 @@ export const formatSupportedClaim = ({ claim, citations }) => {
     return "";
   }
 
-  const sentence = ensureTerminalPunctuation(stripped);
+  // A sentence cut at ", and" ends in the comma.
+  const sentence = ensureTerminalPunctuation(stripped.replace(/[,;:，；：、]+$/u, ""));
   const verifiedSourceRanks = claim.supportedSourceRanks ?? [];
   const supportingCitations = filterCitationsToSourceRanks({
     sourceRanks: verifiedSourceRanks,
@@ -126,17 +127,27 @@ const buildFinalizedText = ({ claimSupport, citations, nodes = [] }) => {
   }
 
   const finalizedLines = [];
-  // The name of the document the next claims are about, for as long as none of
-  // them is kept.
+  // The name of a document, and the claims kept below it so far.
   let label = null;
+  const placeLabel = () => {
+    const names = ({ supportedSourceRanks: sourceRanks }) =>
+      createStructuralClaimLabelTest(filterCitationsToSourceRanks({ sourceRanks, citations }))(label.text);
+
+    // Not above a claim about another document.
+    if (label?.claims.length > 0 && label.claims.every(names)) {
+      finalizedLines.splice(label.index, 0, label.text);
+    }
+  };
 
   for (const node of nodes) {
     if (node.type === "label") {
-      label = node.text;
+      placeLabel();
+      label = { claims: [], index: finalizedLines.length, text: node.text };
       continue;
     }
 
     if (node.type === "heading") {
+      placeLabel();
       label = null;
 
       if (
@@ -158,10 +169,12 @@ const buildFinalizedText = ({ claimSupport, citations, nodes = [] }) => {
     const formattedClaim = formatSupportedClaim({ claim, citations });
 
     if (formattedClaim) {
-      finalizedLines.push(...(label ? [label] : []), formattedClaim);
-      label = null;
+      finalizedLines.push(formattedClaim);
+      label?.claims.push(claim);
     }
   }
+
+  placeLabel();
 
   return finalizedLines.join("\n");
 };

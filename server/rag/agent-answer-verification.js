@@ -197,10 +197,13 @@ export const runFinalAnswerVerification = ({
   }
 
   if (!hasCheckableCitationText(evidenceCitations)) {
-    const finalizer = buildGroundedAbstention({
-      answerText,
-      claimSupport: check.claimSupport,
-    });
+    // A Skill that refuses without sources gives the server's own reason, and
+    // what to do about it ("Select fewer documents ..."): nothing to check.
+    const refusal = primaryCustomResult?.abstained && citations.length === 0 ? primaryCustomResult.text : "";
+    const finalizer = {
+      ...buildGroundedAbstention({ answerText, claimSupport: check.claimSupport }),
+      ...(refusal ? { text: refusal, changed: refusal !== answerText, removedClaims: [] } : {}),
+    };
 
     addTraceStep?.({
       type: "answer_finalizer",

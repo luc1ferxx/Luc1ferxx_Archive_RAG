@@ -35,8 +35,8 @@
 //
 // EXPECTED SELF-TEST RESULT: 18/18. The comparison answer has three stages
 // (answer-writer.js writeComparisonAnswer): use the model's text if it passes
-// isSafeStructuredDifferenceAnswer, else fall back to an engine-constructed
-// buildGroundedDifferenceAnswer, else abstain. Both the self-test and a real qwen2.5:7b
+// assessStructuredDifferenceAnswer, else fall back to an engine-constructed
+// buildFallbackAnswer, else abstain. Both the self-test and a real qwen2.5:7b
 // run currently pass through the engine fallback; a paraphrasing model's own text
 // ("a 12-month period" for "twelve (12) months ... shall not exceed") is still rejected
 // by the lexical claim check, which is a known limit, not a harness defect.
@@ -54,7 +54,7 @@
 // provider, whose completeText returns hand-written canned strings, and asserts only
 // engine-derived structured fields. It covers the comparison engine and the MCP
 // serialization seam, not a model writing a correct comparison. Whether a real model clears
-// isSafeStructuredDifferenceAnswer on these fixtures is exactly what this harness measures
+// assessStructuredDifferenceAnswer on these fixtures is exactly what this harness measures
 // and what nothing else does.
 
 import "dotenv/config";

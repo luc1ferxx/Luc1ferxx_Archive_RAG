@@ -19,6 +19,7 @@ import {
   pickDocumentLocation,
 } from "./citations.js";
 import { evaluateClaimSupport } from "./agent-self-check.js";
+import { createSelfCheckEvidenceContext } from "./self-check/evidence-context.js";
 import { normalizeGroupedSourceLabels } from "./self-check/text.js";
 import { splitAnswerStructure } from "./self-check/claims.js";
 import { OTHER_WORDING_CLAIMS } from "./self-check/patterns.js";
@@ -34,13 +35,12 @@ import {
 import { createAnswerDraftReleaser } from "./answer-drafts.js";
 import { normalizeWhitespace } from "./text-utils.js";
 import { buildComparisonAnalysisSummary } from "./comparison-analysis-summary.js";
-import { areVersionsOfOneText } from "./comparison-engine.js";
 import { evaluateBidirectionalEvidenceEntailment } from "./comparison-equivalence.js";
 import { getComparisonSourceBudget, prioritizeComparisonItems } from "./comparison-coverage.js";
 import {
   findOtherWording,
-  followsGap,
   isBareHeadingSentence,
+  isListMark,
   listEvidenceSentences,
   listStatements,
   splitEvidenceSentences,
@@ -541,9 +541,13 @@ const buildDocEvidenceEntries = (bundle) => {
   }));
 };
 
-// The claim check ends a claim at a semicolon, so the label goes before it.
-const labelQuote = (text, ranks) =>
-  ranks.length > 0 ? text.replace(/\s*([;；]*)$/, ` ${formatSourceLabels(ranks)}$1`) : text;
+// Without its own heading or list mark. The claim check ends a claim at a
+// semicolon, so the label goes before it.
+const labelQuote = (text, ranks) => {
+  const quote = text.replace(/^(?:#{1,6}|[-*])\s+/, "");
+
+  return ranks.length > 0 ? quote.replace(/\s*([;；]*)$/, ` ${formatSourceLabels(ranks)}$1`) : quote;
+};
 
 const collectSharedFactLines = (docEntries, limit = 3) => {
   if (docEntries.length === 0) {
@@ -683,6 +687,9 @@ const buildGroundedDifferenceSections = ({ analysis, bundle }) => {
     : { differenceLines, perDocumentLines };
 };
 
+// Stands for text of a document that the answer does not quote.
+const LEFT_OUT = "- …";
+
 // The passages in which versions of one text are not worded the same, quoted
 // side by side. This needs no judgement of what the words mean, so it is the
 // answer for a difference that no other check can confirm: who owes whom,
@@ -690,9 +697,26 @@ const buildGroundedDifferenceSections = ({ analysis, bundle }) => {
 // are not versions of one text, one of them has no evidence, or the sources
 // hold no such passage.
 const buildOtherWordingSections = ({ analysis, bundle }) => {
-  if (!areVersionsOfOneText(analysis) || analysis.missingDocuments.length > 0) {
+  if (!analysis.areVersionsOfOneText || analysis.missingDocuments.length > 0) {
     return null;
   }
+
+  const evidence = {
+    citations: attachRetrievedEvidence({
+      citations: bundle.citations,
+      retrievedContexts: bundle.retrievedContexts,
+    }),
+    comparisonAnalysisSummary: buildComparisonAnalysisSummary(analysis),
+    evidenceContext: createSelfCheckEvidenceContext(),
+  };
+  const quote = ({ ranks, text }) => `- ${labelQuote(text, ranks)}`;
+  // Not what the claim check reads as a heading or refuses: the finalizer would
+  // delete it, and the passage would look like one that is not there.
+  const canQuote = (statement) => {
+    const { claims } = evaluateClaimSupport({ answerText: quote(statement), ...evidence });
+
+    return claims.length > 0 && claims.every(({ supported }) => supported);
+  };
 
   const documents = analysis.perDocumentSummary.map(({ chunkCount, docId, fileName }) => ({
     chunkCount,
@@ -701,35 +725,39 @@ const buildOtherWordingSections = ({ analysis, bundle }) => {
       bundle.rankedResults.filter((result) => describeResultDocument(result).docId === docId)
     ),
   }));
-  const otherWording = findOtherWording(documents);
+  const otherWording = findOtherWording(documents, canQuote);
 
   if (!otherWording) {
     return null;
   }
 
   const { isComplete, isReordered, quotes } = otherWording;
+  const hasAll = !analysis.hasMoreExcerpts;
   const claim =
-    OTHER_WORDING_CLAIMS[isReordered ? "reordered" : isComplete ? "complete" : "partial"];
+    OTHER_WORDING_CLAIMS[hasAll && isReordered ? "reordered" : hasAll && isComplete ? "complete" : "partial"];
   const sourceLabels = formatSourceLabels(documents.map(({ statements }) => statements[0].ranks[0]));
 
   return {
     differenceLines: [],
-    perDocumentLines: documents.flatMap(({ fileName, statements }, documentIndex) => [
-      ...(quotes[documentIndex].length > 0 ? [`${fileName}:`] : []),
-      ...quotes[documentIndex].flatMap((index, position, indexes) => {
-        const { ranks, text } = statements[index];
+    perDocumentLines: documents.flatMap(({ fileName, statements }, documentIndex) => {
+      const lines = quotes[documentIndex].flatMap((index, position, indexes) => {
+        const statement = statements[index];
         // A list number is left out without a mark.
         const isGap =
           position > 0 &&
-          (statements.slice(indexes[position - 1] + 1, index).some((statement) => /\p{L}/u.test(statement.text)) ||
-            followsGap(statements, index));
+          (statement?.followsGap ||
+            statements
+              .slice(Math.ceil(indexes[position - 1] + 0.5), Math.ceil(index))
+              .some((skipped) => !isListMark(skipped)));
 
-        return [
-          ...(isGap ? ["- …"] : []),
-          `- ${labelQuote(text.replace(/^(?:#{1,6}|[-*])\s+/, ""), ranks)}`,
-        ];
-      }),
-    ]),
+        return [...(isGap ? [LEFT_OUT] : []), statement && canQuote(statement) ? quote(statement) : LEFT_OUT];
+      });
+
+      return [
+        ...(lines.length > 0 ? [`${fileName}:`] : []),
+        ...lines.filter((line, index) => line !== LEFT_OUT || lines[index - 1] !== LEFT_OUT),
+      ];
+    }),
     summaryLines: [`- ${claim}. ${sourceLabels}`],
   };
 };
@@ -747,23 +775,16 @@ const renderGroundedDifferenceSections = ({ differenceLines, perDocumentLines, s
   ].join("\n");
 
 // The answer when the model's own did not pass: the difference template if the
-// gate accepts it, and with it every passage that is not worded the same (the
+// gate accepts it, and with it the passages that are not worded the same (the
 // template sets one sentence of each document side by side); else those
-// passages alone.
+// passages alone. The template alone would hide the other passages.
 const buildFallbackAnswer = ({ analysis, bundle }) => {
   const template = buildGroundedDifferenceSections({ analysis, bundle });
   const otherWording = buildOtherWordingSections({ analysis, bundle });
-  const templates = [
-    template && otherWording && { ...otherWording, differenceLines: template.differenceLines },
-    template,
-  ];
-  const sections = templates.find(
-    (candidate) =>
-      candidate &&
-      assessStructuredDifferenceAnswer({ analysis, bundle, text: renderGroundedDifferenceSections(candidate) }).safe
-  );
+  const sections = template && { ...template, ...otherWording, differenceLines: template.differenceLines };
 
-  return sections
+  return sections &&
+    assessStructuredDifferenceAnswer({ analysis, bundle, text: renderGroundedDifferenceSections(sections) }).safe
     ? { fallback: "grounded_template", sections }
     : otherWording && { fallback: "other_wording", sections: otherWording };
 };
@@ -1034,9 +1055,9 @@ export const prepareQASourceBundle = ({ results }) => {
   };
 };
 
-// everyExcerpt: as many excerpts of each document as the source limit allows,
-// those that are not the same in all documents first.
-export const prepareComparisonSourceBundle = ({ alignment, requirements = [], everyExcerpt = false }) => {
+// resultsPerDocument: the most sources a document can have, those that are not
+// the same in all documents first. By default two, or one for each item.
+export const prepareComparisonSourceBundle = ({ alignment, requirements = [], resultsPerDocument = null }) => {
   const budget = getComparisonSourceBudget(alignment.perDocument.map((entry) => entry.docId));
   // executeDocumentRag asks the caller to narrow the scope before retrieval.
   // Other callers must never accidentally build an incomplete comparison.
@@ -1069,13 +1090,13 @@ export const prepareComparisonSourceBundle = ({ alignment, requirements = [], ev
   for (let index = 1; index < requirements.length && flattenedResults.length < budget.limit; index++) {
     for (const entry of ordered) {
       if (flattenedResults.length >= budget.limit) break;
-      if (index < entry.priorityCount) appendResult(entry.results[index]);
+      if (index < Math.min(entry.priorityCount, resultsPerDocument ?? Infinity)) appendResult(entry.results[index]);
     }
   }
 
   const extraCandidates = buildComparisonExtraCandidates(
     { perDocument },
-    everyExcerpt ? Infinity : DEFAULT_COMPARE_RESULTS_PER_DOC
+    resultsPerDocument ?? DEFAULT_COMPARE_RESULTS_PER_DOC
   ).sort(compareCandidatePriority);
 
   for (const candidate of extraCandidates) {
@@ -1262,7 +1283,9 @@ export const writeComparisonAnswer = async ({
     const abstainReason =
       "The retrieved excerpts of these documents are not all the same, but the ones that differ exceed the comparison source limit. Select fewer documents or ask about one item.";
 
-    return { text: abstainReason, citations: bundle.citations, abstained: true, abstainReason };
+    // No citations, like the refusal of too many documents: with sources, the
+    // finalizer replaces the advice by its own sentence.
+    return { text: abstainReason, citations: [], abstained: true, abstainReason };
   }
 
   const diagnostics = buildComparisonDiagnostics({
