@@ -172,6 +172,14 @@ export const NO_DIFFERENCE_RELATION_PATTERN =
   /\b(?:no\b.*\bdifferences?\b|no\b.*\b(?:conflicting values?|conflicts?)\b.*\b(?:retrieved|cited|evidence)\b|retrieved evidence aligns on (?:the )?key facts)\b/i;
 export const EVIDENCE_SCOPED_NO_DIFFERENCE_PATTERN =
   /\b(?:no\b.*\b(?:material differences?|conflicting values?|conflicts?)\b.*\b(?:retrieved|cited|evidence)|retrieved evidence aligns on (?:the )?key facts)\b/i;
+// The sentences the server itself writes above passages that versions of one
+// text do not word the same (answer-writer.js). They hold whenever the
+// documents were not shown to be the same; no document has to say them.
+export const OTHER_WORDING_CLAIMS = {
+  complete: "The cited evidence is worded the same except for the passages below, which may change its meaning",
+  partial: "The cited evidence is worded in another way at least in the passages below, which may change its meaning",
+  reordered: "The cited evidence has the same sentences in another order, which may change its meaning",
+};
 export const COMPARISON_SCAFFOLD_TERMS = new Set([
   "all",
   "both",

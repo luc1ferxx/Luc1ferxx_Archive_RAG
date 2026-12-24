@@ -12,6 +12,7 @@ import { toDependencyOutageError } from "../dependency-outage.js";
 import { CAPABILITY_IDS } from "../capabilities/index.js";
 import { attachRetrievedEvidence } from "../citations.js";
 import { getDocumentFormatForMimeType } from "../document-formats.js";
+import { OTHER_WORDING_CLAIMS } from "../self-check/patterns.js";
 import { rebaseEvidenceResults } from "../source-labels.js";
 import { serializeError } from "../../lib/error-text.js";
 import { normalizeTrimmedText as normalizeText } from "../../lib/normalize-text.js";
@@ -582,6 +583,15 @@ const createDocumentDiscoverySkill = () => ({
     ),
 });
 
+// The sentence the server puts above the quotes of a comparison holds only by
+// the summary of that comparison. Not when a lookup was no comparison: with a
+// summary, the final check gives no sentence the source label of its line.
+const findComparisonSummary = (results) =>
+  results.every((result) => result.comparisonAnalysisSummary)
+    ? results.find(({ text }) => Object.values(OTHER_WORDING_CLAIMS).some((claim) => text?.includes(claim)))
+        ?.comparisonAnalysisSummary ?? null
+    : null;
+
 const createResearchBriefSkill = () => ({
   id: AGENT_SKILL_IDS.researchBrief,
   version: BUILT_IN_SKILL_VERSION,
@@ -714,6 +724,7 @@ const createResearchBriefSkill = () => ({
         results.push(result);
         evidenceResults.push({
           ...result,
+          comparisonAnalysisSummary: value.comparisonAnalysisSummary,
           citations: attachRetrievedEvidence({
             citations,
             retrievedContexts: value.retrievedContexts ?? [],
@@ -774,6 +785,7 @@ const createResearchBriefSkill = () => ({
       value: {
         ...brief,
         evidenceCitations,
+        comparisonAnalysisSummary: findComparisonSummary(evidenceResults),
       },
       text: brief.text,
       citations: brief.citations ?? [],

@@ -785,6 +785,89 @@ test("finalization fails closed when a custom answer has no checkable evidence",
   );
 });
 
+test("a Skill that refuses without sources keeps its own advice", async () => {
+  const refusal = "The excerpts that differ exceed the comparison source limit. Select fewer documents or ask about one item.";
+  const finalize = async (...results) => {
+    const response = await finalizeAgentRun({
+      addTraceStep: () => {},
+      buildAgentObservability: ({ agentMode }) => ({ agentMode }),
+      customSkillGraphExecuted: results.length > 1,
+      customSkillResults: results.map((result) => ({ ok: true, skillVersion: "1.0.0", citations: [], ...result })),
+      customSkills: results.map(({ skillId }) => ({ id: skillId })),
+      docIds: ["doc-1", "doc-2"],
+      getAgentSkills: () => [],
+      getBudgetSnapshot: () => ({ used: { customSkillCalls: 1 } }),
+      plan: { mode: "compare_documents" },
+      question: "Compare the contracts.",
+      recordAgentTrace: async () => {},
+      recordWorkingMemoryClaimSupport: () => {},
+      recordWorkingMemoryGaps: () => {},
+      researchBrief: null,
+      skippedWebBecauseBudget: false,
+      trace: [],
+      webResult: null,
+      workingMemory: {},
+    });
+
+    assert.equal(response.body.ragAbstained, true);
+    return response.body.agentAnswer;
+  };
+
+  assert.equal(await finalize({ skillId: "compare_documents", text: refusal, abstained: true }), refusal);
+  // Not what another Skill says without a source.
+  assert.equal(
+    await finalize(
+      { skillId: "compare_documents", text: refusal, abstained: true },
+      { skillId: "risk_review", text: "CFO approval is required for every refund." }
+    ),
+    refusal
+  );
+});
+
+test("a research brief keeps the server's own sentence above the quotes of a comparison", async () => {
+  const [left, right] = [5, 10].map((figure) => `The penalty is ${figure}% of the price.`);
+  const text = [
+    "Summary:",
+    "- The cited evidence is worded the same except for the passages below, which may change its meaning. [Source 1] [Source 2]",
+    "Per document:",
+    `- ${left} [Source 1]`,
+    `- ${right} [Source 2]`,
+  ].join("\n");
+  const citations = [left, right].map((excerpt, index) => ({ rank: index + 1, docId: `doc-${index + 1}`, excerpt }));
+  const response = await finalizeAgentRun({
+    addTraceStep: () => {},
+    buildAgentObservability: ({ agentMode }) => ({ agentMode }),
+    customSkillResults: [],
+    customSkills: [],
+    docIds: ["doc-1", "doc-2"],
+    getAgentSkills: () => [],
+    getBudgetSnapshot: () => ({ used: {} }),
+    plan: { mode: "research_brief" },
+    question: "Write a brief about the penalties.",
+    recordAgentTrace: async () => {},
+    recordWorkingMemoryClaimSupport: () => {},
+    recordWorkingMemoryGaps: () => {},
+    researchBrief: {
+      text: `Key Findings\n${text}`,
+      citations,
+      comparisonAnalysisSummary: {
+        comparedDocIds: ["doc-1", "doc-2"],
+        explicitConflictPairs: [],
+        shouldShortCircuitNoMaterialDifference: false,
+      },
+      findings: [{ status: "completed", text, citations, abstained: false }],
+    },
+    skippedWebBecauseBudget: false,
+    trace: [],
+    webResult: null,
+    workingMemory: {},
+  });
+
+  assert.equal(response.body.agentAnswer, `Key Findings\n${text}`);
+  assert.equal(response.body.researchBrief.findings[0].text, text);
+  assert.equal(response.body.researchBrief.comparisonAnalysisSummary, undefined);
+});
+
 test("finalization flow verifies and finalizes research brief answers", async () => {
   const trace = [];
   const claimSupportRecords = [];

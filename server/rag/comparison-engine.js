@@ -1,7 +1,3 @@
-import {
-  evaluateBidirectionalEvidenceEntailment,
-} from "./comparison-equivalence.js";
-
 const NEAR_DUPLICATE_TERM_JACCARD = 0.75;
 const NEAR_DUPLICATE_SENTENCE_OVERLAP = 0.6;
 const STRONG_NEAR_DUPLICATE_TERM_JACCARD = 0.85;
@@ -52,19 +48,10 @@ const getOverlapCoefficient = (leftSet, rightSet) => {
 const getSortedSetDifference = (leftSet, rightSet) =>
   [...leftSet].filter((value) => !rightSet.has(value)).sort((left, right) => left.localeCompare(right));
 
+const isSubsetOf = (subset, set) => [...subset].every((value) => set.has(value));
+
 const haveSameSetValues = (leftSet, rightSet) =>
-  leftSet.size === rightSet.size &&
-  [...leftSet].every((value) => rightSet.has(value));
-
-const haveSameNumericBindings = (leftBindings, rightBindings) =>
-  leftBindings.size === rightBindings.size &&
-  [...leftBindings].every(([sentence, leftSignatures]) => {
-    const rightSignatures = rightBindings.get(sentence);
-
-    return Boolean(
-      rightSignatures && haveSameSetValues(leftSignatures, rightSignatures)
-    );
-  });
+  leftSet.size === rightSet.size && isSubsetOf(leftSet, rightSet);
 
 const hasNumericBindingConflict = (leftBindings, rightBindings) =>
   [...leftBindings].some(([sentence, leftSignatures]) => {
@@ -104,6 +91,8 @@ const hasComparableEvidence = (entry = {}) =>
   entry.hasComparableEvidence ??
   (entry.results?.length > 0 && entry.canonicalSentenceSet?.size > 0);
 
+const withoutFigures = (terms) => new Set([...terms].filter((term) => !/\d/.test(term)));
+
 const analyzePair = (leftEntry, rightEntry) => {
   const leftNumericBindings = leftEntry.numericBindingsBySentence ?? new Map();
   const rightNumericBindings = rightEntry.numericBindingsBySentence ?? new Map();
@@ -130,27 +119,15 @@ const analyzePair = (leftEntry, rightEntry) => {
     leftNumericBindings,
     rightNumericBindings
   );
+  // The same only when the text is the same: every other difference in wording
+  // (who owes whom, "may" or "must", a figure in words, the order of the
+  // sentences) can be a difference in meaning, and word counts cannot tell.
+  const comparable = hasComparableEvidence(leftEntry) && hasComparableEvidence(rightEntry);
   const exactEvidenceMatch =
-    hasComparableEvidence(leftEntry) &&
-    hasComparableEvidence(rightEntry) &&
-    haveSameSetValues(
-      leftEntry.canonicalSentenceSet,
-      rightEntry.canonicalSentenceSet
-    ) &&
-    haveSameSetValues(leftEntry.numericTokenSet, rightEntry.numericTokenSet) &&
-    haveSameNumericBindings(leftNumericBindings, rightNumericBindings);
-  const semanticEntailment = exactEvidenceMatch
-    ? {
-        leftEntailedByRight: true,
-        rightEntailedByLeft: true,
-      }
-    : evaluateBidirectionalEvidenceEntailment({
-        leftText: leftEntry.evidenceText,
-        rightText: rightEntry.evidenceText,
-      });
+    comparable && leftEntry.comparableText === rightEntry.comparableText;
   const semanticEvidenceMatch =
-    semanticEntailment.leftEntailedByRight &&
-    semanticEntailment.rightEntailedByLeft;
+    exactEvidenceMatch ||
+    (comparable && leftEntry.plainOrderText === rightEntry.plainOrderText);
   const nearDuplicate =
     termJaccard >= NEAR_DUPLICATE_TERM_JACCARD &&
     sentenceOverlap >= NEAR_DUPLICATE_SENTENCE_OVERLAP;
@@ -175,13 +152,17 @@ const analyzePair = (leftEntry, rightEntry) => {
     strongNearDuplicate,
     exactEvidenceMatch,
     semanticEvidenceMatch,
-    leftEntailedByRight: semanticEntailment.leftEntailedByRight,
-    rightEntailedByLeft: semanticEntailment.rightEntailedByLeft,
-    equivalenceMethod: exactEvidenceMatch
-      ? "exact"
-      : semanticEvidenceMatch
-        ? "bidirectional_claim_support"
-        : "none",
+    leftEntailedByRight:
+      semanticEvidenceMatch ||
+      isSubsetOf(leftEntry.plainOrderStatements, rightEntry.plainOrderStatements),
+    rightEntailedByLeft:
+      semanticEvidenceMatch ||
+      isSubsetOf(rightEntry.plainOrderStatements, leftEntry.plainOrderStatements),
+    equivalenceMethod: exactEvidenceMatch ? "exact" : semanticEvidenceMatch ? "word_order" : "none",
+    // Nearly the same words, whatever the figures: two versions of one text.
+    isVersionPair:
+      getJaccardSimilarity(withoutFigures(leftEntry.termSet), withoutFigures(rightEntry.termSet)) >=
+      NEAR_DUPLICATE_TERM_JACCARD,
     explicitConflict,
     numericBindingConflict,
     semanticConflict,
@@ -232,9 +213,12 @@ export const analyzeComparison = ({ alignment }) => {
     explicitConflictPairs,
     likelyNoMaterialDifferencePairs,
     shouldShortCircuitNoMaterialDifference,
+    areVersionsOfOneText:
+      pairwiseAnalysis.length > 0 && pairwiseAnalysis.every(({ isVersionPair }) => isVersionPair),
     perDocumentSummary: alignment.perDocument.map((entry) => ({
       docId: entry.docId,
       fileName: entry.fileName,
+      chunkCount: entry.document?.chunkCount,
       evidenceCount: entry.results.length,
       topScore: roundScore(entry.topScore),
       focusTerms: entry.focusTerms,

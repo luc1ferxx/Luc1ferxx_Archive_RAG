@@ -924,6 +924,32 @@ test("research brief verification uses internal retrieved evidence without expos
   assert.doesNotMatch(JSON.stringify(response.body), /retrievedContexts|evidenceText/);
 });
 
+test("a research brief about two versions of one contract keeps every finding", async () => {
+  configureOpenAIProvider({ ...provider, completeText: async () => "Summary:\n- Not structured." });
+  const contract = (figure) =>
+    `Orders And Delivery\nThe buyer sends every order in writing. The supplier confirms the order in writing. The supplier pays a penalty of ${figure}% of the price for each week of delay. The supplier delivers the machines to the plant that is named in the order.`;
+
+  await ingestFixture({ docId: "terms-draft", fileName: "Delivery terms.pdf", pages: [contract(5)] });
+  await ingestFixture({ docId: "terms-signed", fileName: "Delivery terms signed.pdf", pages: [contract(10)] });
+
+  const { body } = await runAgentRag({
+    ragService: { chat, getDocument, listDocuments },
+    webChatService: async () => ({ text: "Web search should not run." }),
+    question: "Write a brief on the delivery terms and the obligations of the supplier.",
+    docIds: ["terms-draft", "terms-signed"],
+    accessScope: {},
+  });
+
+  assert.equal(body.agentMode, "research_brief");
+  assert.equal(body.researchBrief.findings.length, 3);
+  for (const { text } of body.researchBrief.findings) {
+    assert.match(text, /worded the same except for the passages below/);
+    assert.match(text, /a penalty of 5% of the price/);
+    assert.match(text, /a penalty of 10% of the price/);
+  }
+  assert.equal(body.researchBrief.comparisonAnalysisSummary, undefined);
+});
+
 test("ingest stores automatic document profile metadata", async () => {
   const document = await ingestFixture({
     docId: "profiled-benefits",
@@ -2444,7 +2470,7 @@ test("comparison analysis short-circuits bidirectionally supported word-order re
   assert.equal(pair.semanticEvidenceMatch, true);
   assert.equal(pair.leftEntailedByRight, true);
   assert.equal(pair.rightEntailedByLeft, true);
-  assert.equal(pair.equivalenceMethod, "bidirectional_claim_support");
+  assert.equal(pair.equivalenceMethod, "word_order");
   assert.equal(analysis.likelyNoMaterialDifferencePairs.length, 1);
   assert.equal(analysis.shouldShortCircuitNoMaterialDifference, true);
 });
@@ -2587,7 +2613,7 @@ test("comparison analysis keeps restricted employee scope distinct", () => {
   });
   const pair = analysis.pairwiseAnalysis[0];
 
-  assert.equal(pair.leftEntailedByRight, true);
+  assert.equal(pair.leftEntailedByRight, false);
   assert.equal(pair.rightEntailedByLeft, false);
   assert.equal(pair.semanticEvidenceMatch, false);
   assert.equal(pair.equivalenceMethod, "none");

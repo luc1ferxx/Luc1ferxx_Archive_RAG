@@ -37,6 +37,7 @@ import {
   buildComparisonAnalysisFromContexts,
 } from "../rag/comparison-analysis-summary.js";
 import { splitAnswerClaims } from "../rag/self-check/claims.js";
+import { OTHER_WORDING_CLAIMS } from "../rag/self-check/patterns.js";
 
 const TARGET_COMMIT = "a".repeat(40);
 const NOW = "2026-07-30T08:00:00.000Z";
@@ -1388,6 +1389,27 @@ test("current quality gate accepts evidence-bound structured comparison renderin
       ?.status,
     "pass"
   );
+});
+
+test("current quality gate accepts the server's sentence above two versions of one text", () => {
+  const report = buildGate({
+    mutate: (reports) => {
+      const syntheticCase = reports["quality-synthetic"].cases.find(
+        (caseResult) => caseResult.id === "compare_remote_numeric_conflict"
+      );
+
+      Object.assign(
+        syntheticCase,
+        reevaluateSyntheticCase({
+          answer: `Summary:\n- ${OTHER_WORDING_CLAIMS.complete}. [Source 1] [Source 2]\n${syntheticCase.answer}`,
+          caseResult: syntheticCase,
+          manifest: CURRENT_QUALITY_SUITE_MANIFEST["quality-synthetic"],
+        })
+      );
+    },
+  });
+
+  assert.equal(report.summary.status, "pass", JSON.stringify(report.failedChecks, null, 2));
 });
 
 test("current quality gate defaults required answer claim enforcement to on", () => {

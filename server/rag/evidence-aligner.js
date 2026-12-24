@@ -1,3 +1,4 @@
+import { describeStatedText } from "./evidence-statements.js";
 import { buildTermSet, extractTerms, normalizeWhitespace } from "./text-utils.js";
 
 const SENTENCE_BOUNDARY = /(?<=[.!?\u3002\uff01\uff1f])\s+|\n+/;
@@ -91,6 +92,7 @@ export const alignComparisonEvidence = ({
       evidenceText,
       hasComparableEvidence,
       termSet,
+      ...describeStatedText(results),
       canonicalSentenceSet: buildCanonicalSentenceSet(evidenceText),
       numericBindingsBySentence: buildNumericBindingsBySentence(evidenceText),
       numericTokenSet: buildNumericTokenSet(evidenceText),

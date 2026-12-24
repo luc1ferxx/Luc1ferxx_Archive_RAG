@@ -5490,6 +5490,92 @@ test("claim check symmetry: a sentence quoted in part is checked against the who
   assert.equal(reworded.unsupportedClaimCount, 1);
 });
 
+test("claim check symmetry: a sentence copied whole holds in every part it is cut into", () => {
+  const sentence =
+    "The supplier is liable, but only for damage that it caused itself, and it is not liable for loss of profit.";
+  const supported = checkQuotedSentence(`${sentence} [Source 1]`, sentence);
+
+  assert.equal(supported.claims.length, 2);
+  assert.equal(supported.unsupportedClaimCount, 0, JSON.stringify(supported.claims));
+  // Cut at a semicolon, on both sides: only in a comparison, whose quotes are
+  // cut there. The words that open the list can say the opposite.
+  const listed = `This agreement does not mean that: the fee covers support; ${sentence.replace(".", "; and")}`;
+  const checkPart = (comparisonAnalysisSummary) =>
+    evaluateClaimSupport({
+      answerText: `${sentence.slice(0, -1)} [Source 1];`,
+      citations: quotedSentenceCitation(listed),
+      comparisonAnalysisSummary,
+    }).unsupportedClaimCount;
+
+  assert.equal(checkPart({}), 0);
+  assert.equal(checkPart(null), 1);
+
+  for (const other of [
+    sentence.replace("it caused itself", "the buyer caused"),
+    "The supplier is liable for loss of profit.",
+    "The supplier is liable, but only for damage that it caused itself.",
+  ]) {
+    assert.ok(checkQuotedSentence(`${other} [Source 1]`, sentence).unsupportedClaimCount > 0, other);
+  }
+
+  // Copied, but not from the source it names.
+  const citations = [
+    ...quotedSentenceCitation(sentence),
+    { docId: "doc-2", fileName: "other.pdf", excerpt: "The supplier delivers the goods within 10 days." },
+  ];
+
+  assert.ok(evaluateClaimSupport({ answerText: `${sentence} [Source 2]`, citations }).unsupportedClaimCount > 0);
+});
+
+test("claim check symmetry: the period of an abbreviation ends no sentence of the evidence", () => {
+  const sentence = "The goods are listed in Annex No. 1 and the prices in Annex No. 2.";
+  const supported = checkQuotedSentence(`${sentence} [Source 1]`, sentence);
+
+  assert.equal(supported.unsupportedClaimCount, 0, JSON.stringify(supported.claims));
+
+  const exchanged = "The goods are listed in Annex No. 2 and the prices in Annex No. 1.";
+
+  assert.equal(checkQuotedSentence(`${exchanged} [Source 1]`, sentence).unsupportedClaimCount, 1);
+});
+
+test("claim check symmetry: a copied sentence holds whatever it names or relates", () => {
+  const cite = (sentence) => [
+    { rank: 1, docId: "a", fileName: "policy-2025.pdf", excerpt: `The fee is 300 euros.\n${sentence}\nCalls are not answered on Sundays.` },
+    { rank: 2, docId: "b", fileName: "policy-2026.pdf", excerpt: "The fee is 500 euros." },
+  ];
+  const refused = (answerText, sentence) =>
+    evaluateClaimSupport({ answerText, citations: cite(sentence) }).unsupportedClaimCount;
+
+  for (const sentence of [
+    "All contracts above 10,000 euros must be signed by the finance director.",
+    "Each policy is reviewed by both parties once a year.",
+    "The next review takes place in 2026.",
+    "Deadline: 30 June 2026",
+    "- The supplier is liable for damage that it caused, but not for loss of profit.",
+    "The office is open from 8 a.m. to 6 p.m.",
+  ]) {
+    const quote = sentence.replace(/^- /, "");
+
+    assert.equal(refused(`- ${quote} [Source 1]`, sentence), 0, sentence);
+    assert.ok(refused(`- ${quote} [Source 2]`, sentence) > 0, sentence);
+  }
+
+  // The words before the copy say whose sentence it is.
+  const sentence = "The buyer pays each invoice within 30 days.";
+
+  assert.equal(refused(`policy-2025 states ${sentence} [Source 1]`, sentence), 0);
+  assert.equal(refused(`policy-2026 states ${sentence} [Source 1]`, sentence), 1);
+  // "p.m." ends this sentence, and a check that reads on takes the next one with it.
+  const hours = "The office is open from 8 a.m. to 6 p.m.";
+
+  assert.equal(refused(`${hours} [Source 1]`, `${hours} It is not open on Sundays.`), 0);
+  // Not the words of two sentences as one.
+  assert.equal(
+    refused("The night shift has 2 breaks and ends at 2 p.m. [Source 1]", "The day shift ends at 2 p.m. The night shift has 2 breaks."),
+    1
+  );
+});
+
 // Chinese prose puts no space after 。！？. A split that waited for whitespace
 // read a multi-sentence Chinese answer as one claim and a multi-sentence chunk
 // as one bag of characters: a right sentence failed on its neighbour's number,

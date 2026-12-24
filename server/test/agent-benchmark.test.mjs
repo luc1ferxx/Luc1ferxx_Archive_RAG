@@ -235,7 +235,7 @@ const runBenchmark = async (t, args = []) => {
 test("the offline run of all 60 cases passes as many as docs/agent-benchmark.md says", async (t) => {
   const { summary } = await runBenchmark(t);
   const passed = Object.entries(summary).map(([arm, { taskSuccess: { count, n } }]) => `${arm} ${count}/${n}`);
-  assert.deepEqual(passed, ["rag 8/20", "rules 44/60", "llm 44/60", "llm-replan 59/60"]);
+  assert.deepEqual(passed, ["rag 14/20", "rules 45/60", "llm 45/60", "llm-replan 60/60"]);
 });
 
 test("CLI ingests PDFs into throwaway storage, executes all four arms and never writes an approval", async (t) => {

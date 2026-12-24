@@ -62,8 +62,11 @@ const buildPublicResearchBrief = (
     return researchBrief;
   }
 
-  const { evidenceCitations: _evidenceCitations, ...publicResearchBrief } =
-    researchBrief;
+  const {
+    evidenceCitations: _evidenceCitations,
+    comparisonAnalysisSummary: _comparisonAnalysisSummary,
+    ...publicResearchBrief
+  } = researchBrief;
 
   if (!finalizer) {
     return publicResearchBrief;

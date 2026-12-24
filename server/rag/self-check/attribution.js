@@ -23,6 +23,8 @@ import {
   normalizeEvidenceText,
   normalizeSearchTextInContext,
   normalizeStructuralClaimLabel,
+  protectDottedAbbreviations,
+  restoreProtectedPeriods,
   uniqueValues,
 } from "./text.js";
 
@@ -350,9 +352,9 @@ const splitSupportSentences = (text = "") =>
  *
  * A line break is a wrap only when the previous line has no sentence-final
  * punctuation and the next one continues in lowercase. That leaves a heading
- * ("Remote Work Policy" / "Employees may ...") apart, which comparison
- * equivalence depends on to drop it as structure, and never merges list items
- * or labelled values ("Fee: 100" / "Term: 12 months") into one sentence.
+ * ("Remote Work Policy" / "Employees may ...") apart, so that a comparison can
+ * drop it, and never merges list items or labelled values ("Fee: 100" /
+ * "Term: 12 months") into one sentence.
  * Scripts without case, such as Chinese, are not rejoined.
  */
 export const joinWrappedLines = (text = "") =>
@@ -398,6 +400,39 @@ export const buildCitationSupportSentences = (citations = []) =>
       )
     )
   );
+
+// The sentences a claim can be a copy of: with the period of "8 a.m." inside
+// or at the end, "It is open from 8 a.m. to 6 p.m. It is closed on Sundays.".
+// The checks by words read the text cut at every period (above): they would
+// take the words of two sentences for one.
+const MAX_ABBREVIATION_CUTS = 8;
+const splitCopySentences = (text) =>
+  protectDottedAbbreviations(text)
+    .split(SUPPORT_SENTENCE_SPLIT_PATTERN)
+    .flatMap((sentence) => {
+      const parts = splitSupportSentences(restoreProtectedPeriods(sentence));
+
+      return parts.flatMap((_, first) =>
+        parts
+          .slice(first, first + MAX_ABBREVIATION_CUTS)
+          .map((_part, count) => parts.slice(first, first + count + 1).join(" "))
+      );
+    });
+
+export const buildCitationCopySentences = (citations = []) =>
+  uniqueValues([
+    ...buildCitationSupportSentences(citations),
+    ...citations.flatMap((citation) =>
+      CHECKABLE_CITATION_FIELDS.flatMap((field) =>
+        memoizeInEvidenceContext(
+          "citationCopySentences",
+          String(citation?.[field] ?? ""),
+          () => splitCopySentences(joinWrappedLines(citation?.[field])),
+          copyArray
+        )
+      )
+    ),
+  ]);
 
 export const buildCitationSupportSegments = (
   citations = [],

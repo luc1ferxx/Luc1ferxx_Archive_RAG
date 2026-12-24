@@ -14,9 +14,7 @@ import {
   isRerankEnabled,
   isSemanticCacheEnabled,
 } from "./config.js";
-import {
-  buildComparisonAnalysisFromContexts,
-} from "./comparison-analysis-summary.js";
+import { selectComparisonSources } from "./comparison-sources.js";
 import {
   buildComparisonCoverage,
   getComparisonSourceBudget,
@@ -68,7 +66,6 @@ import {
   mergeRouteSummaries,
 } from "./vector-store.js";
 import {
-  prepareComparisonSourceBundle,
   prepareQASourceBundle,
   writeComparisonAnswer,
   writeQaAnswer,
@@ -856,9 +853,11 @@ const executeComparisonRag = async ({
     documents: selectedDocuments,
     perDocumentResults: confidence.usableResultsByDoc,
   });
-  const bundle = prepareComparisonSourceBundle({
-    alignment: retrievalAlignment,
+  const { alignment, analysis, bundle, summary: comparisonAnalysisSummary } = selectComparisonSources({
+    documents: selectedDocuments,
+    query: resolvedQuery,
     requirements: evidenceRequirements,
+    retrievalAlignment,
   });
   if (evidenceRequirements.length > 1) {
     evidenceSummary.requirementCoverage = buildComparisonCoverage({
@@ -872,15 +871,6 @@ const executeComparisonRag = async ({
       );
     }
   }
-  const {
-    alignment,
-    analysis,
-    summary: comparisonAnalysisSummary,
-  } = buildComparisonAnalysisFromContexts({
-    query: resolvedQuery,
-    documents: selectedDocuments,
-    retrievedContexts: bundle.retrievedContexts,
-  });
   const traceFields = {
     ...buildCommonTraceFields({
       agentRetrievalPlan,
