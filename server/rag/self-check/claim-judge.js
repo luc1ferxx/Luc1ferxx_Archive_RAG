@@ -406,7 +406,8 @@ const reportedJudgeFailures = new Set();
  * none, and `missingVerdictCount` for the claims a reply left out.
  * `accessScope` names the tenant whose cache partition is used (default: the
  * active database tenant); `sharedRedis` is a test seam for the
- * RAG_SHARED_STATE=redis client.
+ * RAG_SHARED_STATE=redis client. The judge is asked only when it can give a
+ * verdict on at least `neededCount` claims.
  */
 export const judgeClaimSupport = async ({
   accessScope = null,
@@ -414,6 +415,7 @@ export const judgeClaimSupport = async ({
   citations = [],
   comparisonAnalysisSummary = null,
   complete = completeTextWithMetadata,
+  neededCount = 1,
   sharedRedis,
 } = {}) => {
   if (getClaimJudgeMode() !== "llm" || !claimSupport?.checked || comparisonAnalysisSummary) {
@@ -465,7 +467,7 @@ export const judgeClaimSupport = async ({
     });
   });
 
-  if (items.length === 0) {
+  if (items.length < neededCount) {
     return { ...claimSupport, judge: summary };
   }
 

@@ -8,7 +8,7 @@ import {
   formatSupportedClaim,
   normalizeGroundedClaimSupportForHeadings,
 } from "./grounded-answer-finalizer.js";
-import { evaluateClaimSupport } from "./self-check/evaluate.js";
+import { evaluateWrittenClaims } from "./self-check/evaluate.js";
 import {
   clearSelfCheckEvidenceContextTable,
   createSelfCheckEvidenceContext,
@@ -21,7 +21,7 @@ import { startsWithNotInEvidenceVerdict } from "./answer-verdict.js";
 //
 // The model's answer is streamed token by token, but tokens never leave the
 // server. Each time a sentence completes, the answer so far goes through the
-// same claim check the finalizer uses (evaluateClaimSupport plus its heading
+// same claim check the finalizer uses (evaluateWrittenClaims plus its heading
 // normalization); a sentence that check supports is sent as an answer_draft
 // event, and one it does not support is held back. Checking the growing
 // prefix, not the sentence alone, gives each sentence the headings and
@@ -111,7 +111,7 @@ export const createAnswerDraftReleaser = ({ allowedText = null, citations = [] }
 
     try {
       const claimSupport = normalizeGroundedClaimSupportForHeadings(
-        evaluateClaimSupport({
+        evaluateWrittenClaims({
           answerText: normalizeGroupedSourceLabels(answerText),
           citations,
           evidenceContext,

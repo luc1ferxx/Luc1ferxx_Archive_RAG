@@ -328,13 +328,13 @@ export const extractFactTerms = (value = "") =>
 const DIGIT_NUMBER_SOURCE = "\\d+(?:,\\d{3})*(?:\\.\\d+)?";
 const ENGLISH_NUMBER_WORDS_SOURCE = `(?:${ENGLISH_NUMBER_TOKEN_SOURCE})(?:(?:[ -]+and)?[ -]+(?:${ENGLISH_NUMBER_TOKEN_SOURCE}))*`;
 const CHINESE_NUMBER_WORDS_SOURCE = "[零〇一二两三四五六七八九十百千万]{1,12}";
-const NUMBER_FORM_SOURCE = `(?:${DIGIT_NUMBER_SOURCE}|${ENGLISH_NUMBER_WORDS_SOURCE}|${CHINESE_NUMBER_WORDS_SOURCE})`;
+export const NUMBER_FORM_SOURCE = `(?:${DIGIT_NUMBER_SOURCE}|${ENGLISH_NUMBER_WORDS_SOURCE}|${CHINESE_NUMBER_WORDS_SOURCE})`;
 const PARENTHESIZED_NUMBER_RESTATEMENT_PATTERN = new RegExp(
   `(?<![\\w.,])(${NUMBER_FORM_SOURCE})\\s*\\(\\s*(${NUMBER_FORM_SOURCE})\\s*\\)`,
   "gi"
 );
 
-const parseNumberForm = (value = "") => {
+export const parseNumberForm = (value = "") => {
   if (/^\d/.test(value)) {
     return Number(value.replaceAll(",", ""));
   }

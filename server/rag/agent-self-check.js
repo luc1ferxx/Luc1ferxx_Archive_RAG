@@ -5,6 +5,7 @@ export {
   evaluateAnswerEvidence,
   evaluateDocumentEvidence,
   evaluateDocumentEvidenceWithJudge,
+  judgeAnswerClaims,
 } from "./self-check/evaluate.js";
 export {
   buildEvidenceGaps,

@@ -6,7 +6,7 @@ import {
   createAnswerDraftReleaser,
   runWithAnswerDraftChannel,
 } from "../rag/answer-drafts.js";
-import { evaluateClaimSupport } from "../rag/self-check/evaluate.js";
+import { evaluateClaimSupport, evaluateWrittenClaims } from "../rag/self-check/evaluate.js";
 import {
   createSelfCheckEvidenceContext,
   getSelfCheckEvidenceContextStats,
@@ -24,11 +24,11 @@ import {
 } from "../rag/self-check/text.js";
 import { normalizeSearchText } from "../rag/text-utils.js";
 
-// The evidence context is an exact memo: evaluateClaimSupport must return the
+// The evidence context is an exact memo: evaluateWrittenClaims must return the
 // same result with it, without it (a disabled context), and with one context
 // shared by every fixture below. The fixtures are the claim-support suites
 // themselves: they are imported into this process, and every
-// evaluateClaimSupport call they make -- directly, through the document
+// evaluateWrittenClaims call they make -- directly, through the document
 // evidence check, the finalizer, or a whole agent run -- is replayed here at
 // the moment it happens, under the same flags.
 const disabledContext = createSelfCheckEvidenceContext({ enabled: false });
@@ -45,7 +45,7 @@ const replay = (input, result) => {
 
   try {
     const call = (evidenceContext) =>
-      evaluateClaimSupport({ ...input, evidenceContext });
+      evaluateWrittenClaims({ ...input, evidenceContext });
     const unmemoised = call(disabledContext);
     const fresh = createSelfCheckEvidenceContext();
     const variants = {
