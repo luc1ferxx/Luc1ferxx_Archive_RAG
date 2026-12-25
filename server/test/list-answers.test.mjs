@@ -390,6 +390,10 @@ test("a number that counts no items is still checked", () => {
       "The applicable paragraphs are: 1., 2. and 3. of Annex A. [Source 1]",
     ]
   );
+  assertRefused(
+    [cite(1, "lease.pdf", "3. 4. 2020 is the first day of the lease.")],
+    ["1. 2. 2020 is the first day of the lease. [Source 1]", "1.\n2. 2020 is the first day of the lease. [Source 1]"]
+  );
   assertRefused([cite(1, "楼宇.pdf", "已封闭的楼：2号楼。")], ["已封闭的楼：\n1、2号楼[来源 1]"]);
   assertHolds(CONTRACT, ["1、45天内付款[来源 1]\n2、30天书面通知[来源 1]"]);
   // The place in a ranking.

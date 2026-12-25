@@ -344,6 +344,7 @@ export const readListsOut = ({ answerText = "", citations = [], shareLabels = fa
       // A line that opens nothing, and an item that is a name, a verdict or empty.
       certain &&= !(
         endsWithColon(words) ||
+        (style && !hasWords(words)) ||
         (openers.length > 0 && isUncheckableClaimText(words)) ||
         (openers.length === 0 && position && isHeading(words))
       );
