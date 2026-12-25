@@ -217,6 +217,7 @@ test("the line above a list belongs to every item", () => {
   assertRefused(POLICY, [
     "The supplier is not liable for:\n1. delays [Source 1]\n2. loss of profit [Source 1]",
     "The supplier is liable for:\n1. delays [Source 1]\n2. defects [Source 1]\nDeadlines [Source 1]",
+    "Not covered:\n\nThe supplier is liable for:\n\ndelays and defects. [Source 1]",
   ]);
   assertHolds(POLICY, [
     "The supplier is liable for:\n1. delays. Either party may terminate this agreement by giving 12 days written notice. [Source 1]\n2. defects [Source 1]",
@@ -517,6 +518,7 @@ test("reading takes no longer when the answer is made of marks or spaces", () =>
     `- a${"; ".repeat(8000)}x`,
     ":1、".repeat(5000),
     "1. a\n".repeat(8000),
+    "terms are:\n\nfoo bar\n\n".repeat(4000),
   ]) {
     readListsOut({ answerText, citations: PAPER });
   }

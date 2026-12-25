@@ -415,6 +415,14 @@ Durable agent task 对外暴露一个轻量 goal plan，让前端 Agent Run Cent
 
 自检和 finalizer 的 claim 校验先走词法规则（`self-check/`）：claim 里每个关键词、数字都要能在它引用的证据里找到。它几乎不会放过编造，但也拒绝正确的改写：模型写"liability is capped at twelve months of fees"，证据写"shall not exceed the fees paid in the twelve (12) months"，词法校验判无支持。用本地 7B 模型时，这让合同题 21 次里只有 3 次得到回答，其余都转成澄清。
 
+词法校验按行读答案，所以列表的编号和引出列表的那一行会被当成没有依据的 claim。2026-12-25 起，照原样没通过的答案会再核对一次：先把列表读成普通句子（`self-check/list-reading.js`），再交给同一个校验，全部通过才采用；否则仍用照原样的结论。因此原来能通过的不受影响，新通过的答案写成普通句子也能通过。读法：
+
+- 从 1 数起的编号（`1.`、`2)`、`（3）`、`四、`、`⑤`，也包括写在同一行里的）去掉。小数、“1、2号楼”这样的枚举、单独一个编号和名次照旧要查。
+- 引出列表的那一行和下面每一项连成一句：`The baselines used are:` 加 `BERT`，所以引导句说错时每一项都过不了。只说“下面是列表”的引导句（“合同的主要条款如下：”）在条目自成一句时略去；要符合固定句式，里面的数目要等于条数，提到“合同”这类文件时来源要都出自同一份文档。
+- “根据合同，”“合同规定：”“According to the policy,” 这类开头略去，条款号（“第八条”）保留。来源出自几份文档时，“合同”“政策”这类说法和书名号里的标题不略去，因为要核对说的是哪一份。
+- `RAG_CLAIM_SOURCE_INHERITANCE` 开着（默认）、整个列表只标了一次来源（写在引导句上、最后一项、列表下面单独一行，或紧接着的一段里）时，各项都用它；有的项标了、有的没标，没标的照旧算没有来源。
+- 读法不确定的排版不读，保留照原样的结论。
+
 `RAG_CLAIM_JUDGE=llm`（2026-11-19 起的默认值）时，词法校验拒绝的 claim 会交给 LLM 评审（`self-check/claim-judge.js`）复核，一个答案的所有待复核 claim 合成一次调用，按 strict JSON Schema 返回每条的 verdict（每条 claim 都必须有一条；理由最多 160 字符、不含引号和反斜杠：本机 Ollama 按这条正则约束生成，放过引号或反斜杠会把 JSON 截坏）。评审的权力是受限的：
 
 - 只能把"无支持"改成"有支持"，词法已接受的 claim 不再复核。
@@ -422,6 +430,7 @@ Durable agent task 对外暴露一个轻量 goal plan，让前端 Agent Run Cent
 - claim 里的每个数字都必须在它引用的证据里出现（与词法校验同样的归一化），否则不送评审：数字错误是评审最容易放过的一类。
 - 对比答案不送评审，仍由差异/等价专用逻辑判断。
 - 调用失败、输出无法解析、缺某条 verdict，一律保留词法结论。
+- 答案里有列表时先评审读成句子的那一份，而且只在评审能救回全部被拒 claim 时才问；没有全部通过，再评审照原样的那一份。所以这类答案最多调两次。
 - 结论按 claim 文本 + 证据全文缓存，自检和 finalizer 对同一条 claim 只调一次。
 
 生效位置是文档问答的自检（`evaluateDocumentEvidenceWithJudge`，决定答还是澄清）和文档模式的 finalizer；custom Skill、research 的最终校验和流式草稿仍只用词法规则；批准后执行的 Web 搜索直接用 Capability 返回的文本作答，不做 claim 校验。trace 的 `claimSupport.judge` 记录复核了几条、升级了几条、被数字规则挡下几条；评审调用抛错或回复里解析不出任何结论时记 `status: "failed"`，`error` 只是固定代码（调用抛错为 `call_failed`，回复里没有结论为 `no_verdict`），不带回复原文（可能引用文档内容）也不带上游错误信息，因为这份摘要随 `/chat` 的 trace 返回给客户端；服务端日志对每种失败只记一次警告，只写错误名和错误代码。只漏了部分 claim 时 `missingVerdictCount` 记漏掉的条数，两种情况词法结论都保持不变；升级的 claim 保留 `lexicalMissingAnchors` 和评审理由。校准结果见 [evaluation.md](evaluation.md)。
@@ -431,7 +440,7 @@ Durable agent task 对外暴露一个轻量 goal plan，让前端 Agent Run Cent
 `POST /chat/stream` 推送两类中间事件，最后的 `result` 与 `/chat` 完全一致：
 
 - `trace_step`：每记录一步 trace 推一个精简摘要（`agent-event-stream.js`）。
-- `answer_draft` / `answer_draft_reset`：主文档答案的"已校验草稿"（`answer-drafts.js`）。模型按 token 流式生成，但 token 不出服务器；每写完一句，就用 finalizer 同一套词法 claim 校验（`evaluateClaimSupport` + 标题归一化，不经 LLM 评审）检查已生成的**前缀**，通过的 claim 按 finalizer 的格式推送（一句可能拆成几条 claim，只推通过的部分），不通过的扣下。一句话只有在它后面的 `[Source N]` 标签和下一个字符都到了才算写完，否则会在引用到达前被判为无支持。同一次模型调用的各个前缀共用一个校验 memo，已经校验过的句子直接取结果，所以每写完一句只校验新写的句子。重试或切换备用模型时推 `answer_draft_reset`，memo 也重新开始。模型流中途报错，或者既没有 `finish_reason` 也没有 `[DONE]` 就断开，算这次调用失败并重试，不会把半截文本当答案。
+- `answer_draft` / `answer_draft_reset`：主文档答案的"已校验草稿"（`answer-drafts.js`）。模型按 token 流式生成，但 token 不出服务器；每写完一句，就用 finalizer 同一套词法 claim 校验（`evaluateWrittenClaims` + 标题归一化，不把列表读成句子，也不经 LLM 评审）检查已生成的**前缀**，通过的 claim 按 finalizer 的格式推送（一句可能拆成几条 claim，只推通过的部分），不通过的扣下。一句话只有在它后面的 `[Source N]` 标签和下一个字符都到了才算写完，否则会在引用到达前被判为无支持。同一次模型调用的各个前缀共用一个校验 memo，已经校验过的句子直接取结果，所以每写完一句只校验新写的句子。重试或切换备用模型时推 `answer_draft_reset`，memo 也重新开始。模型流中途报错，或者既没有 `finish_reason` 也没有 `[DONE]` 就断开，算这次调用失败并重试，不会把半截文本当答案。
 
 草稿只在 agent 用 `runWithAnswerDraftChannel` 包住的主文档检索里、且有流式客户端时产生；`/chat`、后台任务、评测（`eval:answer-drafts` 除外，它挂了事件接收端）、Skill 内部的模型调用和补检索都不产生草稿。草稿不是最终答案：自检失败后文档循环会补检索、可能换成补检索的答案或改为澄清，finalizer 也可能重写整段，所以界面把草稿标成"已通过证据校验，最终答案可能调整"，收到 `result` 后整体替换。保证是"不展示未经校验的内容"，不是"不撤回"。
 

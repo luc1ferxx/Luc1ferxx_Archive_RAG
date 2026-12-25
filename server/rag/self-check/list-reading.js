@@ -125,6 +125,9 @@ const breakInlineList = (line, nextLine = "") => {
   ];
 };
 
+// An answer made of "1." lines, or of lines with a colon, would nest without end.
+const DEEPEST_LIST = 9;
+
 /** The paragraphs of an answer, with the items of a list below the line that opens it. */
 const readOutline = (lines, isHeading) => {
   const paragraphs = [];
@@ -154,8 +157,7 @@ const readOutline = (lines, isHeading) => {
           (!item.position || node.position === item.position - 1)
       );
 
-      // An answer made of "1." lines would nest one below the other.
-      if (path[0]?.labels || path.length > 9) {
+      if (path[0]?.labels || path.length > DEEPEST_LIST) {
         return null;
       }
 
@@ -381,9 +383,13 @@ export const readListsOut = ({ answerText = "", citations = [], shareLabels = fa
 
   // A line with a colon and no list right below it, "Here is a summary of the
   // documents:" above "**lease.pdf**", opens all that follows.
-  let announced = [];
+  const announced = [];
   const reading = paragraphs
     .flatMap((paragraph, index) => {
+      if (!certain) {
+        return [];
+      }
+
       const next = paragraphs[index + 1];
       if (
         next &&
@@ -391,7 +397,7 @@ export const readListsOut = ({ answerText = "", citations = [], shareLabels = fa
         endsWithColon(paragraph.text) &&
         !isHeading(paragraph.text)
       ) {
-        announced = [readOpener(readWords(paragraph.text), 0)];
+        certain &&= announced.push(readOpener(readWords(paragraph.text), 0)) <= DEEPEST_LIST;
         return [];
       }
 
