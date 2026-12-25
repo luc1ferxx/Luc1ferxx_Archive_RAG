@@ -392,6 +392,7 @@ export const readListsOut = ({ answerText = "", citations = [], shareLabels = fa
       }
 
       const next = paragraphs[index + 1];
+
       if (
         next &&
         paragraph.children.length === 0 &&
