@@ -37,7 +37,7 @@ const ITEM_PATTERN = new RegExp(
   "u"
 );
 const INLINE_NUMBER_PATTERN = new RegExp(
-  `(?<=[:：;；,，、。.!！?？\\]]\\s?(?:(?:and|or|以及|和|及)\\s?)?)(?:\\*\\*|__)?(?<number>${NUMBER_SOURCE})`,
+  `(?<=(?<stop>[:：;；,，、。.!！?？\\]])\\s?(?:(?:and|or|以及|和|及)\\s?)?)(?:\\*\\*|__)?(?<number>${NUMBER_SOURCE})`,
   "gu"
 );
 // Under these words the number of an item is its place, which is a fact.
@@ -96,6 +96,7 @@ const breakInlineList = (line, nextLine = "") => {
   const marks = [...line.matchAll(INLINE_NUMBER_PATTERN)].map(({ groups, index }) => ({
     ...readNumber(groups.number),
     index,
+    isAfterColon: /[:：]/.test(groups.stop),
   }));
 
   // A number has two digits, so no list has more of them.
@@ -105,8 +106,8 @@ const breakInlineList = (line, nextLine = "") => {
 
   const follows = (mark, previous) =>
     mark?.style === previous.style && mark.position === previous.position + 1;
-  // The list this line is an item of goes on, or another one starts.
-  const list = [{ ...own, index: 0 }, ...marks.filter((mark) => mark.position === 1)]
+  // The list this line is an item of goes on, or one opens after a colon.
+  const list = [{ ...own, index: 0 }, ...marks.filter((mark) => mark.isAfterColon && mark.position === 1)]
     .map((first) =>
       marks.reduce((run, mark) => (mark.index > first.index && follows(mark, run.at(-1)) ? [...run, mark] : run), [first])
     )
@@ -397,6 +398,7 @@ export const readListsOut = ({ answerText = "", citations = [], shareLabels = fa
         next &&
         paragraph.children.length === 0 &&
         endsWithColon(paragraph.text) &&
+        !hasLabel(paragraph.text) &&
         !isHeading(paragraph.text)
       ) {
         certain &&= announced.push(readOpener(readWords(paragraph.text), 0)) <= DEEPEST_LIST;

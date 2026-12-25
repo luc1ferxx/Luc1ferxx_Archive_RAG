@@ -396,6 +396,11 @@ test("a number that counts no items is still checked", () => {
   );
   assertRefused([cite(1, "楼宇.pdf", "已封闭的楼：2号楼。")], ["已封闭的楼：\n1、2号楼[来源 1]"]);
   assertHolds(CONTRACT, ["1、45天内付款[来源 1]\n2、30天书面通知[来源 1]"]);
+  // Without a colon "1." may end a sentence.
+  assertRefused(
+    [cite(1, "games.pdf", "Team A won 3, 0. Team B won 4, 5. Both teams played at home.")],
+    ["Team A won 3, 1. Team B won 4, 2. Both teams played at home. [Source 1]"]
+  );
   // The place in a ranking.
   assertRefused(TEAMS, ["The top teams are:\n1. Bears [Source 1]\n2. Lions [Source 1]"]);
   assertHolds(TEAMS, ["The top teams are:\n- Bears [Source 1]\n- Lions [Source 1]"]);
@@ -421,6 +426,7 @@ test("a source given once for a list is the source of its items", () => {
     "The baselines used are:\n1. SVM\n2. Naive Bayes\n\nThe office opened in 2019. [Source 1]\n- The office has two floors. [Source 1]",
     "The office opened in 2019. [Source 1]\n- The office has two floors.",
     "The office has two floors.\n\nThe office opened in 2019. [Source 1]\n\nThe office has two floors. [Source 1]\n\n1. We propose BERT, a new model. [Source 1]\n2. The baselines used are SVM and Naive Bayes. [Source 1]",
+    "The baselines used are [Source 1]:\n\nSVM and Naive Bayes.\n\nThe office opened in 2019.",
     // The place of a source inside a list says whose it is.
     "The baselines used are:\n- SVM\n\n[Source 1]\n\n- Naive Bayes\n\n[Source 1]",
   ]);
