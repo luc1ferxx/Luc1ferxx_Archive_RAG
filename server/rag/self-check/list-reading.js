@@ -386,26 +386,28 @@ export const readListsOut = ({ answerText = "", citations = [], shareLabels = fa
   // A line with a colon and no list right below it, "Here is a summary of the
   // documents:" above "**lease.pdf**", opens all that follows.
   const announced = [];
+  let opensNothing = false;
   const reading = paragraphs
     .flatMap((paragraph, index) => {
       if (!certain) {
         return [];
       }
 
-      const next = paragraphs[index + 1];
-
       if (
-        next &&
         paragraph.children.length === 0 &&
         endsWithColon(paragraph.text) &&
         !hasLabel(paragraph.text) &&
         !isHeading(paragraph.text)
       ) {
         certain &&= announced.push(readOpener(readWords(paragraph.text), 0)) <= DEEPEST_LIST;
+        opensNothing = true;
         return [];
       }
 
+      const next = paragraphs[index + 1];
       const sentences = addLabels(readOut(paragraph, announced), paragraph.labels);
+
+      opensNothing &&= isHeading(paragraph.text);
 
       // "... These are the baselines of the paper. [Source 1]"
       return paragraph.children.length > 0 && next?.children.length === 0 && !sentences.some(hasLabel)
@@ -415,7 +417,7 @@ export const readListsOut = ({ answerText = "", citations = [], shareLabels = fa
     .join("\n");
   const getLines = (value) => value.replace(/[^\S\n]+/g, "").replace(/\n+/g, "\n").trim();
 
-  return certain && reading.length < LONGEST_READING && getLines(reading) !== getLines(text)
+  return certain && !opensNothing && reading.length < LONGEST_READING && getLines(reading) !== getLines(text)
     ? restoreProtectedPeriods(reading)
     : null;
 };

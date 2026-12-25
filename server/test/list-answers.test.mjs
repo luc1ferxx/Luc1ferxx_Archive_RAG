@@ -212,7 +212,9 @@ test("the line above a list belongs to every item", () => {
     "The baselines used are:\n1. SVM [Source 1]\n2. Deadlines [Source 1]",
     "1. The office opened in 2019. [Source 1]\n2. paper.pdf [Source 1]",
     // Opens nothing.
-    "1. The office opened in 2019. [Source 1]\n2. The office has two floors. [Source 1]\n\nThe baselines used are [Source 1]:",
+    ...["The baselines used are [Source 1]:", "We propose SVM:", "We propose SVM:\n\n**paper.pdf**"].map(
+      (line) => `1. The office opened in 2019. [Source 1]\n2. The office has two floors. [Source 1]\n\n${line}`
+    ),
   ]);
   assertRefused(POLICY, [
     "The supplier is not liable for:\n1. delays [Source 1]\n2. loss of profit [Source 1]",
