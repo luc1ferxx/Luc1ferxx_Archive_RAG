@@ -109,11 +109,20 @@ export const moveTrailingSourceLabelsBeforePunctuation = (value = "") =>
     (_match, punctuation, labels) => `${labels.trim()}${punctuation} `
   );
 
+/** The sentences of one line, each with the source labels right after it. */
+export const splitIntoSentences = (line = "") =>
+  moveTrailingSourceLabelsBeforePunctuation(
+    protectDottedAbbreviations(
+      normalizeGroupedSourceLabels(line).replace(/\bvs\./gi, `vs${PROTECTED_PERIOD}`)
+    )
+  ).split(CLAIM_SPLIT_PATTERN);
+
 // RAG_CLAIM_SOURCE_INHERITANCE: within one line, a sentence without a source
 // label takes the labels of the next labelled sentence, else of the previous
 // one ("A. B [Source 1]." and "A [Source 1]. B."). Never across lines, so a
-// list item or a paragraph without labels stays unsourced. The inherited
-// labels are checked exactly like written ones.
+// list item or a paragraph without labels stays unsourced (list-reading.js
+// writes out a source given once for a whole list). The inherited labels are
+// checked exactly like written ones.
 // Verdicts without a proposition stay in the claim list but cannot borrow
 // a label. Chinese verdicts need an explicit check because the tokenizer
 // retains individual characters, including 是 and 的.
@@ -201,18 +210,9 @@ export const splitAnswerStructure = (
       continue;
     }
 
-    const protectedLine = moveTrailingSourceLabelsBeforePunctuation(
-      protectDottedAbbreviations(
-        normalizeGroupedSourceLabels(line).replace(
-          /\bvs\./gi,
-          `vs${PROTECTED_PERIOD}`
-        )
-      )
-    );
-
     const lineNodes = [];
 
-    for (const rawClaim of protectedLine.split(CLAIM_SPLIT_PATTERN)) {
+    for (const rawClaim of splitIntoSentences(line)) {
       const sourceRanks = extractSourceRanks(rawClaim);
 
       for (const coordinatedClaim of splitCoordinatedClaim(rawClaim)) {

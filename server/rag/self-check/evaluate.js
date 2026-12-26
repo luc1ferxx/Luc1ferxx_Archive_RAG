@@ -12,6 +12,7 @@ import {
   hasCheckableCitationText,
 } from "./attribution.js";
 import { splitAnswerClaims } from "./claims.js";
+import { readListsOut } from "./list-reading.js";
 import {
   combineRelationSupportChecks,
   evaluateAgreementClaimSupport,
@@ -39,6 +40,10 @@ import {
   runWithSelfCheckEvidenceContext,
 } from "./evidence-context.js";
 
+// The result of the word check for a claim put together from several lines
+// (list-reading.js): only the claim judge can say whether it holds.
+const NOT_BY_WORDS = { anchors: [], missingAnchors: [], supported: false, tokenOverlap: 0 };
+
 /**
  * `evidenceContext` (self-check/evidence-context.js) shares exact memos across
  * calls that belong to one /chat, or to one streamed answer's drafts; without
@@ -47,22 +52,61 @@ import {
  * a copy of the earlier result, and a claim it has checked before against the
  * same citations, summary and flags -- same text, section and source ranks --
  * is not checked again.
+ *
+ * The answer is checked as it is written, line by line. When a claim in it
+ * blocks, it is checked once more with its lists read out as sentences
+ * (list-reading.js). That result counts only if no claim in it blocks, and
+ * brings the text to deliver: `listText`.
  */
-export const evaluateClaimSupport = ({
+export const evaluateClaimSupport = ({ evidenceContext = null, ...answer } = {}) => {
+  const input = { ...answer, evidenceContext: getEvidenceContext(evidenceContext) };
+  const asWritten = evaluateWrittenClaims(input);
+  const readOut = holds(asWritten) ? null : evaluateReadOutClaims(input);
+
+  return readOut && holds(readOut) ? readOut : asWritten;
+};
+
+const getEvidenceContext = (evidenceContext) =>
+  isSelfCheckEvidenceContext(evidenceContext)
+    ? evidenceContext
+    : getActiveSelfCheckEvidenceContext() ?? createSelfCheckEvidenceContext();
+
+const holds = ({ checked, claims }) => checked && getBlockingClaims(claims).length === 0;
+
+// RAG_CLAIM_SOURCE_INHERITANCE applies to answers that are not comparisons; a
+// comparison answer is checked as before.
+const inheritsSourceLabels = (comparisonAnalysisSummary) =>
+  !comparisonAnalysisSummary && isClaimSourceInheritanceEnabled();
+
+/** The check of an answer whose lists are read out; null for one that has no such reading. */
+const evaluateReadOutClaims = ({ answerText, citations, comparisonAnalysisSummary, evidenceContext }) => {
+  // Comparisons have checks of their own.
+  const reading = comparisonAnalysisSummary
+    ? null
+    : readListsOut({ answerText, citations, shareLabels: inheritsSourceLabels(comparisonAnalysisSummary) });
+
+  return (
+    reading && {
+      ...evaluateWrittenClaims({ citations, claims: reading.claims, evidenceContext }),
+      listText: reading.text,
+    }
+  );
+};
+
+/**
+ * evaluateClaimSupport without the second reading, for an answer that is still
+ * being written. `claims`: check these, not the ones of a text.
+ */
+export const evaluateWrittenClaims = ({
   answerText = "",
   citations = [],
+  claims = null,
   comparisonAnalysisSummary = null,
   evidenceContext = null,
 } = {}) => {
-  const context = isSelfCheckEvidenceContext(evidenceContext)
-    ? evidenceContext
-    : getActiveSelfCheckEvidenceContext() ?? createSelfCheckEvidenceContext();
+  const context = getEvidenceContext(evidenceContext);
   const result = runWithSelfCheckEvidenceContext(context, () => {
-    // RAG_CLAIM_SOURCE_INHERITANCE applies to answers that are not
-    // comparisons; a comparison answer is checked as before.
-    const comparisonAnswer = Boolean(comparisonAnalysisSummary);
-    const inheritSourceLabels =
-      !comparisonAnswer && isClaimSourceInheritanceEnabled();
+    const inheritSourceLabels = inheritsSourceLabels(comparisonAnalysisSummary);
     const inputId = getClaimSupportInputId({
       citations,
       comparisonAnalysisSummary,
@@ -71,13 +115,12 @@ export const evaluateClaimSupport = ({
 
     return memoizeInEvidenceContext(
       "claimSupport",
-      buildClaimSupportContentKey(inputId, answerText),
+      buildClaimSupportContentKey(inputId, claims ?? answerText),
       () =>
         computeClaimSupport({
-          answerText,
           citations,
+          claims: claims ?? splitAnswerClaims(answerText, citations, { inheritSourceLabels }),
           comparisonAnalysisSummary,
-          inheritSourceLabels,
           inputId,
         }),
       copyStructured
@@ -85,23 +128,14 @@ export const evaluateClaimSupport = ({
   });
 
   notifyClaimSupportObserver(
-    { answerText, citations, comparisonAnalysisSummary, evidenceContext },
+    { answerText, citations, claims, comparisonAnalysisSummary, evidenceContext },
     result
   );
 
   return result;
 };
 
-const computeClaimSupport = ({
-  answerText,
-  citations,
-  comparisonAnalysisSummary,
-  inheritSourceLabels,
-  inputId,
-}) => {
-  const claims = splitAnswerClaims(answerText, citations, {
-    inheritSourceLabels,
-  });
+const computeClaimSupport = ({ citations, claims, comparisonAnalysisSummary, inputId }) => {
   const citationRankEntries = citations.map((citation, index) => {
     const explicitRank = Number(citation?.rank);
     const rank =
@@ -138,6 +172,7 @@ const computeClaimSupport = ({
   const checkClaim = (claim) => {
     const {
       text: claimText,
+      isJoined = false,
       section,
       sectionId,
       sectionLabel,
@@ -163,17 +198,19 @@ const computeClaimSupport = ({
       )
     );
     const checkAgainst = (evidence) =>
-      evaluateClaimAgainstCitations({
-        claimText,
-        wholeSentence,
-        citations: evidence,
-        documentLabelCitations: citations,
-        // The quotes of a comparison are cut at semicolons.
-        // shortcut: a part of "... does not mean that: ...; ..." then holds
-        // without the words that open the list. Check the parts of one sentence
-        // together if comparison answers turn out to leave those words out.
-        allowCopiedParts: Boolean(comparisonAnalysisSummary),
-      });
+      isJoined
+        ? NOT_BY_WORDS
+        : evaluateClaimAgainstCitations({
+            claimText,
+            wholeSentence,
+            citations: evidence,
+            documentLabelCitations: citations,
+            // The quotes of a comparison are cut at semicolons.
+            // shortcut: a part of "... does not mean that: ...; ..." then holds
+            // without the words that open the list. Check the parts of one sentence
+            // together if comparison answers turn out to leave those words out.
+            allowCopiedParts: Boolean(comparisonAnalysisSummary),
+          });
     const defaultSupport = checkAgainst(scopedCitations);
     const supportByRank = new Map(
       sourceRanks
@@ -211,7 +248,7 @@ const computeClaimSupport = ({
     });
     const relationSupport = combineRelationSupportChecks([
       noDifferenceSupport,
-      ...(isCopy
+      ...(isCopy || isJoined
         ? []
         : [
             evaluateContrastClaimSupport({ claimText, scopedCitations, sourceRanks }),
@@ -392,7 +429,8 @@ export const evaluateAnswerEvidence = ({
   const requiredDocCoverage = requireDocCoverage
     ? Math.min(Math.max(safeDocIds.length, 1), maxRequiredDocCoverage)
     : 0;
-  const claimSupport = normalizeClaimSupport(
+  // The text is for the finalizer; this result goes into traces.
+  const { listText: _listText, ...claimSupport } = normalizeClaimSupport(
     precomputedClaimSupport ??
       evaluateClaimSupport({
         answerText,
@@ -509,6 +547,37 @@ export const evaluateDocumentEvidence = ({
 };
 
 /**
+ * evaluateClaimSupport with the claim judge. No verdict can save a list number,
+ * so the judge is asked about the reading of an answer with lists first, when
+ * its verdicts can save all of it, and about the answer as written after that,
+ * unless the first call failed.
+ */
+export const judgeAnswerClaims = async (answer = {}) => {
+  const { citations, comparisonAnalysisSummary } = answer;
+  const input = { ...answer, evidenceContext: getEvidenceContext(answer.evidenceContext) };
+  const judge = (claimSupport, neededCount) =>
+    judgeClaimSupport({ citations, claimSupport, comparisonAnalysisSummary, neededCount });
+  const claimSupport = evaluateClaimSupport(input);
+  const readOut = holds(claimSupport) ? null : evaluateReadOutClaims(input, claimSupport);
+  // "Yes." is not for the judge, and blocks nothing once an item holds.
+  const needed = getBlockingClaims(readOut?.claims ?? []).filter(
+    ({ missingAnchors = [] }) => !missingAnchors.includes("substantive_claim")
+  );
+  const judged = readOut && (await judge(readOut, needed.length));
+
+  if (judged && holds(judged)) {
+    return judged;
+  }
+
+  const written = judged?.judge?.status === "failed" ? claimSupport : await judge(claimSupport);
+
+  // The trace tells of the call that was made. What it upgraded is not in this result.
+  return judged?.judge?.judgedClaimCount && (written.judge?.status ?? "not_needed") === "not_needed"
+    ? { ...written, judge: { ...judged.judge, upgradedClaimCount: 0 } }
+    : written;
+};
+
+/**
  * evaluateDocumentEvidence with the claim judge: claims the lexical check
  * rejects get a second opinion (self-check/claim-judge.js). With the judge off
  * this is exactly evaluateDocumentEvidence.
@@ -533,15 +602,11 @@ export const evaluateDocumentEvidenceWithJudge = async ({
     citations: value.citations ?? [],
     retrievedContexts: value.retrievedContexts ?? [],
   });
-  const claimSupport = await judgeClaimSupport({
+  const claimSupport = await judgeAnswerClaims({
+    answerText: value.text,
     citations,
-    claimSupport: evaluateClaimSupport({
-      answerText: value.text,
-      citations,
-      comparisonAnalysisSummary: value.comparisonAnalysisSummary,
-      evidenceContext,
-    }),
     comparisonAnalysisSummary: value.comparisonAnalysisSummary,
+    evidenceContext,
   });
 
   return evaluateDocumentEvidence({

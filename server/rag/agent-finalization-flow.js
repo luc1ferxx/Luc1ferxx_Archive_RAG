@@ -3,9 +3,8 @@ import {
   shouldRunFinalAnswerVerification,
 } from "./agent-answer-verification.js";
 import { finalizeAgentAnswer } from "./agent-finalizer.js";
-import { evaluateClaimSupport } from "./agent-self-check.js";
+import { evaluateClaimSupport, judgeAnswerClaims } from "./agent-self-check.js";
 import { getClaimJudgeMode } from "./config.js";
-import { judgeClaimSupport } from "./self-check/claim-judge.js";
 import {
   createSelfCheckEvidenceContext,
   getBoundSelfCheckEvidenceContext,
@@ -381,15 +380,11 @@ export const finalizeAgentRun = async ({
     // Without the judge, this is the check finalizeAgentAnswer would run on
     // the same trimmed text and evidence.
     const finalizerClaimSupport = getClaimJudgeMode() === "llm"
-      ? await judgeClaimSupport({
+      ? await judgeAnswerClaims({
+          answerText: baseAgentAnswer,
           citations: graphVerificationSources,
-          claimSupport: evaluateClaimSupport({
-            answerText: baseAgentAnswer,
-            citations: graphVerificationSources,
-            comparisonAnalysisSummary,
-            evidenceContext,
-          }),
           comparisonAnalysisSummary,
+          evidenceContext,
         })
       : evaluateClaimSupport({
           answerText: String(baseAgentAnswer ?? "").trim(),

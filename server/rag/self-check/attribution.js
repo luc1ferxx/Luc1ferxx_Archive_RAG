@@ -12,6 +12,7 @@ import {
   STRUCTURAL_SECTION_HEADING_PATTERN,
 } from "./patterns.js";
 import { splitModalityClauses } from "./modality.js";
+import { filterCitationsToSourceRanks } from "../source-labels.js";
 import { isWrappedLineContinuation } from "../wrapped-lines.js";
 import {
   copyArray,
@@ -298,6 +299,10 @@ export const createStructuralClaimLabelTest = (citations = []) => {
     );
   };
 };
+
+/** Whether a structural line may stand above a claim with these sources: it names no other document. */
+export const isLabelOfSources = ({ citations, label, sourceRanks }) =>
+  createStructuralClaimLabelTest(filterCitationsToSourceRanks({ sourceRanks, citations }))(label);
 
 export const groupCitationsByDocument = (citations = []) => {
   const groupsByIdentity = new Map();

@@ -273,7 +273,7 @@ export const getClaimSupportInputId = ({
 export const buildClaimSupportContentKey = (inputId, value) =>
   typeof inputId === "number" ? serializeExactOrNull([inputId, value]) : null;
 
-// Test seam: called with the input and the result of every evaluateClaimSupport
+// Test seam: called with the input and the result of every evaluateWrittenClaims
 // call, so a test can check memoised results against an unmemoised run.
 export const setClaimSupportObserverForTests = (observer) => {
   claimSupportObserver = typeof observer === "function" ? observer : null;
