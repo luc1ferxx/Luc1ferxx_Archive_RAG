@@ -300,6 +300,8 @@ test("a list whose items go on with a comma is one sentence", async () => {
     assert.equal(others.length, 0);
   }
 
+  assert.equal(read("The baselines used are:\n1. SVM [Source 1]\n2. Naive Bayes [Source 1],\n\nIt is old. [Source 1]").length, 3);
+
   // What is said after the last item is said of all of them.
   const PARTS = [cite(1, "warranty.pdf", "The warranty covers parts such as screens and hinges. Batteries are not covered.")];
 
@@ -308,6 +310,20 @@ test("a list whose items go on with a comma is one sentence", async () => {
   ]);
   await assertJudged(PARTS, "以下部件：（1）屏幕、（2）铰链和（3）电池不在保修范围内。[来源 1]", ["以下部件: 屏幕、 铰链 和 电池不在保修范围内"]);
   assertRefused(PARTS, ["(1) screens, (2) hinges, and (3) batteries are not covered. [Source 1]"]);
+  // With no line above the list, nothing else would hold the "or" between its items.
+  const both = [cite(1, "制度.pdf", "报销差旅费须提供发票，并经部门负责人审批。")];
+  const either = [cite(1, "制度.pdf", "提供发票或者经部门负责人审批的，可以报销差旅费。")];
+
+  for (const list of [
+    "1. 提供发票；或\n2. 经部门负责人审批。[来源 1]",
+    "**摘要**\n（1）提供发票[来源 1]；或（2）经部门负责人审批[来源 1]。",
+    "- 提供发票；\n- 经部门负责人审批；或\n\n[来源 1]",
+  ]) {
+    assert.equal((await judgeWith((claim) => !claim.includes("或"), list, both)).passed, false, list);
+  }
+  assertHolds(either, ["1. 提供发票；或\n2. 经部门负责人审批。[来源 1]"]);
+  assertHolds(PASSAGES, ["1. The office opened in 2019 [Source 1]; and\n2. The garden is open to visitors [Source 2]."]);
+  assertRefused(PASSAGES, ["1. The office opened in 2019 [Source 2]; and\n2. The garden is open to visitors [Source 1]."]);
   // A clause of its own inside an item: what do the items after it belong to?
   assert.equal(read("Covered: (1) screens; (2) batteries; not covered; (3) water damage. [Source 1]"), null);
 });
@@ -356,6 +372,18 @@ test("a number that counts no items is no list number", () => {
     assert.equal(read(answer, citations)?.length, 2, answer);
   }
   assertHolds(CONTRACT, ["1、45天内付款[来源 1]\n2、30天书面通知[来源 1]"]);
+
+  // The clauses that an item names, the last of them with the next number of the list.
+  for (const [answer, ...claims] of [
+    ["（一）甲方依照第三条解除；（二）乙方依照第四条第（一）、（三）项解除。[来源 1]", "- 甲方依照第三条解除", "- 乙方依照第四条第（一）、（三）项解除"],
+    ["情形：1）甲方依照第三条解除；2）乙方依照第四条第1）项、3）项解除。[来源 1]", "情形: 甲方依照第三条解除", "情形: 乙方依照第四条第1）项、3）项解除"],
+    ["These survive: (a) clause 3; (b) clause 7(b) and (c). [Source 1]", "These survive: clause 3", "These survive: clause 7(b) and (c)"],
+    // The end of a year is none, nor what an aside closes with.
+    ["The facts are: (1) It opened in 2019. (2) It has two floors. [Source 1]", "The facts are: It opened in 2019", "The facts are: It has two floors"],
+    ["They are: 1) SVM (Table 1), 2) BERT (2019), and 3) Naive Bayes. [Source 1]", "They are: SVM (Table 1), BERT (2019), and Naive Bayes"],
+  ]) {
+    assert.deepEqual(read(answer), claims.map((claim) => `${claim} [Source 1]`), answer);
+  }
 });
 
 test("a number that the source uses too stays with its item", async () => {
@@ -521,13 +549,18 @@ test("a source given once for a list is the source of its items", async () => {
     "1. The garden is open to visitors. [Source 1]\n2. The office opened in 2019.\n\n[Source 2]",
   ]);
   assert.deepEqual(read("The baselines used are [Source 2]:\n1. SVM\n2. Naive Bayes [Source 1]"), [
+    "- Naive Bayes [Source 1]",
     "The baselines used are: SVM [Source 2]",
     "The baselines used are: Naive Bayes [Source 2] [Source 1]",
   ]);
+  // ... and has to stand in it: here the garden is in the source of the line above only.
+  assert.equal((await judgeWith((claim) => claim !== "the garden is open", "The parts are [Source 2]:\n1. the garden is open [Source 1]\n2. the office has two floors [Source 1]", PASSAGES)).passed, false);
   // A sentence before the one that introduces the items has to stand in its own source.
   for (const above of ["We propose BERT. [Source 2] The models are:", "We propose BERT. The models are [Source 2]:"]) {
     assert.deepEqual(read(`${above}\n1. SVM [Source 1]\n2. BERT [Source 1]`), [
       "We propose BERT [Source 2]",
+      "- SVM [Source 1]",
+      "- BERT [Source 1]",
       "We propose BERT. The models are: SVM [Source 2] [Source 1]",
       "We propose BERT. The models are: BERT [Source 2] [Source 1]",
     ]);
@@ -594,6 +627,7 @@ test("reading takes no longer when the answer is made of marks, spaces or repeat
     `; ${" ".repeat(200_000)}x`,
     `- a${"; ".repeat(8000)}x`,
     ":1、".repeat(5000),
+    `：（1）见（1）${"、（2）".repeat(16_000)}`,
     "1. a\n".repeat(8000),
     "terms are:\n\nfoo bar\n\n".repeat(4000),
     `${"Yes. ".repeat(4000)}\n1. a\n2. b`,
@@ -615,6 +649,7 @@ test("reading takes no longer when the answer is made of marks, spaces or repeat
     const isListRead = (list) => Boolean(readListsOut({ answerText: list, shareLabels: true }));
 
     assert.equal(isListRead(`${items}\n\n[Sources 1, 2, 3, 4, 5]`), isRead);
+    assert.equal(isListRead(`${items.replace(/\n/g, "; and\n")}\n\n[Sources 1, 2, 3, 4, 5]`), isRead);
     assert.equal(isListRead(`The items are:\n${items}\n\n[Sources 1, 2, 3, 4, 5]`), true);
     assert.equal(isListRead(`${items.replace(/$/gm, " [Source 1]")}\n\n[Sources 1, 2, 3, 4, 5]`), true);
   }
@@ -629,10 +664,12 @@ test("an answer that holds is delivered as the model wrote it, without its bare 
     [list, list],
     [`Yes, ${list}`, `Yes, ${list}`],
     [`Yes. ${list}`, list, "Yes"],
-    [`**Yes.** ${list}`, list, "**Yes.**"],
+    // One sentence for the check of an answer without a list, too.
+    [`**Yes.** ${list}`, `**Yes.** ${list}`],
+    [`**Yes.**\n\n${list}`, list, "**Yes.**"],
     [`**是的。**${list}`, list, "**是的。**"],
     [`是。${list}`, list, "是"],
-    [`**Yes.** It is.\n\n${list}\n\nNo. ${office}`, `${list}\n\n${office}`, "**Yes.**", "It is", "No"],
+    [`**Yes.** It is.\n\n${list}\n\nNo. ${office}`, `${list}\n\n${office}`, "**Yes.** It is", "No"],
     [`Yes. ${onOneLine}`, onOneLine, "Yes"],
   ]) {
     const { abstained, changed, claimSupport, removedClaims, text } = (await judgeWith(() => true, answerText, PAPER)).final;
@@ -654,6 +691,7 @@ test("the name of a document stands only above what this document says", async (
   for (const text of below) {
     assert.ok(read(`paper.pdf\n\n${text}`, other), text);
     assert.equal(read(`lease.pdf\n\n${text}`, other), null, text);
+    assert.equal(read(`lease.pdf\n\n${text.replaceAll("[Source 1]", "[Source 1] [Source 2]")}`, other), null, text);
     assert.ok(read(`lease.pdf\n\n- The rent is 100 euros. [Source 2]\n\n**Summary**\n\n${text}`, other), text);
   }
 

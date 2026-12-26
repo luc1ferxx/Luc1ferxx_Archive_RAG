@@ -106,7 +106,7 @@ const cutVerdicts = (line) => {
     return { rest: line, verdicts };
   }
 
-  const [bold = ""] = /^\s*(\*\*|__)[^*_]+(?:[.!?]\1(?=\s)|[。！？]\1)/.exec(line) ?? [];
+  const [bold = ""] = /^\s*(\*\*|__)[^*_]+[。！？]\1/.exec(line) ?? [];
   let rest = line;
 
   for (const sentence of [bold, ...splitIntoSentences(line.slice(bold.length).trimStart())].filter(Boolean)) {
@@ -128,6 +128,12 @@ const cutVerdicts = (line) => {
   return { rest, verdicts };
 };
 
+// "(2) under clause (1)": more numbers in the style of the list than the one of the item. "(Table 1)" is none.
+const holdsNumber = (item, style) =>
+  (item.replace(/[(（][^()（）]{3,}[)）]/gu, "").match(new RegExp(NUMBER_SOURCE, "gu")) ?? []).filter(
+    (number) => readNumber(number).style === style
+  ).length > 1;
+
 /** "The baselines are: (1) SVM, (2) BERT" on lines of their own. */
 const breakInlineList = (line) => {
   const own = readItem(line);
@@ -137,15 +143,19 @@ const breakInlineList = (line) => {
     const { position, style } = readNumber(groups.number);
     const last = items.at(-1);
 
-    if (
-      last
-        ? style === last.style &&
-          // "sites 1, 2." and "section 4.2." hold no list numbers.
-          (!/[.．、]$/.test(groups.number) || /[;；。\]]/.test(groups.stop))
-        : !own && position === 1 && /[:：]/.test(groups.stop)
-    ) {
-      items.push({ index, position, style });
+    if (last ? style !== last.style : own || position !== 1 || !/[:：]/.test(groups.stop)) {
+      continue;
     }
+    if (last && !/[;；。\]]/.test(groups.stop)) {
+      // "sites 1, 2.", "section 4.2." and "under clauses (1), (2)" go on with the item.
+      last.goesOn ||= /[.．、]$/.test(groups.number) || holdsNumber(line.slice(last.index, index), style);
+
+      if (last.goesOn) {
+        continue;
+      }
+    }
+
+    items.push({ index, position, style });
   }
 
   const parts = items.map(({ index }, place) => {
@@ -243,7 +253,7 @@ const keepNumbersOfSource = (items, citations) => {
 
 // A long line above hundreds of items would be checked once for each of them.
 const LONGEST_READING = 20_000;
-// shortcut: the word check looks at an item once for each source that is given
+// shortcut: the word check looks at a sentence once for each source that is given
 // for the whole list, about 10 ms each time. More than this many are not read.
 // Raise it when that check is faster.
 const MOST_SOURCE_CHECKS = 60;
@@ -309,8 +319,12 @@ export const readListsOut = ({ answerText = "", citations = [], shareLabels = fa
       ? toPlainLines(above).replace(/^#+\s*|\*\*|__|`/g, "").replace(/[\s.。:：]+$/, "")
       : "";
     const next = blocks[index + 1];
-    // "(1) screens, (2) hinges and (3) batteries are not covered" is one sentence.
-    const isOneSentence = items.slice(0, -1).some(({ joint }) => joint && !/[;；]/.test(joint));
+    // "(1) screens, (2) hinges and (3) batteries are not covered" is one sentence. So is
+    // "1. ...; or 2. ..." with no line above, as no other claim would hold the "or".
+    const isOneSentence = items.some(
+      ({ joint }, place) =>
+        (!opener && /\p{L}/u.test(joint)) || (joint && !/[;；]/.test(joint) && place < items.length - 1)
+    );
     const texts = isOneSentence
       ? [items.map(({ joint, text: item }) => `${item}${joint}`).join(" ")]
       : items.map((item) => item.text);
@@ -333,7 +347,8 @@ export const readListsOut = ({ answerText = "", citations = [], shareLabels = fa
       [...items.map((item) => item.text), ...parts.flat()].some(isVerdict) ||
       // "（1）班、（2）班": only the numbers tell these apart.
       new Set(items.map((item) => stripSourceLabels(item.text).replace(/[.。]$/, ""))).size < items.length ||
-      (!opener && texts.filter((value) => !hasLabel(value)).length * (sharedRanks?.length ?? 0) > MOST_SOURCE_CHECKS)
+      (!opener &&
+        parts.filter((_, place) => !hasLabel(texts[place])).flat().length * (sharedRanks?.length ?? 0) > MOST_SOURCE_CHECKS)
     ) {
       return null;
     }
@@ -348,7 +363,12 @@ export const readListsOut = ({ answerText = "", citations = [], shareLabels = fa
     const before = splitIntoSentences(above).slice(0, -1).join(" ");
     const earlier = before && aboveRanks.length > 0 ? readLine(before + (hasLabel(before) ? "" : toLabels(aboveRanks))) : [];
 
-    return earlier.concat(texts.flatMap((value, place) => {
+    // The source above must not vouch for an item that names another one.
+    const alone = texts
+      .filter((value) => hasLabel(value) && aboveRanks.some((rank) => !extractSourceRanks(value).includes(rank)))
+      .flatMap((value) => readLine(`- ${value}`));
+
+    return earlier.concat(alone, texts.flatMap((value, place) => {
       const own = parts[place].map(extractSourceRanks);
       const isGiven = ({ length }) => length > 0;
       const ranks = own.map((given, index) =>
@@ -383,7 +403,9 @@ export const readListsOut = ({ answerText = "", citations = [], shareLabels = fa
       heading = isHeading(block.text) ? block.text : heading;
       return (
         heading &&
-        claimsByBlock[index].some(({ sourceRanks }) => !isLabelOfSources({ citations, label: heading, sourceRanks }))
+        claimsByBlock[index]
+          .flatMap(({ sourceRanks }) => sourceRanks)
+          .some((rank) => !isLabelOfSources({ citations, label: heading, sourceRanks: [rank] }))
       );
     })
   ) {
