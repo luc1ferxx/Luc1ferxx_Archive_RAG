@@ -80,14 +80,12 @@ const evaluateReadOutClaims = ({
   citations,
   comparisonAnalysisSummary,
   evidenceContext,
-  keepPointers,
 }) => {
   const reading = comparisonAnalysisSummary
     ? null
     : readListsOut({
         answerText,
         citations,
-        keepPointers,
         shareLabels: inheritsSourceLabels(comparisonAnalysisSummary),
       });
 
@@ -563,8 +561,12 @@ export const judgeAnswerClaims = async (answer = {}) => {
   const judge = (claimSupport, neededCount) =>
     judgeClaimSupport({ citations, claimSupport, comparisonAnalysisSummary, neededCount });
   const claimSupport = evaluateClaimSupport(input);
-  const readOut = holds(claimSupport) ? null : evaluateReadOutClaims({ ...input, keepPointers: true });
-  const judged = readOut && (await judge(readOut, getBlockingClaims(readOut.claims).length));
+  const readOut = holds(claimSupport) ? null : evaluateReadOutClaims(input);
+  // "Yes." is not for the judge, and blocks nothing once an item holds.
+  const needed = getBlockingClaims(readOut?.claims ?? []).filter(
+    ({ missingAnchors = [] }) => !missingAnchors.includes("substantive_claim")
+  );
+  const judged = readOut && (await judge(readOut, needed.length));
 
   if (judged && holds(judged)) {
     return judged;

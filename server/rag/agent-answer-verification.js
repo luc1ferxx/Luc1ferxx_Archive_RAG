@@ -138,7 +138,8 @@ export const runFinalAnswerVerification = ({
           .filter((finding) => finding?.status === "completed")
           .map((finding) => finding.text)
           .filter(Boolean)
-          .join("\n")
+          // Each a paragraph: a line right below a list could belong to it.
+          .join("\n\n")
       : answerText;
   const check = evaluateFinalAnswerEvidence({
     answerText: verificationAnswerText || answerText,
