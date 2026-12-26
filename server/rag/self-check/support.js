@@ -549,18 +549,14 @@ export const evaluateClaimAgainstCitations = ({
   // claim is numeric (above) or quotes it as it stands: equal to it, or a run
   // of its words ("the records have many terminologies, so only annotators
   // ... are qualified" spans two clauses of the sentence it is taken from).
-  // With a colon in the claim the punctuation counts as well: "Due in March:
-  // fines" is no quote of "Fees are due in March, fines are due in May".
-  const readRun = (value) =>
-    normalizeSearchTextInContext(
-      /[:：]/.test(factualClaimText) ? value.replace(/[^\p{L}\p{N}\s.:：、]+/gu, " stop ") : value
-    );
-  const normalizedFactualClaim = readRun(factualClaimText);
+  const normalizedFactualClaim = normalizeSearchTextInContext(factualClaimText);
   const parentSupportSegments = buildCitationSupportSentences(citations).filter(
     (sentence) =>
       numericParentEligible ||
       (normalizedFactualClaim.length > 0 &&
-        ` ${readRun(sentence)} `.includes(` ${normalizedFactualClaim} `))
+        ` ${normalizeSearchTextInContext(sentence)} `.includes(
+          ` ${normalizedFactualClaim} `
+        ))
   );
   // A sentence copied from the evidence holds as a whole, whatever the checks
   // below make of a part of it: "... is liable for damage, [and] is not liable

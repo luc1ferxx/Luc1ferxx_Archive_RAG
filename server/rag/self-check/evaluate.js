@@ -52,12 +52,12 @@ import {
  * The answer is checked as it is written, line by line. When a claim in it
  * blocks, it is checked once more with its lists read out as sentences
  * (list-reading.js). That result counts only if no claim in it blocks, and
- * names the text its claims come from: `reading`.
+ * brings the text to deliver: `listText`.
  */
 export const evaluateClaimSupport = ({ evidenceContext = null, ...answer } = {}) => {
   const input = { ...answer, evidenceContext: getEvidenceContext(evidenceContext) };
   const asWritten = evaluateWrittenClaims(input);
-  const readOut = holds(asWritten) ? null : evaluateReadOutClaims(input);
+  const readOut = holds(asWritten) ? null : evaluateReadOutClaims(input, asWritten);
 
   return readOut && holds(readOut) ? readOut : asWritten;
 };
@@ -75,27 +75,36 @@ const inheritsSourceLabels = (comparisonAnalysisSummary) =>
   !comparisonAnalysisSummary && isClaimSourceInheritanceEnabled();
 
 /** The check of an answer whose lists are read out; null for one that has no such reading. */
-const evaluateReadOutClaims = ({
-  answerText,
-  citations,
-  comparisonAnalysisSummary,
-  evidenceContext,
-}) => {
-  const reading = comparisonAnalysisSummary
-    ? null
-    : readListsOut({
-        answerText,
-        citations,
-        shareLabels: inheritsSourceLabels(comparisonAnalysisSummary),
-      });
+const evaluateReadOutClaims = (
+  { answerText, citations, comparisonAnalysisSummary, evidenceContext },
+  asWritten
+) => {
+  const reading =
+    // Comparisons, and the section that states differences, have checks of their own.
+    comparisonAnalysisSummary || asWritten.claims.some(({ section }) => section === "differences")
+      ? null
+      : readListsOut({
+          answerText,
+          citations,
+          shareLabels: inheritsSourceLabels(comparisonAnalysisSummary),
+        });
 
-  return reading && { ...evaluateWrittenClaims({ answerText: reading, citations, evidenceContext }), reading };
+  return (
+    reading && {
+      ...evaluateWrittenClaims({ citations, claims: reading.claims, evidenceContext }),
+      listText: reading.text,
+    }
+  );
 };
 
-/** evaluateClaimSupport without the second reading, for an answer that is still being written. */
+/**
+ * evaluateClaimSupport without the second reading, for an answer that is still
+ * being written. `claims`: check these, not the ones of a text.
+ */
 export const evaluateWrittenClaims = ({
   answerText = "",
   citations = [],
+  claims = null,
   comparisonAnalysisSummary = null,
   evidenceContext = null,
 } = {}) => {
@@ -110,13 +119,12 @@ export const evaluateWrittenClaims = ({
 
     return memoizeInEvidenceContext(
       "claimSupport",
-      buildClaimSupportContentKey(inputId, answerText),
+      buildClaimSupportContentKey(inputId, claims ?? answerText),
       () =>
         computeClaimSupport({
-          answerText,
           citations,
+          claims: claims ?? splitAnswerClaims(answerText, citations, { inheritSourceLabels }),
           comparisonAnalysisSummary,
-          inheritSourceLabels,
           inputId,
         }),
       copyStructured
@@ -124,23 +132,14 @@ export const evaluateWrittenClaims = ({
   });
 
   notifyClaimSupportObserver(
-    { answerText, citations, comparisonAnalysisSummary, evidenceContext },
+    { answerText, citations, claims, comparisonAnalysisSummary, evidenceContext },
     result
   );
 
   return result;
 };
 
-const computeClaimSupport = ({
-  answerText,
-  citations,
-  comparisonAnalysisSummary,
-  inheritSourceLabels,
-  inputId,
-}) => {
-  const claims = splitAnswerClaims(answerText, citations, {
-    inheritSourceLabels,
-  });
+const computeClaimSupport = ({ citations, claims, comparisonAnalysisSummary, inputId }) => {
   const citationRankEntries = citations.map((citation, index) => {
     const explicitRank = Number(citation?.rank);
     const rank =
@@ -177,6 +176,7 @@ const computeClaimSupport = ({
   const checkClaim = (claim) => {
     const {
       text: claimText,
+      isJoined = false,
       section,
       sectionId,
       sectionLabel,
@@ -288,6 +288,8 @@ const computeClaimSupport = ({
     const explicitSourcesArePrecise =
       sourceRanks.length === 0 || haveSameValues(sourceRanks, verifiedSourceRanks);
     const supported =
+      // Two halves that each stand in the source say nothing about the whole.
+      !isJoined &&
       sourceRanks.length > 0 &&
       missingSourceRanks.length === 0 &&
       ambiguousSourceRanks.length === 0 &&
@@ -431,8 +433,8 @@ export const evaluateAnswerEvidence = ({
   const requiredDocCoverage = requireDocCoverage
     ? Math.min(Math.max(safeDocIds.length, 1), maxRequiredDocCoverage)
     : 0;
-  // The reading is for the finalizer; this result goes into traces.
-  const { reading: _reading, ...claimSupport } = normalizeClaimSupport(
+  // The text is for the finalizer; this result goes into traces.
+  const { listText: _listText, ...claimSupport } = normalizeClaimSupport(
     precomputedClaimSupport ??
       evaluateClaimSupport({
         answerText,
@@ -552,8 +554,7 @@ export const evaluateDocumentEvidence = ({
  * evaluateClaimSupport with the claim judge. No verdict can save a list number,
  * so the judge is asked about the reading of an answer with lists first, when
  * its verdicts can save all of it, and about the answer as written after that,
- * unless the first call failed. Its prompt lets "According to the contract, ..."
- * pass, so an answer without a list has nothing to read out for it.
+ * unless the first call failed.
  */
 export const judgeAnswerClaims = async (answer = {}) => {
   const { citations, comparisonAnalysisSummary } = answer;
@@ -561,7 +562,7 @@ export const judgeAnswerClaims = async (answer = {}) => {
   const judge = (claimSupport, neededCount) =>
     judgeClaimSupport({ citations, claimSupport, comparisonAnalysisSummary, neededCount });
   const claimSupport = evaluateClaimSupport(input);
-  const readOut = holds(claimSupport) ? null : evaluateReadOutClaims(input);
+  const readOut = holds(claimSupport) ? null : evaluateReadOutClaims(input, claimSupport);
   // "Yes." is not for the judge, and blocks nothing once an item holds.
   const needed = getBlockingClaims(readOut?.claims ?? []).filter(
     ({ missingAnchors = [] }) => !missingAnchors.includes("substantive_claim")
@@ -574,9 +575,9 @@ export const judgeAnswerClaims = async (answer = {}) => {
 
   const written = judged?.judge?.status === "failed" ? claimSupport : await judge(claimSupport);
 
-  // The trace tells of the call that was made.
+  // The trace tells of the call that was made. What it upgraded is not in this result.
   return judged && (written.judge?.status ?? "not_needed") === "not_needed"
-    ? { ...written, judge: judged.judge }
+    ? { ...written, judge: { ...judged.judge, upgradedClaimCount: 0 } }
     : written;
 };
 

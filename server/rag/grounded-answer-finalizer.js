@@ -1,8 +1,8 @@
 import { evaluateClaimSupport } from "./agent-self-check.js";
 import { filterCitationsToSourceRanks } from "./source-labels.js";
 import { createStructuralClaimLabelTest, isStructuralSectionHeading } from "./self-check/attribution.js";
-import { splitAnswerStructure, splitIntoSentences } from "./self-check/claims.js";
-import { normalizeStructuralClaimLabel, restoreProtectedPeriods } from "./self-check/text.js";
+import { splitAnswerStructure } from "./self-check/claims.js";
+import { normalizeStructuralClaimLabel } from "./self-check/text.js";
 
 const SOURCE_LABEL_PATTERN = /\[(?:source|来源)\s*\d+\]/gi;
 const SENTENCE_END_PATTERN = /[.!?。！？]$/;
@@ -179,24 +179,6 @@ const buildFinalizedText = ({ claimSupport, citations, nodes = [] }) => {
   return finalizedLines.join("\n");
 };
 
-/** The answer as it is written, without the sentences of these claims. */
-const leaveOutClaims = (text, claims) => {
-  const left = new Set(claims.map((claim) => claim.text));
-
-  return text
-    .split("\n")
-    .map((line) => {
-      const sentences = splitIntoSentences(line);
-      const kept = sentences.filter(
-        (sentence) => !left.has(stripSourceLabels(sentence).replace(/[.!?。！？]+$/, "").trim())
-      );
-
-      return kept.length === sentences.length ? line : restoreProtectedPeriods(kept.join(" "));
-    })
-    .join("\n")
-    .trim();
-};
-
 export const finalizeGroundedAnswer = ({
   answerText = "",
   citations = [],
@@ -207,15 +189,15 @@ export const finalizeGroundedAnswer = ({
   claimSupport: precomputedClaimSupport = null,
 } = {}) => {
   const text = String(answerText ?? "").trim();
-  // The claims of an answer that holds with its lists read out are those of the reading.
-  const { reading = text, ...claimSupport } =
+  // listText: this answer holds with its lists read out (self-check/list-reading.js).
+  const { listText, ...claimSupport } =
     precomputedClaimSupport ??
     evaluateClaimSupport({
       answerText: text,
       citations: evidenceCitations,
       comparisonAnalysisSummary,
     });
-  const structure = splitAnswerStructure(reading, evidenceCitations);
+  const structure = splitAnswerStructure(text, evidenceCitations);
 
   if (!hasText(text) || citations.length === 0) {
     return {
@@ -289,18 +271,14 @@ export const finalizeGroundedAnswer = ({
     };
   }
 
-  // Only a "Yes." can be left over in a reading, and the list below it can stay a list.
-  const listText = reading === text ? text : leaveOutClaims(text, unsupportedClaims);
-
   return {
     text:
-      listText === text
-        ? buildFinalizedText({
-            claimSupport: normalizedClaimSupport,
-            citations,
-            nodes: structureNodes,
-          })
-        : listText,
+      listText ??
+      buildFinalizedText({
+        claimSupport: normalizedClaimSupport,
+        citations,
+        nodes: structureNodes,
+      }),
     changed: true,
     abstained: supportedEvidenceClaimCount === 0,
     removedClaims: unsupportedClaims.map((claim) => claim.text),
