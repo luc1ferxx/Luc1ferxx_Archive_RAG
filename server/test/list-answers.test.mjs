@@ -15,8 +15,9 @@ import { readListsOut } from "../rag/self-check/list-reading.js";
 // out (self-check/list-reading.js): the numbers of the items are left out, and
 // nothing else. A list with no line above it is then checked like one with
 // dashes. The line above a list is said of every item, and whether that holds is
-// for the claim judge alone. A list that can be read in two ways is refused as
-// before.
+// for the claim judge alone. It is asked about each item, and about the whole
+// answer, which shows what the items say of each other. A list that is not laid
+// out plainly is refused as before.
 
 const FLAGS = ["RAG_CLAIM_JUDGE", "RAG_CLAIM_SOURCE_INHERITANCE"];
 const saved = FLAGS.map((name) => process.env[name]);
@@ -148,11 +149,13 @@ const LISTS = [
     ],
   },
 ];
-/** The claims of a reading: "line above: item [Source 1]", or "- item [Source 1]" for a list with no such line. */
+// The claim that holds the whole answer is the only one of several lines.
+const isWhole = (claim) => claim.includes("\n");
+/** The claims of a reading but for the whole answer: "line above: item [Source 1]", or "- item [Source 1]" for a list with no such line. */
 const read = (answerText, citations = PAPER) =>
-  readListsOut({ answerText, citations, shareLabels: true })?.claims.map(({ sourceRanks, text }) =>
-    [text, ...sourceRanks.map((rank) => `[Source ${rank}]`)].join(" ")
-  ) ?? null;
+  readListsOut({ answerText, citations, shareLabels: true })
+    ?.claims.filter(({ text }) => !isWhole(text))
+    .map(({ sourceRanks, text }) => [text, ...sourceRanks.map((rank) => `[Source ${rank}]`)].join(" ")) ?? null;
 /** The check with a claim judge that goes by `isSupported`, what the judge was asked in each call, and the text delivered. */
 const judgeWith = async (isSupported, text, citations) => {
   const asked = [];
@@ -161,11 +164,14 @@ const judgeWith = async (isSupported, text, citations) => {
   process.env.RAG_CLAIM_JUDGE = "llm";
   configureOpenAIProvider({
     completeText: async (prompt) => {
-      const claims = [...prompt.matchAll(/^Claim (\d+) \(.*?\): (?:- )?(.*)$/gm)];
+      const claims = [...prompt.matchAll(/^Claim (\d+) \(.*?\): (?:- )?(.*(?:\n {2}.*)*)/gm)].map(([, index, claim]) => [
+        Number(index),
+        claim.replaceAll("\n  ", "\n"),
+      ]);
 
-      asked.push(claims.map(([, , claim]) => claim));
+      asked.push(claims.map(([, claim]) => claim));
       return JSON.stringify({
-        verdicts: claims.map(([, index, claim]) => ({ claim: Number(index), reason: "", supported: isSupported(claim) })),
+        verdicts: claims.map(([index, claim]) => ({ claim: index, reason: "", supported: isSupported(claim) })),
       });
     },
   });
@@ -185,16 +191,26 @@ const judgeWith = async (isSupported, text, citations) => {
   process.env.RAG_CLAIM_JUDGE = "off";
   return { asked: calls, claimSupport, final, passed };
 };
-/** Refused by the word check alone. The judge is asked for exactly these statements, once, and has the last word on each. */
+/**
+ * Refused by the word check alone. The judge is asked once, for exactly these
+ * statements and, if there is more than one, for the whole answer, and has the
+ * last word on each.
+ */
 const assertJudged = async (citations, answer, statements) => {
   assertRefused(citations, [answer]);
 
   const { asked, claimSupport, passed } = await judgeWith(() => true, answer, citations);
+  const [claims] = asked;
+  const wholes = claims.filter(isWhole);
 
-  assert.deepEqual([passed, asked], [true, [statements]], answer);
+  assert.deepEqual([passed, asked.length, claims.filter((claim) => !isWhole(claim))], [true, 1, statements], answer);
+  assert.equal(wholes.length, statements.length > 1 ? 1 : 0, answer);
+  for (const whole of wholes) {
+    for (const statement of statements) assert.ok(whole.includes(statement.slice(statement.indexOf(": ") + 2)), whole);
+  }
   assert.equal(claimSupport.supportedClaimCount, claimSupport.claims.length, answer);
-  for (const statement of statements) {
-    assert.equal((await judgeWith((claim) => claim !== statement, answer, citations)).passed, false, answer);
+  for (const denied of claims) {
+    assert.equal((await judgeWith((claim) => claim !== denied, answer, citations)).passed, false, answer);
   }
 };
 
@@ -260,6 +276,12 @@ test("whether an item belongs below its line is for the claim judge alone", asyn
     await assertJudged([cite(1, "guide.pdf", source)], answer, statements);
   }
   await assertJudged(EXPENSES, "不可以报销：（1）娱乐费；（2）礼品费。餐费可以报销。[来源 1]", ["不可以报销: 娱乐费", "不可以报销: 礼品费。餐费可以报销"]);
+  // Nor for the check that knows what "both documents" means.
+  await assertJudged(
+    ["a.pdf", "b.pdf"].map((name, index) => cite(index + 1, name, "The policy allows remote work. The policy allows part-time work.")),
+    "Both policies allow:\n1. remote work [Source 1] [Source 2]\n2. part-time work [Source 1] [Source 2]",
+    ["Both policies allow: remote work", "Both policies allow: part-time work"]
+  );
 
   // Two lists: each goes with the line right above it.
   await assertJudged(EXPENSES, "可以报销的费用：\n1. 差旅费[来源 1]\n2. 培训费[来源 1]\n不可以报销的费用：\n1. 礼品费[来源 1]\n2. 餐费[来源 1]", [
@@ -318,15 +340,9 @@ test("a number that counts no items is no list number", () => {
     ["该标准适用于：\n一、二线城市[来源 1]\n二、三线城市[来源 1]"],
     ["已封闭的楼栋：1、2、3号楼。[来源 1]"],
     ["停课班级：（1）班、（2）班。[来源 1]"],
-    // The source uses the number too, and not for the words of the item.
-    ["（1）可以报销；（2）不可以报销。[来源 1]", NUMBERED],
-    ["上课安排：①班下午上课；②班上午上课。[来源 1]", NUMBERED],
-    // The place in a ranking, and who of the two pays when.
+    // The place in a ranking.
     ["The top teams are:\n1. Bears [Source 1]\n2. Lions [Source 1]"],
     ["球队排名：\n1. 熊队[来源 1]\n2. 狮队[来源 1]"],
-    ["The prices of A and B are respectively:\n1. 45 [Source 1]\n2. 30 [Source 1]"],
-    ["甲乙双方的付款期限分别为：\n1. 45天[来源 1]\n2. 30天[来源 1]"],
-    ["甲方和乙方的付款期限分别为：\n1. 45天[来源 1]\n2. 30天[来源 1]"],
   ]) {
     assert.equal(read(answer, citations), null, answer);
   }
@@ -336,15 +352,85 @@ test("a number that counts no items is no list number", () => {
     ["1. 3 screens [Source 1]\n2. 5 hinges [Source 1]"],
     ["1、3年质保[来源 1]\n2、30日内交货[来源 1]"],
     ["一、三十天内付款[来源 1]\n二、5%违约金[来源 1]"],
-    // Quoted together with its number.
-    ["上课安排：①班上午上课；②班下午上课。[来源 1]", NUMBERED],
   ]) {
     assert.equal(read(answer, citations)?.length, 2, answer);
   }
   assertHolds(CONTRACT, ["1、45天内付款[来源 1]\n2、30天书面通知[来源 1]"]);
 });
 
-test("a layout that can be read in two ways is not read", () => {
+test("a number that the source uses too stays with its item", async () => {
+  const CLASSES = "初一年级：（1）班由王老师代课，（2）班由李老师代课。初二年级：（1）班由李老师代课，（2）班由王老师代课。";
+  const swapped = "（1）班由王老师代课；（2）班由李老师代课。[来源 1]";
+
+  for (const [source, answer, ...claims] of [
+    // Right in the source for the other year.
+    [CLASSES, `初二年级：${swapped}`, "初二年级: （1）班由王老师代课", "初二年级: （2）班由李老师代课"],
+    ["①班上午上课，②班下午上课。", "上课安排：①班上午上课；②班下午上课。[来源 1]", "上课安排: ①班上午上课", "上课安排: ②班下午上课"],
+    ["（1）差旅费不可以报销；（2）培训费可以报销。", "（1）可以报销；（2）不可以报销。[来源 1]", "- （1）可以报销", "- （2）不可以报销"],
+    // Other numbers in the source, and numbers of another kind.
+    ["第1条：屏幕保修10年。", "（1）屏幕；（2）铰链。[来源 1]", "- 屏幕", "- 铰链"],
+    ["1. SVM 2. BERT", "1. SVM [Source 1]\n2. BERT [Source 1]", "- SVM", "- BERT"],
+  ]) {
+    assert.deepEqual(read(answer, [cite(1, "guide.pdf", source)]), claims.map((claim) => `${claim} [Source 1]`), source);
+  }
+
+  // Written in another way, and by one of the items only.
+  for (const name of ["（１）班", "(1) 班", "1班", "1 班", "一班", "①班", "（一）班"]) {
+    await assertNeverHolds([cite(1, "guide.pdf", `${name}由李老师代课，其余由王老师代课。`)], [swapped]);
+  }
+});
+
+test("the judge also sees the whole answer, and with it what the items say of each other", async () => {
+  // Every other statement it is asked for holds.
+  for (const [source, answer, whole] of [
+    // A sentence behind the last item that speaks of all of them.
+    [
+      "The buyer pays the transport and the insurance. The supplier pays the customs duties.",
+      "The contract names these costs: (1) the transport; (2) the insurance; and (3) the customs duties. All of these are paid by the supplier. [Source 1]",
+      "The contract names these costs:\n- the transport;\n- the insurance; and\n- the customs duties. All of these are paid by the supplier.",
+    ],
+    ["差旅费可以报销，无需审批。培训费可以报销，须经审批。", "可以报销的费用包括：\n1. 差旅费[来源 1]\n2. 培训费。报销前须经审批。[来源 1]", "可以报销的费用包括：\n- 差旅费\n- 培训费。报销前须经审批。"],
+    // Who of the two asks what.
+    ["甲公司报价100元。乙公司报价200元。", "甲公司和乙公司的报价分别为：\n1. 200元[来源 1]\n2. 100元[来源 1]", "甲公司和乙公司的报价分别为：\n- 200元\n- 100元"],
+    // Text between the items, the end of the sentence below them, an item that is not seen as one, and a point below an item.
+    [
+      "Parental leave is paid. Study leave is not paid. Both must be requested in writing.",
+      "Paid leave:\n\n- Parental leave [Source 1]\n\nIt must be requested in writing. [Source 1]\n\n- Study leave [Source 1]",
+      "Paid leave:\n- Parental leave\nIt must be requested in writing.\n- Study leave",
+    ],
+    [
+      "The supplier trains the staff and installs the machines within 30 days of the order. The spare parts arrive within 10 days of the order.",
+      "The supplier has to:\n1. train the staff [Source 1]\n2. install the machines [Source 1]\n\nwithin 10 days of the order. [Source 1]",
+      "The supplier has to:\n- train the staff\n- install the machines\nwithin 10 days of the order.",
+    ],
+    ["投标单位：1.华为 2.中兴。未投标单位：3.IBM", "投标的公司有：\n\n1.华为[来源 1]\n\n2.中兴[来源 1]\n\n3.IBM[来源 1]", "投标的公司有：\n- 华为\n- 中兴\n3.IBM"],
+    [
+      "The buyer trains the staff. The supplier pays the transport.",
+      "The contract names:\n- the supplier [Source 1]\n - training [Source 1]\n- the buyer [Source 1]\n - transport [Source 1]",
+      "The contract names:\n- the supplier\n - training\n- the buyer\n - transport",
+    ],
+    // Without the names of documents, the sources and the bare verdicts.
+    [
+      "The baselines used are SVM and Naive Bayes.",
+      "Yes.\n\n**Summary**\n\nguide.pdf\n\nThe baselines used are:\n1. SVM [Source 1]\n2. Naive Bayes [Source 1]\n\nSource: [Source 1]",
+      "**Summary**\nThe baselines used are:\n- SVM\n- Naive Bayes",
+    ],
+    ["Screens and hinges are covered.", "**Exceptions**\n\nCovered: (1) screens and (2) hinges. [Source 1]", "**Exceptions**\nCovered:\n- screens and\n- hinges."],
+  ]) {
+    const citations = [cite(1, "guide.pdf", source)];
+    const { asked, passed } = await judgeWith((claim) => claim !== whole, answer, citations);
+
+    assert.deepEqual([passed, asked[0].at(-1)], [false, whole]);
+    assert.equal((await judgeWith(() => true, answer, citations)).passed, true, answer);
+  }
+
+  // With all the sources that it names.
+  const { claims } = readListsOut({ answerText: "The plans are:\n- one [Source 2]\n- two [Source 1]\n\nBoth are old. [Source 3]", shareLabels: true });
+
+  assert.deepEqual(claims.at(-1).sourceRanks, [2, 1, 3]);
+});
+
+test("a list that is not laid out plainly is not read", () => {
   for (const answerText of [
     // Numbers that do not count from one on, in one style.
     "1. The office opened in 2019. [Source 1]",
@@ -365,7 +451,9 @@ test("a layout that can be read in two ways is not read", () => {
     "- The baselines used are:\n- SVM [Source 1]\n- BERT [Source 1]",
     "1. The baselines used are: [Source 1]\n2. SVM [Source 1]\n3. BERT [Source 1]",
     "The baselines used are:\n- SVM\n  - BERT [Source 1]\n- Naive Bayes [Source 1]",
-    // Text between the items, or right below one.
+    "The baselines used are:\n- SVM\n\t- BERT [Source 1]\n- Naive Bayes [Source 1]",
+    "The baselines used are:\n- SVM\n\u3000- BERT [Source 1]\n- Naive Bayes [Source 1]",
+    // Text between numbered items, or right below an item.
     "1. The office opened in 2019. [Source 1]\n\nIt has two floors. [Source 1]\n\n2. We propose BERT. [Source 1]",
     "1. SVM [Source 1]\n2. Naive Bayes [Source 1]\nBERT [Source 1]",
     "1. SVM [Source 1]\n2. Naive Bayes [Source 1]\n\n   BERT [Source 1]",
@@ -378,6 +466,11 @@ test("a layout that can be read in two ways is not read", () => {
     "1. The office opened in 2019. [Source 1]\n2. The office has two floors. [Source 1]\n\nThe baselines used are [Source 1]:",
     // Names after a list: more of its items?
     "The baselines used are:\n1. SVM [Source 1]\n2. Naive Bayes [Source 1]\n\nBERT [Source 1]",
+    // No bare verdict, though the check knows none of its words.
+    "**What not to do**\n1. SVM [Source 1]\n2. BERT [Source 1]",
+    "**可以**\n- SVM\n- BERT\n\n**不可以**\n- Naive Bayes\n\n[Source 1]",
+    "E. coli is resistant to:\n1. SVM [Source 1]\n2. BERT [Source 1]",
+    "A。The baselines used are:\n1. SVM [Source 1]\n2. BERT [Source 1]",
     // A "Yes." that cannot be left out of the answer without its source, its item or the rest of its line.
     "Yes [Source 1]. The baselines used are:\n1. SVM\n2. Naive Bayes",
     "**Yes. The baselines used are:**\n1. SVM [Source 1]\n2. Naive Bayes [Source 1]",
@@ -385,6 +478,7 @@ test("a layout that can be read in two ways is not read", () => {
     "1. The office has two floors. [Source 1]\n2. The office opened in 2019. [Source 1]\n\nWe propose BERT. It is. [Source 1]",
     "1. The office has two floors. [Source 1]\n2. The office opened in 2019. [Source 1]\n\nThe baselines used are SVM and Naive Bayes and it is. [Source 1]",
     "Yes.\n\n1. No. The office has two floors. [Source 1]\n2. The office opened in 2019. [Source 1]",
+    "- Yes. The office has two floors. [Source 1]\n\nThe baselines used are:\n1. SVM [Source 1]\n2. Naive Bayes [Source 1]",
     "The answers are:\n1. Is the office new? No. [Source 1]\n2. Has it two floors? Yes. [Source 1]",
     "The baselines used are:\n1. SVM [Source 1]\n2. yes [Source 1]",
   ]) {
@@ -430,6 +524,14 @@ test("a source given once for a list is the source of its items", async () => {
     "The baselines used are: SVM [Source 2]",
     "The baselines used are: Naive Bayes [Source 2] [Source 1]",
   ]);
+  // A sentence before the one that introduces the items has to stand in its own source.
+  for (const above of ["We propose BERT. [Source 2] The models are:", "We propose BERT. The models are [Source 2]:"]) {
+    assert.deepEqual(read(`${above}\n1. SVM [Source 1]\n2. BERT [Source 1]`), [
+      "We propose BERT [Source 2]",
+      "We propose BERT. The models are: SVM [Source 2] [Source 1]",
+      "We propose BERT. The models are: BERT [Source 2] [Source 1]",
+    ]);
+  }
 
   process.env.RAG_CLAIM_SOURCE_INHERITANCE = "false";
   try {
@@ -470,7 +572,12 @@ test("the answer as it is written comes first, and stays the result when the rea
     written(numbered, PAPER, comparison)
   );
   assert.ok(written(numbered, PAPER, comparison).unsupportedClaimCount > 0);
-  await assertNeverHolds(PAPER, [`## Differences\n${numbered}`]);
+  await assertNeverHolds(PAPER, [
+    `## Differences\n${numbered}`,
+    `- Differences\n${numbered.replace(/^\d\. /gm, "- ")}`,
+    ...["Differences:", "**差异**：", "差异："].map((heading) => `${heading} (1) The office opened in 2019; (2) the office has two floors. [Source 1]`),
+  ]);
+  assert.equal(read(`The main differences are:\n${numbered}`).length, 2);
 
   // Nothing to read out, and what is no answer at all.
   for (const answerText of ["", null, undefined, "One line. [Source 1]", "One line.\n\n\n  Another. [Source 1]"]) {
@@ -501,6 +608,16 @@ test("reading takes no longer when the answer is made of marks, spaces or repeat
     assert.equal(readListsOut({ answerText: `${"long ".repeat(words)}:\n${items}`, citations: PAPER }), null);
   }
   assert.ok(performance.now() - started < 5000);
+
+  // Without a line above it: once for each item and each source given for all of them.
+  for (const [length, isRead] of [[12, true], [13, false]]) {
+    const items = Array.from({ length }, (_, index) => `- item ${index}`).join("\n");
+    const isListRead = (list) => Boolean(readListsOut({ answerText: list, shareLabels: true }));
+
+    assert.equal(isListRead(`${items}\n\n[Sources 1, 2, 3, 4, 5]`), isRead);
+    assert.equal(isListRead(`The items are:\n${items}\n\n[Sources 1, 2, 3, 4, 5]`), true);
+    assert.equal(isListRead(`${items.replace(/$/gm, " [Source 1]")}\n\n[Sources 1, 2, 3, 4, 5]`), true);
+  }
 });
 
 test("an answer that holds is delivered as the model wrote it, without its bare verdict", async () => {
@@ -514,6 +631,7 @@ test("an answer that holds is delivered as the model wrote it, without its bare 
     [`Yes. ${list}`, list, "Yes"],
     [`**Yes.** ${list}`, list, "**Yes.**"],
     [`**是的。**${list}`, list, "**是的。**"],
+    [`是。${list}`, list, "是"],
     [`**Yes.** It is.\n\n${list}\n\nNo. ${office}`, `${list}\n\n${office}`, "**Yes.**", "It is", "No"],
     [`Yes. ${onOneLine}`, onOneLine, "Yes"],
   ]) {
@@ -526,6 +644,23 @@ test("an answer that holds is delivered as the model wrote it, without its bare 
     assert.equal(claimSupport.unsupportedClaimCount, removed.length);
     assert.equal("listText" in claimSupport, false);
   }
+});
+
+test("the name of a document stands only above what this document says", async () => {
+  const list = "1. The baselines used are SVM and Naive Bayes. [Source 1]\n2. The office has two floors. [Source 1]";
+  const below = [list, `The main points are:\n${list}`, `It is new. [Source 1]\n\n${list}`];
+  const other = [...PAPER, cite(2, "lease.pdf", "The rent is 100 euros.")];
+
+  for (const text of below) {
+    assert.ok(read(`paper.pdf\n\n${text}`, other), text);
+    assert.equal(read(`lease.pdf\n\n${text}`, other), null, text);
+    assert.ok(read(`lease.pdf\n\n- The rent is 100 euros. [Source 2]\n\n**Summary**\n\n${text}`, other), text);
+  }
+
+  // So main's way of delivering the answer stays, which leaves such a name out.
+  const { final } = await judgeWith(() => true, "Yes.\n\nlease.pdf\n- SVM is a baseline [Source 1]", other);
+
+  assert.equal(final.text, "SVM is a baseline. [Source 1]");
 });
 
 test("a list that ends one finding of a research brief does not run into the next", () => {
@@ -575,15 +710,16 @@ test("the claim judge is asked about the reading first, and about the answer as 
     "The main terms are: **Notice**: Both sides can end the deal with 12 days of notice",
     "The main terms are: **Payment**: Invoices fall due after 45 days",
   ];
+  const whole = `The main terms are:\n${statements.map((statement) => `${statement.replace("The main terms are: ", "- ")}.`).join("\n")}`;
   const { asked, claimSupport, passed } = await judgeWith(() => true, list(12), POLICY);
 
-  assert.deepEqual([passed, asked, "listText" in claimSupport], [true, [statements], false]);
+  assert.deepEqual([passed, asked, "listText" in claimSupport], [true, [[...statements, whole]], false]);
 
   // One refused: the answer as it is written is judged as before.
   const asWritten = statements.map((statement) => statement.replace("The main terms are: ", "").replace("**P", "P"));
   const refused = await judgeWith((claim) => !claim.includes("Notice"), list(12), POLICY);
 
-  assert.deepEqual([refused.passed, refused.asked], [false, [statements, asWritten]]);
+  assert.deepEqual([refused.passed, refused.asked], [false, [[...statements, whole], asWritten]]);
 
   // A number that is not in the evidence, above a list or in it: no verdict could save the list.
   for (const answer of [list(21), list(12).replace("main", "two main")]) {
@@ -596,7 +732,7 @@ test("the claim judge is asked about the reading first, and about the answer as 
   // A bare verdict is not for the judge, and keeps no list from it.
   const withVerdict = await judgeWith(() => true, `Yes.\n\n${list(12)}`, POLICY);
 
-  assert.deepEqual([withVerdict.passed, withVerdict.asked], [true, [statements]]);
+  assert.deepEqual([withVerdict.passed, withVerdict.asked], [true, [[...statements, whole]]]);
 
   // Nothing to judge, and no second text to ask about without a list.
   for (const [answer, claims] of [
@@ -614,8 +750,19 @@ test("the claim judge is asked about the reading first, and about the answer as 
   );
   const { judgedClaimCount, status, upgradedClaimCount } = once.claimSupport.judge;
 
-  assert.deepEqual([once.asked.length, status, judgedClaimCount, upgradedClaimCount], [1, "judged", 2, 0]);
+  assert.deepEqual([once.asked.length, status, judgedClaimCount, upgradedClaimCount], [1, "judged", 3, 0]);
   assert.equal(once.claimSupport.supportedClaimCount, 0);
+
+  // No call was made: the record is that of the answer as it is written.
+  for (const [answer, numberGuardRejectedCount] of [
+    ["1. policy.pdf [Source 1]\n2. policy.pdf [Source 1]", 2],
+    ["The three main points are:\n- The supplier is liable for delays and defects. [Source 1]\n- The supplier is not liable for loss of profit. [Source 1]", 0],
+  ]) {
+    const { asked: calls, claimSupport: record } = await judgeWith(() => true, answer, POLICY);
+
+    assert.deepEqual([calls.length, record.judge.status, record.judge.judgedClaimCount], [0, "not_needed", 0], answer);
+    assert.equal(record.judge.numberGuardRejectedCount, numberGuardRejectedCount, answer);
+  }
 
   // A judge that is down is not asked about both texts.
   const down = async (text) => {

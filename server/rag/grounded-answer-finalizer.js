@@ -1,6 +1,6 @@
 import { evaluateClaimSupport } from "./agent-self-check.js";
 import { filterCitationsToSourceRanks } from "./source-labels.js";
-import { createStructuralClaimLabelTest, isStructuralSectionHeading } from "./self-check/attribution.js";
+import { isLabelOfSources, isStructuralSectionHeading } from "./self-check/attribution.js";
 import { splitAnswerStructure } from "./self-check/claims.js";
 import { normalizeStructuralClaimLabel } from "./self-check/text.js";
 
@@ -131,7 +131,7 @@ const buildFinalizedText = ({ claimSupport, citations, nodes = [] }) => {
   let label = null;
   const placeLabel = () => {
     const names = ({ supportedSourceRanks: sourceRanks }) =>
-      createStructuralClaimLabelTest(filterCitationsToSourceRanks({ sourceRanks, citations }))(label.text);
+      isLabelOfSources({ citations, label: label.text, sourceRanks });
 
     // Not above a claim about another document.
     if (label?.claims.length > 0 && label.claims.every(names)) {

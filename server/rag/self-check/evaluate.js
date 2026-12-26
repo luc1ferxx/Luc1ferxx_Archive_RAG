@@ -40,6 +40,10 @@ import {
   runWithSelfCheckEvidenceContext,
 } from "./evidence-context.js";
 
+// The result of the word check for a claim put together from several lines
+// (list-reading.js): only the claim judge can say whether it holds.
+const NOT_BY_WORDS = { anchors: [], missingAnchors: [], supported: false, tokenOverlap: 0 };
+
 /**
  * `evidenceContext` (self-check/evidence-context.js) shares exact memos across
  * calls that belong to one /chat, or to one streamed answer's drafts; without
@@ -57,7 +61,7 @@ import {
 export const evaluateClaimSupport = ({ evidenceContext = null, ...answer } = {}) => {
   const input = { ...answer, evidenceContext: getEvidenceContext(evidenceContext) };
   const asWritten = evaluateWrittenClaims(input);
-  const readOut = holds(asWritten) ? null : evaluateReadOutClaims(input, asWritten);
+  const readOut = holds(asWritten) ? null : evaluateReadOutClaims(input);
 
   return readOut && holds(readOut) ? readOut : asWritten;
 };
@@ -75,19 +79,11 @@ const inheritsSourceLabels = (comparisonAnalysisSummary) =>
   !comparisonAnalysisSummary && isClaimSourceInheritanceEnabled();
 
 /** The check of an answer whose lists are read out; null for one that has no such reading. */
-const evaluateReadOutClaims = (
-  { answerText, citations, comparisonAnalysisSummary, evidenceContext },
-  asWritten
-) => {
-  const reading =
-    // Comparisons, and the section that states differences, have checks of their own.
-    comparisonAnalysisSummary || asWritten.claims.some(({ section }) => section === "differences")
-      ? null
-      : readListsOut({
-          answerText,
-          citations,
-          shareLabels: inheritsSourceLabels(comparisonAnalysisSummary),
-        });
+const evaluateReadOutClaims = ({ answerText, citations, comparisonAnalysisSummary, evidenceContext }) => {
+  // Comparisons have checks of their own.
+  const reading = comparisonAnalysisSummary
+    ? null
+    : readListsOut({ answerText, citations, shareLabels: inheritsSourceLabels(comparisonAnalysisSummary) });
 
   return (
     reading && {
@@ -202,17 +198,19 @@ const computeClaimSupport = ({ citations, claims, comparisonAnalysisSummary, inp
       )
     );
     const checkAgainst = (evidence) =>
-      evaluateClaimAgainstCitations({
-        claimText,
-        wholeSentence,
-        citations: evidence,
-        documentLabelCitations: citations,
-        // The quotes of a comparison are cut at semicolons.
-        // shortcut: a part of "... does not mean that: ...; ..." then holds
-        // without the words that open the list. Check the parts of one sentence
-        // together if comparison answers turn out to leave those words out.
-        allowCopiedParts: Boolean(comparisonAnalysisSummary),
-      });
+      isJoined
+        ? NOT_BY_WORDS
+        : evaluateClaimAgainstCitations({
+            claimText,
+            wholeSentence,
+            citations: evidence,
+            documentLabelCitations: citations,
+            // The quotes of a comparison are cut at semicolons.
+            // shortcut: a part of "... does not mean that: ...; ..." then holds
+            // without the words that open the list. Check the parts of one sentence
+            // together if comparison answers turn out to leave those words out.
+            allowCopiedParts: Boolean(comparisonAnalysisSummary),
+          });
     const defaultSupport = checkAgainst(scopedCitations);
     const supportByRank = new Map(
       sourceRanks
@@ -250,7 +248,7 @@ const computeClaimSupport = ({ citations, claims, comparisonAnalysisSummary, inp
     });
     const relationSupport = combineRelationSupportChecks([
       noDifferenceSupport,
-      ...(isCopy
+      ...(isCopy || isJoined
         ? []
         : [
             evaluateContrastClaimSupport({ claimText, scopedCitations, sourceRanks }),
@@ -288,8 +286,6 @@ const computeClaimSupport = ({ citations, claims, comparisonAnalysisSummary, inp
     const explicitSourcesArePrecise =
       sourceRanks.length === 0 || haveSameValues(sourceRanks, verifiedSourceRanks);
     const supported =
-      // Two halves that each stand in the source say nothing about the whole.
-      !isJoined &&
       sourceRanks.length > 0 &&
       missingSourceRanks.length === 0 &&
       ambiguousSourceRanks.length === 0 &&
@@ -576,7 +572,7 @@ export const judgeAnswerClaims = async (answer = {}) => {
   const written = judged?.judge?.status === "failed" ? claimSupport : await judge(claimSupport);
 
   // The trace tells of the call that was made. What it upgraded is not in this result.
-  return judged && (written.judge?.status ?? "not_needed") === "not_needed"
+  return judged?.judge?.judgedClaimCount && (written.judge?.status ?? "not_needed") === "not_needed"
     ? { ...written, judge: { ...judged.judge, upgradedClaimCount: 0 } }
     : written;
 };

@@ -320,7 +320,8 @@ export const buildClaimJudgePrompt = ({ items, sources }) =>
     "Claims:",
     ...items.map(
       ({ claimText, index, sourceRanks }) =>
-        `Claim ${index} (cites ${sourceRanks.map((rank) => `Source ${rank}`).join(", ")}): ${claimText}`
+        // Set in, so that no line of a claim looks like the next claim.
+        `Claim ${index} (cites ${sourceRanks.map((rank) => `Source ${rank}`).join(", ")}): ${claimText.replaceAll("\n", "\n  ")}`
     ),
   ].join("\n");
 
