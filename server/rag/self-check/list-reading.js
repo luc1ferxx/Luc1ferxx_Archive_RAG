@@ -1,16 +1,8 @@
-import {
-  createStructuralClaimLabelTest,
-  getCitationDocIds,
-  isStructuralSectionHeading,
-} from "./attribution.js";
-import {
-  getClaimAnchors,
-  hasClaimPredicate,
-  isUncheckableClaimText,
-  splitIntoSentences,
-} from "./claims.js";
+import { createStructuralClaimLabelTest, getCitationDocIds } from "./attribution.js";
+import { isUncheckableClaimText, splitIntoSentences } from "./claims.js";
 import {
   extractSourceRanks,
+  hasNegativePolarity,
   normalizeGroupedSourceLabels,
   NUMBER_FORM_SOURCE,
   parseNumberForm,
@@ -18,15 +10,18 @@ import {
   stripSourceLabels,
 } from "./text.js";
 
-// What an answer says when its lists are read out. "The baselines used are:
-// 1. SVM 2. BERT [Source 1]" is the two sentences "The baselines used are: SVM
-// [Source 1]" and "The baselines used are: BERT [Source 1]". The claim check
-// reads an answer line by line, so as written the list numbers are numbers that
-// no document has and the first line is a claim without a source.
+// The claim check reads an answer line by line, and a list takes that apart:
+// its numbers are in no document, and only the line above it says what the
+// items are. This module reads such a list out as the sentences it stands for:
 //
-// evaluate.js checks an answer as it is written first and this reading only
-// when that fails, with the same check. So a reading may only leave out what
-// states nothing, and gives up (null) on a layout it does not know for sure.
+//   The baselines used are:        The baselines used are: SVM [Source 1]
+//   1. SVM                    ->   The baselines used are: BERT [Source 1]
+//   2. BERT [Source 1]
+//
+// evaluate.js asks for the reading only when the check of the answer as written
+// fails, and puts it through the same check. So a reading leaves out only what
+// states nothing, and a layout that could be read in two ways has none (null):
+// a list inside a list, text between the items, numbers that do not count on.
 
 // "1." "2)" "3、" "(4)" "五、" "（六）" "⑦" "h)", each counted in its own style.
 const COUNTERS = "一二三四五六七八九十①②③④⑤⑥⑦⑧⑨⑩abcdefghij";
@@ -37,10 +32,10 @@ const ITEM_PATTERN = new RegExp(
   "u"
 );
 const INLINE_NUMBER_PATTERN = new RegExp(
-  `(?<=(?<stop>[:：;；,，、。.!！?？\\]])\\s?(?:(?:and|or|以及|和|及)\\s?)?)(?:\\*\\*|__)?(?<number>${NUMBER_SOURCE})`,
+  `(?<=(?<stop>[:：;；,，、。.\\]])\\s?(?:(?:and|or|以及|和|及)\\s?)?)(?:\\*\\*|__)?(?<number>${NUMBER_SOURCE})`,
   "gu"
 );
-// Under these words the number of an item is its place, which is a fact.
+// With one of these words the number of an item is its place, which is a fact.
 const RANKING_PATTERN =
   /\btop\b|\brank|\b(?:a|de)scending\b|\border of\b|\b(?:following|this|chronological) order\b|排名|排序|名次|依次|顺序|先后|前\s*[一二两三四五六七八九十\d]+\s*[名位大强]/i;
 
@@ -73,7 +68,6 @@ const readItem = (line) => {
   }
 
   return {
-    children: [],
     indent: indent.length,
     // "**1. Payment** ..." keeps the emphasis of its words.
     text: (closing ? text : emphasis + text).trimEnd().replace(JOINT_PATTERN, ""),
@@ -90,55 +84,38 @@ const isOnlyLabels = (line) =>
   !hasWords(line.replace(/^[^\p{L}\p{N}[]*(?:sources?|references?|citations?|来源|出处)\s*[*_]*\s*[:：]/iu, ""));
 const endsWithColon = (text) => /[:：][\s*_~`]*$/.test(stripSourceLabels(text));
 
-/** "The baselines are: (1) SVM; (2) BERT" on lines of their own. */
-const breakInlineList = (line, nextLine = "") => {
+/** "The baselines are: (1) SVM, (2) BERT" on lines of their own. */
+const breakInlineList = (line) => {
   const own = readItem(line);
-  const marks = [...line.matchAll(INLINE_NUMBER_PATTERN)].map(({ groups, index }) => ({
-    ...readNumber(groups.number),
-    index,
-    isAfterColon: /[:：]/.test(groups.stop),
-  }));
+  const items = own?.position === 1 ? [{ ...own, index: 0 }] : [];
 
-  // A number has two digits, so no list has more of them.
-  if (marks.length > 99) {
-    return [line];
+  for (const { groups, index } of line.matchAll(INLINE_NUMBER_PATTERN)) {
+    const { position, style } = readNumber(groups.number);
+    const last = items.at(-1);
+
+    if (
+      last
+        ? style === last.style &&
+          // "sites 1, 2." and "section 4.2." hold no list numbers.
+          (!/[.．、]$/.test(groups.number) || /[;；。\]]/.test(groups.stop))
+        : !own && position === 1 && /[:：]/.test(groups.stop)
+    ) {
+      items.push({ index, position, style });
+    }
   }
 
-  const follows = (mark, previous) =>
-    mark?.style === previous.style && mark.position === previous.position + 1;
-  // The list this line is an item of goes on, or one opens after a colon.
-  const list = [{ ...own, index: 0 }, ...marks.filter((mark) => mark.isAfterColon && mark.position === 1)]
-    .map((first) =>
-      marks.reduce((run, mark) => (mark.index > first.index && follows(mark, run.at(-1)) ? [...run, mark] : run), [first])
-    )
-    .find((run) => run.length > 1 || (run[0].index > 0 && follows(readItem(nextLine), run[0])));
-
-  if (!list) {
-    return [line];
-  }
-
-  const opener = line.slice(0, list[0].index);
-  const indent = " ".repeat(getIndent(line) + (own && opener ? 4 : 0));
-
-  return [
-    ...(opener ? [opener] : []),
-    ...list.flatMap(({ index }, place) => breakInlineList(indent + line.slice(index, list[place + 1]?.index).trim())),
-  ];
+  return items.length < 2
+    ? [line]
+    : [
+        ...(own ? [] : [line.slice(0, items[0].index)]),
+        ...items.map(({ index }, place) => line.slice(index, items[place + 1]?.index).trimEnd()),
+      ];
 };
 
-// An answer made of "1." lines, or of lines with a colon, would nest without end.
-const DEEPEST_LIST = 9;
-
-/** The paragraphs of an answer, with the items of a list below the line that opens it. */
-const readOutline = (lines, isHeading) => {
-  const paragraphs = [];
-  // From the paragraph down to the item that was read last.
-  let path = [];
+/** The lines of an answer, each with the list below it, or null for a list that can be read in two ways. */
+const readBlocks = (lines) => {
+  const blocks = [];
   let afterBlank = false;
-  const startParagraph = (text) => {
-    path = [{ children: [], indent: -1, text }];
-    paragraphs.push(path[0]);
-  };
 
   for (const line of lines) {
     if (!line.trim()) {
@@ -146,278 +123,264 @@ const readOutline = (lines, isHeading) => {
       continue;
     }
 
-    const text = isOnlyLabels(line) ? getLabels(line) : line.trim();
-    const item = isOnlyLabels(line) ? null : readItem(line);
-    const last = path.at(-1);
+    const last = blocks.at(-1)?.items.at(-1);
+    const item = readItem(line);
 
-    if (item) {
-      const sibling = path.findLastIndex(
-        (node) =>
-          node.style === item.style &&
-          Math.abs(node.indent - item.indent) < 2 &&
-          (!item.position || node.position === item.position - 1)
-      );
+    if (last && isOnlyLabels(line)) {
+      blocks.at(-1).labels += getLabels(line);
+    } else if (item) {
+      const goesOn = last
+        ? !blocks.at(-1).labels &&
+          item.style === last.style &&
+          Math.abs(item.indent - last.indent) < 2 &&
+          (!item.position || item.position === last.position + 1)
+        : !(item.position > 1);
 
-      if (path[0]?.labels || path.length > DEEPEST_LIST) {
+      // An item without words, or one that opens a list of its own.
+      if (!goesOn || !hasWords(item.text) || endsWithColon(item.text)) {
         return null;
       }
 
-      if (sibling > 0) {
-        path = path.slice(0, sibling);
-      } else if (item.position > 1) {
-        return null;
-      } else if (path.length < 2) {
-        if (!last || isHeading(last.text)) {
-          startParagraph("");
-        }
+      if (blocks.length === 0) {
+        blocks.push({ items: [], labels: "", text: "" });
       }
 
-      path.at(-1).children.push(item);
-      path.push(item);
-    } else if (
-      path.length > 1 &&
-      (!afterBlank || getIndent(line) > 1) &&
-      // "**purchase.pdf**" ends the list below "**lease.pdf**".
-      (path[0].text || !isHeading(text))
-    ) {
-      // Right below an item, or indented like one, it is still that item.
-      last.text += ` ${text}`;
-    } else if (last && isOnlyLabels(line)) {
-      // The sources of the whole list, which ends here.
-      path[0].labels = `${path[0].labels ?? ""}${text}`;
-      path.length = 1;
+      blocks.at(-1).items.push(item);
+    } else if (last && (getIndent(line) > 1 || !(afterBlank || endsWithColon(line)))) {
+      return null;
     } else {
-      startParagraph(text);
+      blocks.push({ items: [], labels: "", text: line.trim() });
     }
 
     afterBlank = false;
   }
 
-  return paragraphs;
+  // One number alone counts nothing.
+  return blocks.some(({ items }) => items.length === 1 && items[0].position) ? null : blocks;
 };
 
 // Words that only point at the source: "According to the contract, ...", "The
 // policy states that ...", "根据合同第八条，...", "合同约定：...". The clause they
-// name is kept. A kind of document says which one is meant, unless the answer
-// has one document only.
+// name is kept.
 const KIND_SOURCE = "contract|agreement|policy|handbook|manual|report|paper";
 const CHINESE_KIND_SOURCE = "合同|协议|政策|手册|报告|论文";
-const KIND_PATTERN = new RegExp(`\\b(?:${KIND_SOURCE})\\b|${CHINESE_KIND_SOURCE}`, "i");
-const NOUN_SOURCE = `(?:(?:(?:${KIND_SOURCE}) )?documents?|sources?|texts?|evidence|excerpts?|passages?|files?|context|information|${KIND_SOURCE})`;
-const TEXT_SOURCE = `(?:the|this|these) (?:(?:provided|cited|given|retrieved|uploaded) )?${NOUN_SOURCE}`;
-const CHINESE_NOUN_SOURCE = `(?:该|本|此|这份|上述)?(?:《[^》]{1,60}》|文档|文件|材料|资料|原文|文本|来源|上下文|信息|内容|${CHINESE_KIND_SOURCE})[中里]?`;
+const KIND_PATTERNS = [
+  /contract|agreement|合同|协议/i,
+  /policy|handbook|manual|政策|手册|制度/i,
+  /report|audit|paper|报告|审计|论文|纪要/i,
+];
+// With two documents cited, "The documents state that ..." says it of both.
+const DOCUMENT_PATTERN = new RegExp(`《|文档|文件|原文|文中|\\b(?:documents?|text)\\b|${KIND_SOURCE}|${CHINESE_KIND_SOURCE}`, "i");
+const TEXT_SOURCE = `(?:the|this|these) (?:(?:provided|cited|given|retrieved|uploaded) )?(?:(?:(?:${KIND_SOURCE}) )?documents?|sources?|texts?|evidence|excerpts?|passages?|files?|context|information|${KIND_SOURCE})`;
+// "按照来源，数据分为……": without "该" or "提供的" such a word may be a criterion.
+const CHINESE_TEXT_SOURCE = `(?:(?:该|本|此|这份|上述)?(?:《[^》]{1,60}》|文档|文件|资料|原文|上下文|${CHINESE_KIND_SOURCE})|(?:该|本|此|这份|上述|(?<=的))(?:材料|文本|来源|信息|内容))[中里]?`;
 const CLAUSE_SOURCE = "(第[\\d零〇一二两三四五六七八九十百]+[章节条款项])?";
 const SENTENCE_START_SOURCE = "(?<=^|[.!?。！？;；\\]]\\s*)";
 const POINTER_PATTERNS = [
   `${SENTENCE_START_SOURCE}(?:according to|(?:as )?per|as (?:stated|specified|described|mentioned|noted|set out) in|based on|under|in) ${TEXT_SOURCE}(?: provided)? ?, ?()`,
   `${SENTENCE_START_SOURCE}${TEXT_SOURCE} (?:states?|says?|specif(?:y|ies)|mentions?|notes?|indicates?) that ()`,
-  `${SENTENCE_START_SOURCE}(?:根据|按照|依照|依据|在)(?:[所您你]?(?:提供|给出|上传|检索到)的)?${CHINESE_NOUN_SOURCE}${CLAUSE_SOURCE}[中里]?的?(?:相关)?(?:约定|规定|内容|条款|记载|说明|显示)? ?[，,：:] ?`,
-  `${SENTENCE_START_SOURCE}${CHINESE_NOUN_SOURCE}${CLAUSE_SOURCE}(?:明确)?(?:约定|规定|载明|写明|指出|提到|说明|显示|表明) ?[，,：:] ?`,
+  `${SENTENCE_START_SOURCE}(?:根据|按照|依照|依据|在)(?:[所您你]?(?:提供|给出|上传|检索到)的)?${CHINESE_TEXT_SOURCE}${CLAUSE_SOURCE}[中里]?的?(?:相关)?(?:约定|规定|内容|条款|记载|说明|显示)? ?[，,：:] ?`,
+  `${SENTENCE_START_SOURCE}${CHINESE_TEXT_SOURCE}${CLAUSE_SOURCE}(?:明确)?(?:约定|规定|载明|写明|指出|提到|说明|显示|表明) ?[，,：:] ?`,
 ].map((source) => new RegExp(source, "giu"));
 
-const dropPointers = (text, isTheDocument) =>
-  POINTER_PATTERNS.reduce(
-    (rest, pattern) =>
-      rest.replace(pattern, (pointer, clause) =>
-        isTheDocument(pointer) ? `${clause ? `${clause} ` : ""}` : pointer
-      ),
-    text
-  );
-
-// The forms of a line that only says that a list follows: "The main terms of the
-// contract are:", "The policy states the following:", "合同的主要条款如下：",
-// "文中提到以下几点：". A line of any other form says something about the items:
-// "The baselines used are:", "The contract excludes:", "主要材料包括：".
-const TERMS_SOURCE = `(?:following )?(?:${NUMBER_FORM_SOURCE} )?(?:(?:main|key|major|important|relevant|specific|principal) )*(?:(?:${KIND_SOURCE}) )?(?:terms?|points?|details?|provisions?|clauses?|findings?|information)`;
-const CHINESE_TEXT_SOURCE = `(?:该|本|此|这份|上述|各)?(?:《[^》]{1,60}》|文档|文件|原文|文本|来源|文|${CHINESE_KIND_SOURCE})[中里]?`;
-const CHINESE_TERMS_SOURCE = `(?:以下|下列)?(?:(?:${NUMBER_FORM_SOURCE}|几)[点项条]|(?:(?:${NUMBER_FORM_SOURCE}|几)[个点项条种类大])?(?:(?:具体|主要|关键|重要|核心|基本|相关)的?)*(?:条款|内容|要点|信息|方面|规定|约定))`;
+// "The main terms of the contract are:", "合同的主要条款如下：". A line of such
+// words alone only says that a list follows; any other word says something
+// about the items: "The baselines used are:", "The policy covers:".
 const LIST_FOLLOWS_PATTERN = new RegExp(
-  `^(?:(?:in summary|overall) ?,? ?|综上(?:所述)?[，,]?)?(?:${[
-    `(?:(?:here(?:['’]s| (?:is|are))|(?:below|these|there|the following) (?:is|are)) )?(?:(?:a )?summary(?: of ${TEXT_SOURCE})?|(?:(?:a )?summary of )?(?:${TEXT_SOURCE}['’]s |(?:the|its|some) )?${TERMS_SOURCE}(?: (?:of|in|from|under) ${TEXT_SOURCE})?)(?: (?:is|are|includes?))?(?: (?:as follows|the following|below))?`,
-    `${TEXT_SOURCE} (?:states?|says?|specif(?:y|ies)|lists?|mentions?|describes?|outlines?|covers?|sets? out)(?: (?:that|as follows|the following|(?:(?:the|these) )?${TERMS_SOURCE}))?`,
-    `${TEXT_SOURCE} (?:provides?|contains?|includes?) (?:(?:the|these) )?${TERMS_SOURCE}`,
-    "answer|as follows|the following",
-    `(?:以下[是为])?(?:${CHINESE_TEXT_SOURCE}的?|其)?${CHINESE_TERMS_SOURCE}(?:分别)?(?:[是为有]|包括|包含)?(?:如下|${CHINESE_TERMS_SOURCE})?`,
-    `(?:${CHINESE_TEXT_SOURCE})?(?:主要|明确)?(?:约定|规定|指出|提到|说明|列明|载明|写明)了?(?:如下|以下|${CHINESE_TERMS_SOURCE})?`,
-    `(?:${CHINESE_TEXT_SOURCE})?(?:主要)?(?:包括|包含|有)了?${CHINESE_TERMS_SOURCE}`,
-    "(?:答案|回答|总结|概括|归纳|具体)(?:如下|是)?|如下",
-  ].join("|")})? ?[:：]?$`,
+  `^(?:[\\s,，:：'’]|\\b(?:here|there|below|what|an?|the|this|these|its|main|key|major|important|relevant|terms?|points?|details?|provisions?|clauses?|findings?|information|summary|answer|following|as|follows?|is|are|s|of|in|from|states?|says?|specif(?:y|ies)|sets? out|lists?|contains?|includes?|provides?|documents?|text|${KIND_SOURCE})\\b|《[^》]{1,60}》|该|本|此|这份|的|了|主要|关键|重要|核心|具体|相关|条款|内容|要点|信息|规定|约定|说明|答案|回答|总结|概括|归纳|综上|所述|如下|以下|下列|几?[点项条个]|方面|是|为|有|包括|包含|指出|提到|文档|文件|原文|文中|中|${CHINESE_KIND_SOURCE})+$`,
   "iu"
 );
-const NUMBER_FORM_PATTERN = new RegExp(`(?<!\\w)${NUMBER_FORM_SOURCE}(?!\\w)`, "gi");
+// "The three main terms are:" and "以下三点：" only count the items below,
+// "within the following two weeks:" and "以下3个月内：" do not.
+const COUNT_PATTERN = new RegExp(
+  `(?<=\\b(?:following|these) )${NUMBER_FORM_SOURCE}(?!\\w| (?:\\w+ )?(?:hours?|days?|nights?|weeks?|months?|quarters?|semesters?|years?|periods?|cycles?|percent|times)\\b| ?%)|(?<=以下|下列)${NUMBER_FORM_SOURCE}(?=[点项条种类]|个(?!月|工作日|自然日|小时|星期|季度)|方面|部分)|(?<!\\w)${NUMBER_FORM_SOURCE}(?= (?:main|key|major|important|relevant)\\b|[个点项条]?(?:主要|关键|重要|核心))`,
+  "gi"
+);
+// Such a line belongs to the list below it, whether it ends in a colon or not.
+const ANNOUNCING_PATTERN = /\b(?:following|these|below)\b|以下|下列|如下|这些/i;
+
+// "The buyer pays within 45 days" says the same with or without the line above
+// it. "60 days payment term", "Use of subcontractors" and "Damage that is caused
+// by misuse" do not, and a verb that is also a noun or a participle proves
+// nothing.
+const VERB_SOURCE =
+  "is|are|was|were|has|have|had|may|must|can(?:not|['’]t)?|will|shall|should|does|do|did|(?<!\\bto )(?:receives?|appl(?:y|ies)|requires?|includes?|provides?|contains?|allows?|prohibits?|specif(?:y|ies)|delivers?|expires?|exists?)|pays|bears|lasts|keeps|gives|gets";
+const SENTENCE_PATTERN = new RegExp(
+  `^(?:(?:the|an?|this|these|its|each|any|all|no)\\s+)?[\\p{L}\\p{N}]\\S*\\s(?:.*\\s)?(?:${VERB_SOURCE})\\b`,
+  "iu"
+);
+const SUBORDINATE_PATTERN = /\b(?:that|which|who|whose|where|when|if|unless|while|because|what|how|whether)\b.*$/i;
+const CHINESE_VERB_SOURCE =
+  "(?:应(?=当|在|于|按|向|支付|承担|提前|及时|赔偿)|必须|须(?!知)|不得|可以|可(?=提前|随时|向|要求|解除)|不能|承担|负责|支付|提供|享有|有权|无权|属于|禁止|允许|需要|需(?=在|经|提前)|是(?!否)|为(?=[\\d一二三四五六七八九十每]))(?!的)";
+const CHINESE_SENTENCE_PATTERN = new RegExp(`^.{2,}${CHINESE_VERB_SOURCE}`, "u");
+const CHINESE_NAME_PATTERN = /(?:条款|义务|责任|费用|期限|方式|条件|标准|要求|权利|情形)[。！？]?$/;
+const isSentence = (text) => {
+  const words = stripSourceLabels(text).replace(/[*_`]/g, "").trim();
+
+  return (
+    SENTENCE_PATTERN.test(words.replace(SUBORDINATE_PATTERN, "")) ||
+    (CHINESE_SENTENCE_PATTERN.test(words) && !CHINESE_NAME_PATTERN.test(words))
+  );
+};
+// "These models serve as a comparison" speaks of the list above it.
+const CLOSING_PATTERN = /^(?:(?:these|this|they|it)\b|这些|以上|上述)/i;
+// "The warranty does not apply if:" goes on in its items, "Not covered:" does not.
+const OPEN_PATTERN =
+  /(?:\b(?:if|when|where|that|unless|because|to|by|cannot|can['’]t|(?:may|must|shall|should|will|do|does|did|can) not)|情形|情况|条件|如果|若|当|时)[\s,，:：]*$/i;
+// The check reads one "not" for a whole claim, so the one above a list would
+// cover "Battery defects are covered."
+const hidesTheOpposite = (opener, text) =>
+  hasNegativePolarity(opener) &&
+  !OPEN_PATTERN.test(opener) &&
+  isSentence(text) &&
+  !hasNegativePolarity(text);
+
 // A long line above hundreds of items would be checked once for each of them.
 const LONGEST_READING = 100_000;
-const ANNOUNCING_PATTERN = /\b(?:following|these|below)\b|以下|下列|如下|这些/i;
-// "Non-compete." is no sentence, "The supplier delivers the goods." is one.
-const SENTENCE_PATTERN = /(?:(?:\S+\s+){3}|\p{Script=Han}.{5}).*[.!?。！？]$/u;
-// The counterpart of CLAIM_PREDICATE_PATTERN: "买方承担运费", not "保密条款".
-const CHINESE_PREDICATE_PATTERN = /^(?=.{6}).*(?:应当|必须|不得|可以|不能|承担|负责|支付|提供|享有|有权|无权|属于|禁止|允许|需要)/u;
-const hasPredicate = (words) => hasClaimPredicate(words) || CHINESE_PREDICATE_PATTERN.test(stripSourceLabels(words));
-
-const hasNumbers = (nodes) => nodes.some(({ children, position }) => position || hasNumbers(children));
 
 /**
- * The answer with every list read out as sentences, or null when it has none,
- * when that changes nothing, or when the layout has no certain reading.
- * `shareLabels`: a source given once for a whole list, beside the line that
- * opens it, below it or on its last item, is the source of every item.
+ * The answer with its lists read out as sentences, or null when that changes
+ * nothing or cannot be done for certain. `shareLabels`: a source given once for
+ * a whole list, beside the line above it, on its last item, on a line below it
+ * or in the next paragraph, is the source of every item. `keepPointers`: leave
+ * "According to the contract, ..." in, for a reader that knows such words.
  */
-export const readListsOut = ({ answerText = "", citations = [], shareLabels = false } = {}) => {
+export const readListsOut = ({
+  answerText = "",
+  citations = [],
+  keepPointers = false,
+  shareLabels = false,
+} = {}) => {
   const text = normalizeGroupedSourceLabels(answerText).replace(/(?<=\S)[^\S\n]+/g, " ");
   const lines = text.split("\n");
-  const isHeading = createStructuralClaimLabelTest(citations);
-  const paragraphs = readOutline(
-    lines.flatMap((line, index) => breakInlineList(line, lines[index + 1])),
-    isHeading
-  );
+  const blocks = readBlocks(lines.flatMap(breakInlineList));
 
-  if (!paragraphs || (RANKING_PATTERN.test(text) && hasNumbers(paragraphs))) {
+  if (!blocks || (RANKING_PATTERN.test(text) && blocks.some(({ items }) => items[0]?.position))) {
     return null;
   }
 
-  let certain = true;
+  const isHeading = createStructuralClaimLabelTest(citations);
+  const name = String(citations[0]?.fileName ?? "").replace(/\.\w+$/, "");
+  // "The contract" is the cited document when that is the only one, unless its
+  // name says that it is a report.
   const isTheDocument = (words) => {
     const title = /《([^》]+)》/.exec(words)?.[1];
+    const kind = KIND_PATTERNS.find((pattern) => pattern.test(words));
 
-    return title || KIND_PATTERN.test(words)
-      ? getCitationDocIds(citations).size === 1 && (!title || String(citations[0]?.fileName).includes(title))
-      : true;
-  };
-  const readWords = (value) => dropPointers(value, isTheDocument);
-  const readOpener = (value, count, isSentence = false) => ({
-    count,
-    isSentence,
-    labels: shareLabels && !isSentence ? getLabels(value) : "",
-    words: `${stripSourceLabels(value).replace(/^#+\s*|\*\*|__|`/g, "").replace(/[\s.。:：]+$/, "")}:`,
-  });
-  const onlySaysThatAListFollows = ({ count, words }) =>
-    LIST_FOLLOWS_PATTERN.test(words) &&
-    isTheDocument(words) &&
-    // "The two main terms are:" counts the items.
-    (words.match(NUMBER_FORM_PATTERN) ?? []).every((form) => parseNumberForm(form) === count);
-  // "Non-compete" under "The contract contains the following clauses:" states
-  // nothing without that line, "The buyer pays within 45 days" does.
-  const isStatement = (words) =>
-    !isHeading(words) &&
-    (hasPredicate(words) ||
-      getClaimAnchors(stripSourceLabels(words)).length > 0 ||
-      SENTENCE_PATTERN.test(stripSourceLabels(words)));
-  const say = (openers, words, isLabelled) => {
-    const kept = openers.filter(
-      (opener) => !(isStatement(words) && (opener.isSentence || onlySaysThatAListFollows(opener)))
+    return (
+      getCitationDocIds(citations).size === 1 &&
+      (title
+        ? name === title
+        : !kind || kind.test(name) || !KIND_PATTERNS.some((pattern) => pattern.test(name)))
     );
+  };
+  const readWords = (value) =>
+    keepPointers
+      ? value
+      : POINTER_PATTERNS.reduce(
+          (rest, pattern) =>
+            rest.replace(pattern, (pointer, clause) =>
+              isTheDocument(pointer) ? (clause ? `${clause} ` : "") : pointer
+            ),
+          value
+        );
+  const readSentences = (value) =>
+    splitIntoSentences(value).map((sentence) => sentence.trim()).filter(Boolean);
+  let hasOpener = false;
+
+  /** The lines of a block read out, or null when they can be read in two ways. */
+  const readBlock = ({ items, labels, text: written }, index) => {
+    const words = readWords(written);
+    const sentences = readSentences(words);
+
+    if (items.length === 0) {
+      // What does it open? And "Fire damage" below a list may be a further item of it.
+      return (endsWithColon(words) && !isHeading(words)) ||
+        (hasOpener && !sentences.every((it) => isSentence(it) || CLOSING_PATTERN.test(it)))
+        ? null
+        : [words];
+    }
+
+    const texts = items.map((item) => readWords(item.text));
+    const areSentences = texts.every((value) => readSentences(value).every(isSentence));
+    // "Yes." and "They are:" say nothing by themselves.
+    const statements = sentences.filter((sentence) => !isUncheckableClaimText(sentence));
+    const line = statements.pop() ?? "";
+    // Names need the line above them, "The policy has two exclusions." as well.
+    const isOpener =
+      Boolean(line) &&
+      !isHeading(words) &&
+      (endsWithColon(words) || ANNOUNCING_PATTERN.test(line) || !isSentence(line) || !areSentences);
+    const opener = `${stripSourceLabels(line)
+      .replace(/^#+\s*|\*\*|__|`/g, "")
+      .replace(/[\s.。:：]+$/, "")
+      .replace(COUNT_PATTERN, (form) => (parseNumberForm(form) === items.length ? "" : form))
+      .replace(/ {2,}/g, " ")}:`;
+    const onlyAnnounces =
+      LIST_FOLLOWS_PATTERN.test(opener) &&
+      (!DOCUMENT_PATTERN.test(opener) || isTheDocument(opener));
+    const needsOpener = (sentence, place) =>
+      isOpener && !(isSentence(sentence) && (onlyAnnounces || place > 0));
+    const isUncertain = isOpener
+      ? // Below an opener "Yes" is no fact.
+        texts.some(
+          (value) =>
+            isUncheckableClaimText(value) ||
+            readSentences(value).some(
+              (sentence, place) => needsOpener(sentence, place) && hidesTheOpposite(opener, sentence)
+            )
+        ) ||
+        // "Two fees are not refunded. The fees are:" says it before the opener.
+        (statements.length > 0 &&
+          (!areSentences || statements.some((sentence) => ANNOUNCING_PATTERN.test(sentence))))
+      : // Without one a name is only that: of a section, or of a further item of the list before.
+        texts.some((value) => isHeading(value)) || (hasOpener && !areSentences);
+
+    if (isUncertain) {
+      return null;
+    }
+
+    hasOpener ||= isOpener;
+
+    const openerLabels = shareLabels && isOpener ? getLabels(line) : "";
+    const next = blocks[index + 1];
+    const sharedLabels =
+      openerLabels ||
+      labels ||
+      (texts.slice(0, -1).some(hasLabel)
+        ? ""
+        : getLabels(texts.at(-1)) || (next?.items.length === 0 ? getLabels(next.text) : ""));
+    const read = texts.map((value) => {
+      const reading = isOpener
+        ? readSentences(value)
+            .map((sentence, place) =>
+              needsOpener(sentence, place)
+                ? [opener, openerLabels, sentence].filter(Boolean).join(" ")
+                : sentence
+            )
+            .join("; ")
+        : value;
+
+      return shareLabels && !hasLabel(reading) ? `${reading} ${sharedLabels}`.trimEnd() : reading;
+    });
+    const above = isOpener ? sentences.filter((sentence) => sentence !== line).join("; ") : words;
+    // A sentence above the items without a source of its own has that of the first item.
+    const joinsFirst = above && !isHeading(words) && !hasLabel(above);
+    // As it is written, so that a verdict of the judge on an item serves for both texts.
+    const mark = items[0].position ? "" : "- ";
 
     return [
-      ...kept.map((opener) => opener.words),
-      // A line that says nothing has a source for the items without one only.
-      ...(isLabelled ? kept : openers).map((opener) => opener.labels),
-      words,
-    ]
-      .filter(Boolean)
-      .join(" ");
-  };
-  // "delays; defects" below "The supplier is not liable for:" are two things
-  // it is not liable for.
-  const sayAll = (openers, words, sentences) =>
-    openers.length === 0
-      ? sentences.join("; ")
-      : sentences
-          .map((sentence, index) =>
-            say(index > 0 && hasPredicate(sentence) ? [] : openers, sentence, hasLabel(words))
-          )
-          .join("; ");
-  const addLabels = (sentences, labels) =>
-    shareLabels && labels
-      ? sentences.map((sentence) => (hasLabel(sentence) ? sentence : `${sentence} ${labels}`))
-      : sentences;
-  const readOut = ({ children, position, style, text: written }, openers) => {
-    const words = readWords(written);
-
-    // "Differences:" above a list stays a heading, and so does the name of a
-    // document on a line of its own. A bullet keeps it inside its section.
-    if (style ? children.length > 0 && isStructuralSectionHeading(words) : isHeading(words)) {
-      return [style ? `- ${words}` : words, ...children.flatMap((child) => readOut(child, openers))];
-    }
-
-    const sentences = splitIntoSentences(words).filter((sentence) => sentence.trim());
-
-    if (children.length === 0) {
-      // A line that opens nothing, and an item that is a name, a verdict or empty.
-      certain &&= !(
-        endsWithColon(words) ||
-        (style && !hasWords(words)) ||
-        (openers.length > 0 && isUncheckableClaimText(words)) ||
-        (openers.length === 0 && position && isHeading(words))
-      );
-
-      return [openers.length > 0 ? sayAll(openers, words, sentences) : words];
-    }
-
-    const opener = sentences.at(-1) ?? "";
-    // "Yes." and "The buyer pays within 45 days. [Source 1]" above a list are
-    // sentences of their own.
-    const isSentence =
-      /[.!?。！？]$/.test(stripSourceLabels(opener).trim()) &&
-      (isUncheckableClaimText(opener) ||
-        (hasLabel(opener) && !ANNOUNCING_PATTERN.test(opener)));
-
-    if (!isSentence) {
-      sentences.pop();
-    }
-
-    // One number alone counts nothing, unless a line announces its list.
-    certain &&= !(children[0].position && children.length === 1 && !endsWithColon(opener));
-
-    const items = children.flatMap((child) =>
-      readOut(child, [...openers, ...(hasWords(opener) ? [readOpener(opener, children.length, isSentence)] : [])])
-    );
-    const read = items.slice(0, -1).some(hasLabel) ? items : addLabels(items, getLabels(items.at(-1)));
-
-    if (sentences.length === 0) {
-      return read;
-    }
-
-    const before = sayAll(openers, words, sentences);
-
-    // A sentence beside the opener shares its line, and so the source there.
-    return isSentence ? [before, ...read] : [`${before}; ${read[0]}`, ...read.slice(1)];
+      joinsFirst ? "" : above,
+      `${mark}${joinsFirst ? `${above}; ` : ""}${read[0]}`,
+      ...read.slice(1).map((it) => mark + it),
+    ].filter(Boolean);
   };
 
-  // A line with a colon and no list right below it, "Here is a summary of the
-  // documents:" above "**lease.pdf**", opens all that follows.
-  const announced = [];
-  let opensNothing = false;
-  const reading = paragraphs
-    .flatMap((paragraph, index) => {
-      if (!certain) {
-        return [];
-      }
+  const read = blocks.map(readBlock);
+  const reading = read.flat().join("\n");
+  const asWritten = lines.map((line) => line.trim()).filter(Boolean).join("\n");
 
-      if (
-        paragraph.children.length === 0 &&
-        endsWithColon(paragraph.text) &&
-        !hasLabel(paragraph.text) &&
-        !isHeading(paragraph.text)
-      ) {
-        certain &&= announced.push(readOpener(readWords(paragraph.text), 0)) <= DEEPEST_LIST;
-        opensNothing = true;
-        return [];
-      }
-
-      const next = paragraphs[index + 1];
-      const sentences = addLabels(readOut(paragraph, announced), paragraph.labels);
-
-      opensNothing &&= isHeading(paragraph.text);
-
-      // "... These are the baselines of the paper. [Source 1]"
-      return paragraph.children.length > 0 && next?.children.length === 0 && !sentences.some(hasLabel)
-        ? addLabels(sentences, getLabels(next.text))
-        : sentences;
-    })
-    .join("\n");
-  const getLines = (value) => value.replace(/[^\S\n]+/g, "").replace(/\n+/g, "\n").trim();
-
-  return certain && !opensNothing && reading.length < LONGEST_READING && getLines(reading) !== getLines(text)
+  return !read.includes(null) && reading !== asWritten && reading.length < LONGEST_READING
     ? restoreProtectedPeriods(reading)
     : null;
 };

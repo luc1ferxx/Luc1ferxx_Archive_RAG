@@ -189,14 +189,15 @@ export const finalizeGroundedAnswer = ({
   claimSupport: precomputedClaimSupport = null,
 } = {}) => {
   const text = String(answerText ?? "").trim();
-  const claimSupport =
+  // The claims of an answer that holds with its lists read out are those of the reading.
+  const { reading = text, ...claimSupport } =
     precomputedClaimSupport ??
     evaluateClaimSupport({
       answerText: text,
       citations: evidenceCitations,
       comparisonAnalysisSummary,
     });
-  const structure = splitAnswerStructure(text, evidenceCitations);
+  const structure = splitAnswerStructure(reading, evidenceCitations);
 
   if (!hasText(text) || citations.length === 0) {
     return {
