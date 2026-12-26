@@ -1168,7 +1168,8 @@ export const getMinQaQueryTermCoverage = () =>
 // RAG_CLAIM_SOURCE_INHERITANCE: an answer sentence with no [Source N] label
 // takes the labels of the nearest labelled sentence in the same line (the
 // next one, else the previous one) before it is checked. The check itself is
-// unchanged; a sentence in a line with no label still has no source.
+// unchanged; a sentence in a line with no label still has no source, except in
+// a list with one source for all of it (self-check/list-reading.js).
 export const isClaimSourceInheritanceEnabled = () =>
   toBoolean(process.env.RAG_CLAIM_SOURCE_INHERITANCE, true);
 
