@@ -2,9 +2,9 @@ import { ABBREVIATIONS, DOTTED_ACRONYM } from "../sentence-splitter.js";
 import { extractMeaningfulTokens, normalizeSearchText } from "../text-utils.js";
 import {
   ABBREVIATION_BEFORE_CAPITALS_PATTERN,
-  BRACKET_MARK_PATTERN,
   CHINESE_MODALITY_SURFACE_PATTERN,
   CLAIM_LEAD_LABEL_PATTERN,
+  CLAUSE_MARK_PATTERN,
   DATE_ABBREVIATION_PATTERN,
   DATE_PATTERN,
   DOTTED_ABBREVIATION_PATTERN,
@@ -22,6 +22,7 @@ import {
   REPORTIVE_STATED_WRAPPER_PATTERN,
   SOURCE_LABEL_PATTERN,
   SOURCE_LABEL_CAPTURE_PATTERN,
+  TAKES_NO_NUMBER_PATTERN,
   TAKES_NUMBER_PATTERN,
 } from "./patterns.js";
 import {
@@ -294,30 +295,30 @@ const normalizeChineseNumberWords = (value = "") =>
 
 const KNOWN_ABBREVIATIONS = new Set([...ABBREVIATIONS, ...MORE_ABBREVIATIONS]);
 // \p{LC}: letters that have a case. The name in "合同由J. Smith签署" starts after 由.
-const WORD_WITH_PERIOD_PATTERN = /(?<![\p{LC}\p{N}.])(\p{LC}+(?:\.\p{LC}+)*)\.(?=(\s+)(\S+))/gu;
+const WORD_WITH_PERIOD_PATTERN = /(?<![\p{LC}\p{N}.])(\p{LC}+(?:\.\p{LC}+)*)\.(?=(\s+)(\S+)(?:\s+(\S))?)/gu;
 const GOES_ON_PATTERN = /^(?:[\p{Ll}\p{Script=Han}(（]|\[\d|[-–+±~<>≤≥]?[\d\p{Sc}])/u;
-const NUMBER_BUT_NO_YEAR_PATTERN = /^[-–+±~<>≤≥]?(?!(?:19|20)\d\d(?!\d))[\d\p{Sc}]/u;
+const NUMBER_START_PATTERN = /^[-–+±~<>≤≥]?[\d\p{Sc}]/u;
 // Also where a comparison answer quotes one: "contract-a states A. Payment is due".
 const SENTENCE_START_PATTERN = /(?:^|\n|[.!?;\]]["'”’)*_]*\s|[。！？；]|(?<!\p{LC})states\s)["'“‘(（*_#>•\s-]*$/u;
 /** Words that seldom are a surname, and often start a sentence. */
 export const STARTS_SENTENCE_PATTERN =
   /^(?:the|this|that|these|those|it|its|they|their|he|his|she|her|we|our|you|your|there|here|then|thus|in|on|at|if|for|from|to|by|with|within|without|as|an?|all|any|some|each|both|most|many|no|not|only|when|where|while|which|what|who|how|why|such|so|but|and|or|also|however|therefore|moreover|furthermore|although|though|albeit|even|because|since|before|after|during|until|under|based|given|finally|specifically|concretely|note)[,，]?$/i;
-/** Nouns of that kind. "U.S. Customers" goes on, so only for a single letter before them. */
+/** More of that kind. "U.S. Customers" and "U.S. First Lady" go on, so only for a single letter before them. */
 export const STARTS_CLAUSE_PATTERN =
-  /^(?:access|analys[ei]s|applicants|cells|children|clients|companies|costs|customers|data|deliver(?:y|ies)|doctors|employees|experiments|fees|insurance|interest|loans|notices?|participants|patients|payments?|people|prices|rent|results|samples|suppliers|taxes|tenants|users|visitors|\p{L}{4,}(?:tion|sion|ility|ality)s?)[,，]?$/iu;
+  /^(?:access|according|again|among|analys[ei]s|another|applicants|besides|between|cells|children|clients|companies|compared|consider(?:ing)?|costs|customers|data|deliver(?:y|ies)|despite|different|doctors|due|either|employees|every|except|experiments|fees|figure|first(?:ly)?|following|formally|further|hence|ideally|indeed|insurance|instead|interest|lastly|let|loans|more|neither|nevertheless|next|none|notices?|notwithstanding|now|obviously|once|one|other(?:wise)?|overall|participants|patients|payments?|people|please|prices|provided|pursuant|recall|recently|regarding|rent|results|samples|second(?:ly)?|section|see|several|similar(?:ly)?|subject|suppliers|suppose|table|taxes|tenants?|third(?:ly)?|three|two|unless|unlike|upon|users|using|visitors|whether|\p{L}{4,}(?:tion|sion|ility|ality)s?|\p{L}{5,}(?:ally|ately|ingly|ively|ntly|ously))[,，]?$/iu;
 const BEFORE_NAME_PATTERN =
   /(?:[\p{L}\p{Co})）]["'”’]*\s+|(?!\p{LC})\p{L}|[,，、&(（–—:：]\s*|\s-\s+|\b(?:19|20)\d\d\s+|\p{Lu}\.-)["'“‘`(（*_]*$/u;
 // "Schedule A.", "Rating: B.", "written in C.", "groups A and B.", "A, B and C."
 const TAKES_LETTER_PATTERN =
-  /(?<![\p{LC}\p{N}])(?:(?:algorithm|annexe?|answer|appendix|arm|article|attachment|block|building|category|chapter|choice|class|clause|cohort|column|component|condition|corpus|counter|country|dataset|drug|exhibit|experiment|factor|figure|floor|gate|gender|grade|group|hall|hepatitis|influenza|item|label|level|line|lot|method|model|module|option|panel|part|party|phase|plan|point|product|program|project|protein|rating|region|relation|room|route|row|sample|scenario|schedule|section|series|set|sex|site|size|stage|station|step|(?:sub-?)?task|system|table|team|terminal|test|tier|treatment|trial|type|unit|variable|variant|vector|version|vitamin|war|ward|warehouse|wing|word|zone)s?\s+|(?:answer|category|choice|class|gender|grade|group|level|option|rating|sex|size|type)s?[:：]\s*|(?:(?:denoted|represented)\s+by|written\s+in)\s+|\p{LC}(?:\s*[,，、和或至]\s*|\s+(?:and|or|to)\s+)(?:(?:and|or)\s+)?)["'“‘`(（*_]*$/iu;
+  /(?<![\p{LC}\p{N}])(?:(?:addendum|algorithm|annexe?|answer|apartment|appendix|area|arm|article|attachment|block|building|category|chapter|choice|class|clause|cohort|column|component|condition|corpus|counter|country|dataset|drug|exhibit|experiment|factor|figure|floor|fund|gate|gender|grade|group|hall|hepatitis|influenza|item|label|level|line|location|lot|matrix|method|model|module|note|option|panel|paragraph|part|party|phase|plan|point|product|program|project|protein|rating|region|relation|rider|room|route|row|sample|scenario|schedule|section|series|set|sex|site|size|stage|station|step|suite|(?:sub-?)?task|system|table|team|terminal|test|tier|tranche|treatment|trial|type|unit|variable|variant|vector|version|vitamin|war|ward|warehouse|wing|word|zone)s?\s+|(?:answer|category|choice|class|gender|grade|group|level|option|rating|sex|size|type)s?[:：]\s*|(?:(?:denoted|represented)\s+by|written\s+in)\s+|(?:app|arts?|ch(?:ap)?|cl|eqs?|figs?|paras?|secs?|sect|vols?)\p{Co}\s+|\p{LC}(?:\s*[,，、和或至&–]\s*|\s+(?:and|or|through|to)\s+)(?:(?:and|or)\s+)?)["'“‘`(（*_]*$/iu;
 // These stand before a name as well ("the client J. Smith"), so only with the letters that labels begin with.
 const TAKES_FIRST_LETTERS_PATTERN =
-  /(?<![\p{LC}\p{N}])(?:bank|client|company|customer|firm|hospital|participant|patient|person|school|subject|supplier|user|vendor)s?\s+$/iu;
+  /(?<![\p{LC}\p{N}])(?:annotator|bank|borrower|buyer|client|company|customer|facility|firm|hospital|lender|participant|patient|person|school|seller|subject|supplier|user|vendor)s?\s+$/iu;
 // "in the U.S.", "holds a B.A.", "Acme S.A.": no initials of the word behind them, which can
 // start a sentence ("in the U.S. Customers pay ..."). FOLLOWS_COUNTRY_PATTERN: what follows
 // "the U.S." where the sentence goes on, 35 of 35 times in QASPER papers.
 const ACRONYM_NOUN_PATTERN = /(?<!\p{LC})(?:the|an?|his|her|their|our|your)\s+$/iu;
-const COMPANY_FORM_PATTERN = /^(?:A\.G|B\.V|D\.C|K\.K|L\.L\.[CP]|L\.P|N\.V|P\.C|S\.A(?:\.S)?|S\.L|S\.R\.L)$/;
+const COMPANY_FORM_PATTERN = /^(?:A\.G|B\.V|C\.V|D\.C|K\.K|L\.L\.[CP]|L\.P|M\.D|N\.[AV]|P\.C|P\.L\.(?:L\.)?C|S\.A(?:\.S|\.R\.L)?|S\.L|S\.R\.L)$/;
 // "The U.N. Security Council", "The Washington D.C. Council": not a sentence of its own yet.
 const ARTICLE_AND_NAMES_PATTERN = /(?<!\p{LC})(?:The|An?|Our|Their|Your)\s+(?:\p{Lu}[^\s.!?;:]*\s+)*$/u;
 const FOLLOWS_COUNTRY_PATTERN =
@@ -334,7 +335,7 @@ const opensSentence = ({ before, gap, next, word }) =>
   SENTENCE_START_PATTERN.test(before);
 
 const startsWithMark = ({ gap, next }) =>
-  BRACKET_MARK_PATTERN.test(next) || (gap.includes("\n") && LINE_MARK_PATTERN.test(next));
+  CLAUSE_MARK_PATTERN.test(next) || (gap.includes("\n") && LINE_MARK_PATTERN.test(next));
 
 // "J." of "J. Smith", "E." of "E. coli" and "U.S." of "U.S. Army", but not the
 // last letter of "Schedule A. Payment is due" or "groups A and B. Patients were".
@@ -350,7 +351,7 @@ const isInitial = ({ before, gap, next, word }) => {
   }
 
   const isNoun = isAcronym
-    ? (ACRONYM_NOUN_PATTERN.test(before) || (COMPANY_FORM_PATTERN.test(word) && /\p{Lu}\S*\s+$/u.test(before))) &&
+    ? (ACRONYM_NOUN_PATTERN.test(before) || (COMPANY_FORM_PATTERN.test(word) && /(?:\p{Lu}\S*|de)\s+$/u.test(before))) &&
       !SENTENCE_START_PATTERN.test(before.replace(ARTICLE_AND_NAMES_PATTERN, ""))
     : TAKES_LETTER_PATTERN.test(before) || (/[A-D]/.test(word) && TAKES_FIRST_LETTERS_PATTERN.test(before));
 
@@ -360,7 +361,9 @@ const isInitial = ({ before, gap, next, word }) => {
   }
 
   return (
-    /^\p{Lu}[\p{LC}'’-]/u.test(next) &&
+    // "Smith", or "(Berlin)" behind "The tenant M."
+    (/^\p{Lu}[\p{LC}'’-]/u.test(next) ||
+      (/^[(（](?!\p{Lu}\p{Ll}+$)/u.test(next) && !startsWithMark({ gap, next }))) &&
     !STARTS_SENTENCE_PATTERN.test(next) &&
     BEFORE_NAME_PATTERN.test(before) &&
     (isAcronym ? !isNoun || FOLLOWS_COUNTRY_PATTERN.test(next) : !isNoun && !STARTS_CLAUSE_PATTERN.test(next))
@@ -372,35 +375,43 @@ const goesOn = ({ next, word }) =>
   (DOTTED_ACRONYM.test(word) || KNOWN_ABBREVIATIONS.has(word) || KNOWN_ABBREVIATIONS.has(word.toLowerCase()));
 
 // "... Acme Inc.\n(b) The seller ...", "... at 8 a.m.\n2. The seller ...", "etc. 10 days later ...",
-// but "Jan. 5." and "5 p.m. 31 December" on one line.
-const startsNextClause = ({ gap, next, word }) => {
+// but "Jan. 5.", "5 p.m. 31 December" and "the U.S. 2018 elections" on one line.
+const startsNextClause = ({ after, before, gap, next, word }) => {
   const isNewLine = gap.includes("\n");
-  const isDate = DATE_ABBREVIATION_PATTERN.test(word);
+  const isDate = DATE_ABBREVIATION_PATTERN.test(word) && !/^\d+\.\d/.test(next);
 
-  // "v.s. (c)", "w.r.t. (2)"
-  if (TAKES_NUMBER_PATTERN.test(word) || /^(?![ap]\.m$)\p{Ll}(?:\.\p{Ll})+$/u.test(word)) {
+  if (TAKES_NUMBER_PATTERN.test(word) && !TAKES_NO_NUMBER_PATTERN.test(before + word)) {
+    return false;
+  }
+
+  // "Smith et al. 2013", "Smith et al. (12) showed", but not "... by Smith et al. (2) The tenant pays"
+  if (word === "al" && (/^(?:19|20)\d\d(?!\d)/.test(next) || (/^[(（]?\d/.test(next) && /^\p{Ll}/u.test(after)))) {
     return false;
   }
 
   return (
     startsWithMark({ gap, next }) ||
+    // "Acme Inc. [2] The seller ...", not "Smith et al. [2] showed"
+    (/^\[\d+\]$/.test(next) && /^[\p{Lu}\p{Script=Han}]/u.test(after)) ||
     ((isNewLine || !isDate) && NUMBER_MARK_PATTERN.test(next)) ||
-    (!isDate && (isNewLine || !DOTTED_ACRONYM.test(word)) && NUMBER_BUT_NO_YEAR_PATTERN.test(next))
+    (!isDate && (isNewLine || !/^(?:\p{Lu}(?:\.\p{Lu})+|[ap]\.m)$/u.test(word)) && NUMBER_START_PATTERN.test(next))
   );
 };
 
-// "5 Main St. Payment is due", not "in St. Louis" or "Dr. Smith".
-const isStreet = ({ before, next, word }) =>
-  /^(?:St|Dr)$/.test(word) && (STARTS_SENTENCE_PATTERN.test(next) || STREET_PATTERN.test(before));
+// "5 Main St. Payment is due" and "in column Gen. The ...", not "in St. Louis" or "Gen. Smith".
+const isNoTitle = ({ before, next, word }) =>
+  (/^(?:Col|Dr|Gen|Gov|Mt|Rep|Rev|Sen|St)$/.test(word) && STARTS_SENTENCE_PATTERN.test(next)) ||
+  (/^(?:Dr|St)$/.test(word) && STREET_PATTERN.test(before));
 
 const isInsideSentence = (period) => {
   const { next, word } = period;
 
   return (
-    (((NEVER_LAST_ABBREVIATION_PATTERN.test(word) && !isStreet(period)) || goesOn(period)) &&
+    (((NEVER_LAST_ABBREVIATION_PATTERN.test(word) && !isNoTitle(period)) || goesOn(period)) &&
       !startsNextClause(period)) ||
     (/^nos?$/i.test(word) && /^(?:(?:[A-Za-z]+[-/]?)?\d|of$)/.test(next)) ||
-    (/^\p{Ll}$/u.test(word) && /^\d/.test(next)) ||
+    // "p. 5", not "for 24 h. 10 ml of ..."
+    (/^(?![ghlm]$)\p{Ll}$/u.test(word) && /^\d/.test(next)) ||
     ABBREVIATION_BEFORE_CAPITALS_PATTERN.test(`${word} ${next}`) ||
     opensSentence(period) ||
     isInitial(period)
@@ -411,12 +422,25 @@ const isInsideSentence = (period) => {
 // inside "Acme Inc. signed" or "No E. coli was found" leaves two halves that
 // are checked without each other, and one of them can be dropped. Only where
 // the sentence surely goes on: "Acme Inc. The fee ..." can be two.
-export const protectAbbreviations = (value = "") =>
-  String(value ?? "").replace(WORD_WITH_PERIOD_PATTERN, (match, word, gap, next, offset, text) =>
-    isInsideSentence({ before: text.slice(Math.max(0, offset - 40), offset), gap, next, word })
-      ? `${word}${PROTECTED_PERIOD}`
-      : match
-  );
+export const protectAbbreviations = (value = "") => {
+  let marked = -1;
+
+  return String(value ?? "").replace(WORD_WITH_PERIOD_PATTERN, (match, word, gap, next, after = "", offset, text) => {
+    const start = Math.max(0, offset - 40);
+    // With the last period marked here as well: no sentence starts behind "Art." or "Mr.".
+    const before =
+      marked < start
+        ? text.slice(start, offset)
+        : `${text.slice(start, marked)}${PROTECTED_PERIOD}${text.slice(marked + 1, offset)}`;
+
+    if (!isInsideSentence({ after, before, gap, next, word })) {
+      return match;
+    }
+
+    marked = offset + word.length;
+    return `${word}${PROTECTED_PERIOD}`;
+  });
+};
 
 // "in the U.S. [Source 1] The fee ...", "in the U.S. The fee ...": here it ends one.
 const NEXT_SENTENCE_PATTERN = /^(?:\s*(?:\[(?:[Ss]ource|来源)\s*\d+\]\s*)+[A-Z]|\s+([A-Z][a-z]*)(?=[\s,]))/;

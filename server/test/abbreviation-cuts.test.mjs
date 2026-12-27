@@ -25,20 +25,29 @@ after(() => {
   });
 });
 
-// The text that is delivered, or null for an answer that is refused.
-const deliver = (answerText, ...excerpts) => {
-  const citations = excerpts.map((excerpt, index) => ({
-    rank: index + 1,
-    docId: `doc-${index + 1}`,
-    fileName: `report-${index + 1}.pdf`,
-    pageNumber: 1,
-    excerpt,
-  }));
-  const claimSupport = evaluateClaimSupport({ answerText, citations });
+// The text that is delivered, or null for an answer that is refused. Checked twice:
+// the server also cites the beginning of the text on one line, without its line breaks.
+const deliver = (answerText, ...sources) => {
+  const [text, textWithExcerpt] = [
+    (source) => ({ evidenceText: source }),
+    (source) => ({ evidenceText: source, excerpt: source.replace(/\s+/g, " ").slice(0, 220) }),
+  ].map((cite) => {
+    const citations = sources.map((source, index) => ({
+      rank: index + 1,
+      docId: `doc-${index + 1}`,
+      fileName: `report-${index + 1}.pdf`,
+      pageNumber: 1,
+      ...cite(source),
+    }));
+    const claimSupport = evaluateClaimSupport({ answerText, citations });
 
-  return claimSupport.checked && getBlockingClaims(claimSupport.claims).length === 0
-    ? finalizeGroundedAnswer({ answerText, citations, claimSupport }).text
-    : null;
+    return claimSupport.checked && getBlockingClaims(claimSupport.claims).length === 0
+      ? finalizeGroundedAnswer({ answerText, citations, claimSupport }).text
+      : null;
+  });
+
+  assert.equal(textWithExcerpt, text, `${answerText} <- ${sources}`);
+  return text;
 };
 
 test("a sentence with an abbreviation is delivered whole, with and without a verdict before it", () => {
@@ -173,6 +182,13 @@ test("the initials of a name are compared, a letter that ends a sentence or coun
     ["The current is 5 A. Payment is due in 30 days.", ["Payment is due in 30 days. The current is 5 A."], true],
     ["The samples were heated to 90 °C. Cells were counted.", ["Cells were counted. The samples were heated to 90 °C."], true],
     ["A. The office opened in 2019.", ["The office opened in 2019."], true],
+    ["A. The fee is 5 euros.", ["The prices are listed in Schedule B. The fee is 5 euros."], true],
+    // "S.A. is" and "M. pays" are no names like "E. coli".
+    ["Acme S.A. is the buyer.", ["The buyer is Acme S.A. The seller is Beta GmbH. Mr. Miller is the notary."], true],
+    ["Acme S.A. shares are listed in Paris.", ["The shares of Acme S.A. are listed in Paris. The Beta shares are listed in Madrid."], true],
+    ["The tenant M. pays the costs.", ["The tenant M. also pays the costs. The Seller pays the taxes."], true],
+    ["The tenant M. has a garden.", ["The tenant M. also has a garden. The Seller has a shed."], true],
+    ["The tenant M. paid the fine in May.", ["The tenant M. (Berlin) paid the fine in May. The judge is Miller."], true],
     ["C. Delivery takes 5 days.", [terms], true],
     ["A. €5 is the fee. [Source 1]\nB. €6 is the deposit.", ["€5 is the fee. €6 is the deposit."], true],
     ["A. Payment is due in 30 days. [Source 1]\nB. Delivery takes 5 days.", [terms], true],
@@ -201,9 +217,12 @@ test("two sentences stay two when the first one ends in an abbreviation or a let
     "is owned by Acme Inc.", "is owned by Acme S.A.", "is owned by Company A.", "is sold in the U.S.", "is sold in Washington, D.C.",
     "starts at 8 a.m.", "needs oil, fuel, etc.", "is kept in Building B.", "is listed in Schedule A.", "is kept at 5 Main St.",
     "was sold in Jan.", "is 6 ft.", "was built by Smith et al.", "has the colour: B.", "is of type X.",
+    "is owned by Novak s.r.o.", "is owned by Citibank N.A.", "is owned by Acme S.A. de C.V.", "is known to the SEC.",
+    "ran for 30 min.", "ran for 24 h.", "is listed in Exhibits A through D.", "was checked by annotator B.", "falls under Art. V.",
   ];
   const starts = ["The seller", "Customers", "Payment", "Beta Corp.", "J. Miller", "Dr. Miller"];
-  const marks = [["", " "], ["", "\n"], ["(a) ", " (b) "], ["(a) ", "\n(b) "], ["a) ", "\nb) "], ["1. ", "\n2. "], ["A. ", "\nB. "], ["（一）", "\n（二）"], ["- ", "\n- "]];
+  const marks = [["", " "], ["", "\n"], ["(a) ", " (b) "], ["(a) ", "\n(b) "], ["a) ", "\nb) "], ["1. ", "\n2. "], ["A. ", "\nB. "], ["（一）", "\n（二）"], ["- ", "\n- "],
+    ["(aa) ", "\n(bb) "], ["(1a) ", "\n(1b) "], ["a.) ", "\nb.) "], ["o ", "\no "], ["", "\n[2] "], ["", "\n4.2 "]];
   const wrong = [];
 
   for (const end of ends) {
@@ -237,6 +256,8 @@ test("where a sentence ends decides which half a claim is checked with", () => {
     ["The buyer is Beta Ltd.", "(1.1) The buyer is Acme Inc.\n(1.2) The seller is Beta Ltd.", false],
     ["The buyer is Beta Ltd.", "[1] The buyer is Acme Inc.\n[2] The seller is Beta Ltd.", false],
     ["乙方为Beta Ltd.", "乙方为Acme Inc.\n甲方为Beta Ltd.", false],
+    ["卖方：Beta Ltd.", "卖方：Acme Inc.\n买方：Beta Ltd.", false],
+    ["供应商为Beta Ltd.", `${"双方已签订合同。".repeat(30)}\n供应商为Acme Inc.\n分包商为Beta Ltd.`, false],
     ["乙方为Beta Ltd.", "一、乙方为Acme Inc. 二、甲方为Beta Ltd.", false],
     ["乙方为Beta Ltd.", "第一条 乙方为Acme Inc. 第二条 甲方为Beta Ltd.", false],
     ["The supplier is Acme Corp.", "The supplier is Acme Corp. $300 is due in May.", true],
@@ -247,10 +268,22 @@ test("where a sentence ends decides which half a claim is checked with", () => {
     ["Under para. (2) of the Act, the buyer is liable.", "Under para.\n(2) of the Act, the buyer is liable.", true],
     ["In Exp. 1, the buyer pays the fee.", "In Exp. 1, the buyer pays the fee.", true],
     ["In the test, the loss w.r.t. (2) is small.", "The loss w.r.t. (2) is small in the test.", true],
+    ["2019 was the best year of Beta.", "The supplier is not Acme Inc. 2019 was the best year of Beta.", true],
+    ["2019 was the best year of Beta.", "The supplier is not Novak s.r.o. 2019 was the best year of Beta.", true],
+    ["Smith et al. showed that the drug works.", "Smith et al. (12) showed that the drug works.", true],
+    ["Smith et al. showed that the drug works.", "Smith et al. [2] showed that the drug works.", true],
+    ["The method is from Smith et al. 2014.", "The method is from Smith et al. 2013. The survey was done in 2014.", false],
+    ["The tests pay the rent.", "(1) The tests were done by Smith et al. (2) The tenants pay the rent.", false],
     ["Jones et al. 2013 describe the method.", "Smith et al. 2013 describe the method. Jones et al. 2015 test it.", false],
     ["The notice was sent on Jan. 5.", "The notice was sent on Jan. 5. The fee was paid on Jan. 7.", true],
     ["The notice was sent on Jan. 7.", "The notice was sent on Jan. 5. The fee was paid on Jan. 7.", false],
     ["On the island the shop sells U.S. 5-year notes.", "The shop sells U.S. 5-year notes on the island.", true],
+    ["DNA was stored at 5 degrees.", "The cells were not kept for 30 min. DNA was stored at 5 degrees.", true],
+    ["VAT is included.", "The notice period is not 30 days max. VAT is included.", true],
+    ["The office pays the rent.", "(a) The office is closed for 30 days max.\n(b) The seller pays the rent.", false],
+    // The letter behind "Art." or "Mr." does not start a sentence.
+    ["The seller pays the freight.", "The seller is liable under Art. IV. The buyer pays the freight.", false],
+    ["The claimant paid the fine.", "The claimant is Mr. B. The defendant paid the fine.", false],
     // A letter that is a label or a grade ends its sentence, whatever noun comes next.
     ["The machine is new.", "The machine is kept in Building A. Doors in this building are new.", false],
     ["Nausea was reported in 5 patients.", "No fever was reported for Drug A. Nausea was reported in 5 patients.", true],
@@ -259,9 +292,13 @@ test("where a sentence ends decides which half a claim is checked with", () => {
     ["Lamps are sold in May.", "The current is not above 5 A. Lamps are sold in May.", true],
     ["The fee is 5 euros.", "The film is not about Malcolm X. The fee is 5 euros.", true],
     ["Customers pay a fee.", "The film is not about Malcolm X. Customers pay a fee.", true],
+    ["Hence the fee is 5 euros.", "The film is not about Malcolm X. Hence the fee is 5 euros.", true],
+    ["The seller pays the rent.", "The film is not about Malcolm X. (The seller pays the rent.)", true],
+    ["The tenant pays the rent.", "(a) The tenant is M. (b) The seller pays the rent.", false],
     ["The rent is due in May.", "The offices are not in Building A. Rent is due in May.", true],
     // A street ends one, "Dr." before a name does not.
     ["The fee is 5 euros.", "The office is not on Ocean Dr. The fee is 5 euros.", true],
+    ["The fee is 5 euros.", "The column is not called Gen. The fee is 5 euros.", true],
     ["Miller signed the contract.", "There is no proof that on 3 May Dr. Miller signed the contract.", false],
     // "in the U.S." can end one, "The U.S." and "the U.S. Army" cannot.
     ["Customers in Canada pay a fee.", "The app is not free in the U.S. Customers in Canada pay a fee.", true],
@@ -273,6 +310,7 @@ test("where a sentence ends decides which half a claim is checked with", () => {
     ["Applicants without a degree pay a fee.", "Smith does not hold a B.A. Applicants without a degree pay a fee.", true],
     // Staff who work until 5 p.m. are not on "IT" time.
     ["IT staff must leave.", "The office does not close at 5 p.m. IT staff must leave.", true],
+    ["PET showed a fracture.", "The patient did not sleep at 8 p.m. PET showed a fracture.", true],
     ["The fee is approx. 500 euros.", "The fee is approx. 500 euros, i.e. 20 euros less than in 2019.", true],
   ]) {
     assert.equal(deliver(`${answer} [Source 1]`, source), holds ? `${answer} [Source 1]` : null, `${answer} <- ${source}`);
@@ -320,6 +358,7 @@ test("a source is read whole at an abbreviation, across a line break too", () =>
     ["The meeting starts at 5 p.m. Eastern Time.", "The meeting starts at 5 p.m. Pacific Time. The party starts at 8 p.m. Eastern Time.", false],
     ["由 Acme Inc. 支付费用。", "由 Beta Inc. 支付费用。由 Acme Inc. 支付押金。", false],
     ["The fee is approx. EUR 300.", "The fee is approx. EUR 500. The deposit is approx. EUR 300.", false],
+    ["The fee is max. EUR 300.", "The fee is max. EUR 500. The deposit is max. EUR 300.", false],
     ["The fee is approx. $300.", "The fee is approx. $500. The deposit is approx. $300.", false],
     ["The fee is due on Tue. 6 May.", "The fee is due on Mon. 5 May. The rent is due on Tue. 6 May.", false],
     ["Beta Co. Ltd. signed the contract.", "Acme Co. Ltd. signed the contract. Beta Co. Ltd. is a witness.", false],

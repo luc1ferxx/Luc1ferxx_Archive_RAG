@@ -97,6 +97,8 @@ const normalizeExactEvidenceMatchText = (value = "") =>
 
 // "E. coli", "J. K. Smith".
 const NAME_PATTERN = /(?<![\p{LC}\p{N}.])(?!(?:U\.[KNS]|E\.U|D\.C)\.)((?:\p{Lu}\.\s*)+)(\p{LC}[\p{LC}\p{N}-]*)/gu;
+// "has", "pays", "signed", not "elegans" or "aureus".
+const VERB_PATTERN = new RegExp(`${CLAIM_PREDICATE_PATTERN.source}|(?:ed|(?<![ae]n|[aeiou])s)$`, "i");
 const getInitials = (names) => names.match(/(?<!\p{LC})\p{Lu}/gu);
 const isPartOf = (part, whole) => {
   let from = 0;
@@ -106,7 +108,13 @@ const isPartOf = (part, whole) => {
 
 const findNamesWithInitials = (claimText) =>
   [...normalizeSemanticText(claimText).matchAll(NAME_PATTERN)]
-    .filter(([, , word]) => !STARTS_CLAUSE_PATTERN.test(word))
+    // Not "B. The fee ...", "B. Payment is due", "Acme S.A. is" or "The tenant M. pays".
+    .filter(
+      ([, initials, word]) =>
+        !STARTS_SENTENCE_PATTERN.test(word) &&
+        !STARTS_CLAUSE_PATTERN.test(word) &&
+        (/^\p{Lu}/u.test(word) || (/^\p{Lu}\.\s*$/u.test(initials) && !VERB_PATTERN.test(word)))
+    )
     .map(([name, initials, word]) => ({
       name,
       initials: getInitials(initials),

@@ -152,7 +152,7 @@ export const NEVER_LAST_ABBREVIATION_PATTERN =
   /^(?:Mr|Mrs|Ms|Messrs|Dr|Prof|Rev|Hon|Gen|Col|Maj|Capt|Lt|Sgt|Sen|Rep|Gov|St|Mt|Figs?|Eqs?|Sec|vs|Vs|VS|[Cc]f|[Vv]iz|[Ee]\.g|[Ii]\.e)$/;
 // "approx. EUR 500", "excl. VAT", "5 p.m. CET", "Art. IV", "Co. Ltd.", without the first period.
 export const ABBREVIATION_BEFORE_CAPITALS_PATTERN =
-  /^(?:(?:[Aa]pprox|[Cc]a|[Ee]st|[Ee]xcl|[Ii]ncl|[Mm]ax|[Mm]in) \p{Lu}{2,}(?!\p{Ll})|[ap]\.m (?:[CEMP][DES]?T|[BIJ]ST|WES?T|CEST|EEST|AE[DS]T|GMT|HKT|SGT|UTC)\b|(?:Arts?|App|[Cc]h(?:ap)?|[Cc]l|[Pp]aras?|[Ss]ecs?|[Ss]ect|[Vv]ols?) [IVXLC]+(?![\p{L}'’])|(?:Co|Pte|Pty) (?:Inc|LLC|Ltd|LTD)\b)/u;
+  /^(?:(?:[Aa]pprox|[Cc]a|[Ee]st|[Ee]xcl|[Ii]ncl) \p{Lu}{2,}(?!\p{Ll})|(?:[Mm]ax|[Mm]in) (?:AUD|CAD|CHF|CNY|DKK|EUR|GBP|JPY|NOK|PLN|RMB|SEK|USD)(?!\p{L})|[ap]\.m (?:[CEMP][DS]?T|[CE]ET|[BIJ]ST|WES?T|CEST|EEST|AE[DS]T|GMT|HKT|SGT|UTC)\b|(?:Arts?|App|[Cc]h(?:ap)?|[Cc]l|[Pp]aras?|[Ss]ecs?|[Ss]ect|[Vv]ols?) [IVXLC]+(?![\p{L}'’])|(?:Co|Pte|Pty) (?:Inc|LLC|Ltd|LTD)\b)/u;
 // Next to the ones the chunker knows (sentence-splitter.js), which has rules of its own for "etc.".
 // "Sun." is a day, "in the sun." is not.
 export const MORE_ABBREVIATIONS =
@@ -160,17 +160,20 @@ export const MORE_ABBREVIATIONS =
 // A number or "(b)" belongs to these words. Behind any other abbreviation it can start the
 // next sentence: "... Acme Inc.\n(b) The seller ...", "etc. 10 days later ...".
 export const TAKES_NUMBER_PATTERN =
-  /^(?:alg|appx?|approx|arts?|avg|ca|cf|ch|chap|cl|cor|def|eds?|eg|eqs?|est|excl|exp|figs?|ie|incl|lem|max|min|paras?|pp|prop|refs?|resp|rev|sect?|secs|tab|thm|viz|vols?|vs)$/i;
+  /^(?:alg|appx?|approx|arts?|avg|ca|cf|ch|chap|cl|cor|def|eds?|eg|eqs?|est|excl|exp|figs?|ie|incl|lem|max|min|paras?|pp|prop|refs?|resp|rev|sect?|secs|tab|thm|viz|vols?|vs|a\.k\.a|e\.g|i\.e|v\.s|w\.r\.t)$/i;
+// But these end one: "for 30 min.", "30 days max.", "with the SEC.", "in San Diego, CA.", "opens the app."
+export const TAKES_NO_NUMBER_PATTERN =
+  /(?:\d\S*(?:\s+\p{L}{3,}s)?\s*(?:max|min|sec)|(?<!\p{LC})(?:ART|CA|CF|ED|EST|SEC|app))$/u;
 export const DATE_ABBREVIATION_PATTERN =
   /^(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)$/i;
-// "(b)", "b)", "(ii)", "(1.2)", "（二）"
-export const BRACKET_MARK_PATTERN =
-  /^(?:[(（](?:\d{1,2}(?:\.\d{1,2})*|[一二三四五六七八九十]{1,3}|\p{LC}|[ivx]+)|\p{LC}|[ivx]+)[)）]/iu;
-// "2.", "2)", "4.2", "4.2.", "二、", "第二条"
+// "(b)", "b)", "b.)", "(bb)", "(ii)", "(1.2)", "(1b)", "（二）", and the letters a PDF gives for bullets
+export const CLAUSE_MARK_PATTERN =
+  /^(?:(?:[(（](?:\d{1,2}(?:\.\d{1,2})*[a-z]?|[一二三四五六七八九十]{1,3}|(\p{LC})\1?|[ivx]+)|(\p{LC})\2?|[ivx]+)\.?[)）]|[lnoqü]$)/iu;
+// "2.", "2)", "4.2", "4.2.", "二、", "第二条", "乙方为 ...", "卖方："
 export const NUMBER_MARK_PATTERN =
-  /^(?:\d{1,2}(?:(?:\.\d{1,2})*[.)）、](?!\d)|(?:\.\d{1,2})+$)|[一二三四五六七八九十]{1,3}、|第[一二三四五六七八九十百\d]{1,4}[条款])/;
-// At the start of a line only: "b.", "ii.", "[2]", "甲方为 ..."
-export const LINE_MARK_PATTERN = /^(?:(?:\p{Ll}|[ivx]+)\.$|\[\d|\p{Script=Han})/u;
+  /^(?:[甲乙丙丁]方|\p{Script=Han}{1,8}[：:]|\d{1,2}(?:(?:\.\d{1,2})*[.)）、](?!\d)|(?:\.\d{1,2})+$)|[一二三四五六七八九十]{1,3}、|第[一二三四五六七八九十百\d]{1,4}[条款])/u;
+// At the start of a line only: "b.", "ii.", "违约金为 ..."
+export const LINE_MARK_PATTERN = /^(?:(?:\p{Ll}|[ivx]+)\.$|\p{Script=Han})/u;
 export const CLAIM_PREDICATE_PATTERN =
   /\b(?:is|are|was|were|be|been|being|may|must|can|cannot|can't|will|shall|should|has|have|had|allow(?:ed|s|ing)?|permit(?:s|ted|ting)?|prohibit(?:ed|s|ing)?|require(?:d|s|ing)?|include(?:d|s|ing)?|provide(?:d|s|ing)?|limit(?:ed|s|ing)?|specif(?:y|ies|ied)|state(?:d|s|ing)?|use(?:d|s|ing)?|refer(?:red|s|ring)?|receive(?:d|s|ing)?|exist(?:ed|s|ing)?|complete(?:d|s|ing)?|differ(?:s|ed|ent)?)\b/i;
 export const SUPPORT_TOKEN_OVERLAP_THRESHOLD = 0.6;

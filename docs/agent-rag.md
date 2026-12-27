@@ -417,9 +417,9 @@ Durable agent task 对外暴露一个轻量 goal plan，让前端 Agent Run Cent
 
 答案和来源都先切成句子再核对。缩写的句点不算句末（2026-12-27 起，`self-check/text.js` 的 `protectAbbreviations`）。以前 `E. coli is resistant …` 在 `E.` 后面切开，`E.` 没有可核对的内容，收尾时被删，交付的是 `coli is resistant …`；`No E. coli was found` 交付成 `coli was found`，意思反了；`Acme Inc. signed …` 里公司和它做的事分开核对，换成另一家公司也能通过。现在的规则：
 
-- 认得的缩写（`Inc.`、`approx.`、`etc.`、`U.S.` 等）后面是小写字母、数字、汉字或括号时不切；`Dr.`、`Fig.`、`vs.` 这类后面一定还有话的，后面是大写也不切。
-- 数字和 `(b)` 也可能是下一条的编号（`… Acme Inc.` 换行 `(b) The seller …`），所以后面是它们时，只有本来就带编号或数字的缩写（`para. (2)`、`Exp. 1`、`approx. 500`）和日期（`Jan. 5`）接着读，别的照旧切开。
-- 单个大写字母加句点，默认当作名字的首字母（`J. Smith`、`George W. Bush`、`E. coli`）。前面的词要带字母（`Schedule A.`、`Company A.`、`groups A and B.`），或者后面的词常用来开头（`The`、`Payment`），仍当作句末。`in the U.S. Customers pay …` 是两句，`the U.S. Army` 不切。答案里 `A. …`、`B. …` 这样给每一行编号的字母不参与核对，照原样交付。
+- 认得的缩写（`Inc.`、`approx.`、`etc.`、`U.S.` 等）后面是小写字母、数字、汉字或括号时不切（数字和括号有例外，见下一条）；`Dr.`、`Fig.`、`vs.` 这类后面一定还有话的，后面是大写也不切。
+- 数字和 `(b)` 也可能是下一条的编号（`… Acme Inc.` 换行 `(b) The seller …`），所以后面是它们时，只有这几种接着读：本来就带编号或数字的缩写（`para. (2)`、`Exp. 1`、`approx. 500`）、日期（`Jan. 5`）、`et al.` 后面的年份和文献号（`et al. 2013`、`et al. (12) showed`），以及同一行里 `U.S.`、`p.m.` 后面的数字（`U.S. 5-year notes`）。别的照旧切开。
+- 单个大写字母加句点，默认当作名字的首字母（`J. Smith`、`George W. Bush`、`E. coli`）。前面的词要带字母（`Schedule A.`、`Company A.`、`groups A and B.`、`Art. V.`），或者后面的词常用来开头（`The`、`Payment`），仍当作句末。`in the U.S. Customers pay …` 是两句，`the U.S. Army` 不切。答案里 `A. …`、`B. …` 这样给每一行编号的字母不参与核对，照原样交付。
 - 拿不准的照旧切开：`… by Acme Inc. Payment is …` 可能是两句。
 - 来源除了整句，还提供在每个句点切开的几段，所以只复述半句的答案也能通过。否定词后面的几段不单独提供，否则 `No E.` 后面会剩下 `coli was found`。
 - 名字的首字母要和同一句里同姓的人对得上：`J. Smith` 可以是 `John K. Smith`；来源这句只写 `Mr. Smith` 时，再看别的句子；是 `K. Smith` 就拒绝。`E. coli` 和 `C. coli` 同理。别的单个字母没有核对（`Schedule A` 和 `Schedule B`）。
