@@ -147,6 +147,15 @@ export const SOURCE_AFTER_PUNCTUATION_PATTERN = new RegExp(
 export const DOTTED_ABBREVIATION_PATTERN =
   /\b(?:(?:[A-Za-z]\.){2,}|(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St)\.|No\.(?=\s*(?:[A-Za-z]+[-/]?)?\d))/g;
 export const PROTECTED_PERIOD = "";
+// Followed by the rest of their sentence, whatever it starts with.
+export const NEVER_LAST_ABBREVIATION_PATTERN =
+  /^(?:Mr|Mrs|Ms|Messrs|Dr|Prof|Rev|Hon|Gen|Col|Maj|Capt|Lt|Sgt|Sen|Rep|Gov|St|Mt|Figs?|Eqs?|Sec|vs|Vs|VS|[Cc]f|[Vv]iz|[Ee]\.g|[Ii]\.e)$/;
+// "approx. EUR 500", "excl. VAT", "5 p.m. CET", "Art. IV", "Co. Ltd.", without the first period.
+export const ABBREVIATION_BEFORE_CAPITALS_PATTERN =
+  /^(?:(?:[Aa]pprox|[Cc]a|[Ee]st|[Ee]xcl|[Ii]ncl|[Mm]ax|[Mm]in|[ap]\.m) \p{Lu}{2,}(?!\p{Ll})|(?:Arts?|App|[Cc]h(?:ap)?|[Cc]l|[Pp]aras?|[Ss]ecs?|[Ss]ect|[Vv]ols?) [IVXLC]+(?![\p{L}'’])|(?:Co|Pte|Pty) (?:Inc|LLC|Ltd|LTD)\b)/u;
+// Next to the ones the chunker knows (sentence-splitter.js), which has rules of its own for "etc.".
+export const MORE_ABBREVIATIONS =
+  "arts cl est etc excl exp fri ft hrs incl llc mar max min mio mon paras plc pte pty sat sq sun thu thur thurs tue tues wed".split(" ");
 export const CLAIM_PREDICATE_PATTERN =
   /\b(?:is|are|was|were|be|been|being|may|must|can|cannot|can't|will|shall|should|has|have|had|allow(?:ed|s|ing)?|permit(?:s|ted|ting)?|prohibit(?:ed|s|ing)?|require(?:d|s|ing)?|include(?:d|s|ing)?|provide(?:d|s|ing)?|limit(?:ed|s|ing)?|specif(?:y|ies|ied)|state(?:d|s|ing)?|use(?:d|s|ing)?|refer(?:red|s|ring)?|receive(?:d|s|ing)?|exist(?:ed|s|ing)?|complete(?:d|s|ing)?|differ(?:s|ed|ent)?)\b/i;
 export const SUPPORT_TOKEN_OVERLAP_THRESHOLD = 0.6;
@@ -225,6 +234,9 @@ export const REQUIRE_MODALITY_PATTERN =
 export const RECOMMEND_MODALITY_PATTERN = /\b(?:should|ought\s+to|recommended)\b/i;
 export const NEGATIVE_POLARITY_PATTERN =
   /(?:\b(?:no\s+longer|no|not|never|without|absent|missing|lacks?|cannot|can't|mustn't|needn't|shouldn't|isn't|aren't|wasn't|weren't|doesn't|don't|didn't|hasn't|haven't|hadn't)\b|不|未|无|禁止|不得|不能|不可|没有|缺少)/i;
+// The "No." of "clause No. 5" denies nothing, nor does "Without prejudice to Art. 5, ...".
+export const NO_NEGATION_PATTERN =
+  /(?<=[^\s.!?:;。！？：；]\s*)\bno\.(?=\s*(?:(?:[a-z]+[-/]?)?\d|of\b))|^\W*without\s+(?:prejudice\s+to|limiting)\b/gi;
 export const MODALITY_CLAUSE_SPLIT_PATTERN = new RegExp(
   `(?<=[.!?])\\s+|\\n+|[;；]+\\s*|(?:[,，]\\s*)?\\b(?:but|however|whereas|while|whilst|yet)\\b\\s*|(?:[,，]\\s*)?(?:而|但是?|然而|相比之下|相较之下)\\s*|${CJK_SENTENCE_SPLIT_SOURCE}`,
   "gi"

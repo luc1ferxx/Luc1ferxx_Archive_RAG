@@ -9,6 +9,7 @@ import {
   DOCUMENT_ATTRIBUTION_VERBS,
   DOCUMENT_IDENTITY_TERMS,
   FILE_EXTENSION_TERMS,
+  PROTECTED_PERIOD,
   STRUCTURAL_SECTION_HEADING_PATTERN,
 } from "./patterns.js";
 import { splitModalityClauses } from "./modality.js";
@@ -20,10 +21,12 @@ import {
   memoizeInEvidenceContext,
 } from "./evidence-context.js";
 import {
+  hasNegativePolarity,
   includesNormalizedPhrase,
   normalizeEvidenceText,
   normalizeSearchTextInContext,
   normalizeStructuralClaimLabel,
+  protectAbbreviations,
   protectDottedAbbreviations,
   restoreProtectedPeriods,
   uniqueValues,
@@ -338,15 +341,41 @@ const SUPPORT_SENTENCE_SPLIT_PATTERN = new RegExp(
   "g"
 );
 
+const cutAtPeriods = (text) =>
+  text
+    .split(SUPPORT_SENTENCE_SPLIT_PATTERN)
+    .map((sentence) => restoreProtectedPeriods(sentence).trim())
+    .filter(Boolean);
+
+// "by J. Smith in 2020" is cut into "by J." and "J. Smith in 2020": whose
+// initial it is stays readable (hasOtherInitials).
+const cutAtInitials = (text) =>
+  cutAtPeriods(
+    text.replace(/(?<![\p{LC}\p{N}.])((?:\p{Lu}\.)*\p{Lu})\.\s+(?=["'“‘]?\p{LC})/gu, `$1. $1${PROTECTED_PERIOD} `)
+  );
+
+// A part of a sentence does not stand alone behind a "no": "No E." and "coli
+// was found in the samples."
+const createNegationFilter = (parts) => {
+  const firstNo = parts.findIndex(hasNegativePolarity);
+
+  return (text, start) => firstNo < 0 || start <= firstNo || hasNegativePolarity(text);
+};
+
+// "Acme Inc. signed the contract." is read whole, and in the parts its periods
+// make, for a claim that restates one of them.
 const splitSupportSentences = (text = "") =>
   memoizeInEvidenceContext(
     "splitSupportSentences",
     text,
     () =>
-      text
-        .split(SUPPORT_SENTENCE_SPLIT_PATTERN)
-        .map((sentence) => sentence.trim())
-        .filter(Boolean),
+      cutAtInitials(protectAbbreviations(text)).flatMap((sentence) => {
+        const parts = cutAtInitials(sentence);
+
+        return parts.length < 2
+          ? sentence
+          : uniqueValues([sentence, ...parts.filter(createNegationFilter(parts))]);
+      }),
     copyArray
   );
 
@@ -359,7 +388,8 @@ const splitSupportSentences = (text = "") =>
  * punctuation and the next one continues in lowercase. That leaves a heading
  * ("Remote Work Policy" / "Employees may ...") apart, so that a comparison can
  * drop it, and never merges list items or labelled values ("Fee: 100" /
- * "Term: 12 months") into one sentence.
+ * "Term: 12 months") into one sentence. A line that ends in "Acme Inc." or
+ * "approx." goes on where its sentence does (protectAbbreviations).
  * Scripts without case, such as Chinese, are not rejoined.
  */
 export const joinWrappedLines = (text = "") =>
@@ -368,20 +398,23 @@ export const joinWrappedLines = (text = "") =>
   );
 
 const computeJoinWrappedLines = (text = "") => {
-  const lines = String(text ?? "")
+  const lines = protectAbbreviations(text)
     .split(/\n+/)
     .map((line) => line.trim())
     .filter(Boolean);
-
-  return lines.reduce((joined, line, index) => {
+  const joinedText = lines.reduce((joined, line, index) => {
     if (index === 0) {
       return line;
     }
 
-    const wrapped = isWrappedLineContinuation(lines[index - 1], line);
+    const wrapped =
+      lines[index - 1].endsWith(PROTECTED_PERIOD) ||
+      isWrappedLineContinuation(lines[index - 1], line);
 
     return `${joined}${wrapped ? " " : "\n"}${line}`;
   }, "");
+
+  return restoreProtectedPeriods(joinedText);
 };
 
 // Line-level sentences stay; the rejoined ones are added beside them, never in
@@ -408,19 +441,21 @@ export const buildCitationSupportSentences = (citations = []) =>
 
 // The sentences a claim can be a copy of: with the period of "8 a.m." inside
 // or at the end, "It is open from 8 a.m. to 6 p.m. It is closed on Sundays.".
-// The checks by words read the text cut at every period (above): they would
-// take the words of two sentences for one.
+// The checks by words read the text cut at every period that can end a sentence
+// (above): they would take the words of two sentences for one.
 const MAX_ABBREVIATION_CUTS = 8;
 const splitCopySentences = (text) =>
   protectDottedAbbreviations(text)
     .split(SUPPORT_SENTENCE_SPLIT_PATTERN)
     .flatMap((sentence) => {
-      const parts = splitSupportSentences(restoreProtectedPeriods(sentence));
+      const parts = cutAtPeriods(restoreProtectedPeriods(sentence));
+      const standsAlone = createNegationFilter(parts);
 
       return parts.flatMap((_, first) =>
         parts
           .slice(first, first + MAX_ABBREVIATION_CUTS)
           .map((_part, count) => parts.slice(first, first + count + 1).join(" "))
+          .filter((copy) => standsAlone(copy, first))
       );
     });
 

@@ -1,12 +1,17 @@
+import { ABBREVIATIONS, DOTTED_ACRONYM } from "../sentence-splitter.js";
 import { extractMeaningfulTokens, normalizeSearchText } from "../text-utils.js";
 import {
+  ABBREVIATION_BEFORE_CAPITALS_PATTERN,
   CHINESE_MODALITY_SURFACE_PATTERN,
   CLAIM_LEAD_LABEL_PATTERN,
   DATE_PATTERN,
   DOTTED_ABBREVIATION_PATTERN,
   FACT_TERM_ALIASES,
   GROUPED_SOURCE_LABEL_PATTERN,
+  MORE_ABBREVIATIONS,
   NEGATIVE_POLARITY_PATTERN,
+  NEVER_LAST_ABBREVIATION_PATTERN,
+  NO_NEGATION_PATTERN,
   NUMBER_PATTERN,
   NUMERIC_CONSTRAINT_PATTERNS,
   PROTECTED_PERIOD,
@@ -282,11 +287,70 @@ const normalizeChineseNumberWords = (value = "") =>
     }
   );
 
-// Around every cut into sentences, of a claim and of the evidence alike: the
-// period of "No. 12" or "U.S." ends no sentence.
+const KNOWN_ABBREVIATIONS = new Set([...ABBREVIATIONS, ...MORE_ABBREVIATIONS]);
+// \p{LC}: letters that have a case. The name in "合同由J. Smith签署" starts after 由.
+const WORD_WITH_PERIOD_PATTERN = /(?<![\p{LC}\p{N}.])(\p{LC}+(?:\.\p{LC}+)*)\.(?=(\s+)(\S+))/gu;
+const GOES_ON_PATTERN = /^(?:[\p{Ll}\p{Script=Han}(（]|\[\d|[-–+±~<>≤≥]?[\d\p{Sc}])/u;
+const SENTENCE_START_PATTERN = /(?:^|\n|[.!?:;\]]["'”’)*_]*\s|[。！？：；])["'“‘(（*_#>•\s-]*$/u;
+/** Words that seldom are a surname, and often start a sentence. */
+export const STARTS_SENTENCE_PATTERN =
+  /^(?:the|this|that|these|those|it|its|they|their|he|his|she|her|we|our|you|your|there|here|then|thus|in|on|at|if|for|from|to|by|with|within|without|as|an?|all|any|some|each|both|most|many|no|not|only|when|where|while|which|what|who|how|why|such|so|but|and|or|also|however|therefore|moreover|furthermore|although|though|albeit|even|because|since|before|after|during|until|under|based|given|finally|specifically|concretely|note)[,，]?$/i;
+const BEFORE_NAME_PATTERN =
+  /(?:[\p{L}\p{Co})）]["'”’]*\s+|(?!\p{LC})\p{L}|[,，、&(（–—]\s*|\b(?:19|20)\d\d\s+|\p{Lu}\.-)["'“‘`(（*_]*$/u;
+// "Schedule A.", "option B.", "groups A and B.", "A, B and C."
+const TAKES_LETTER_PATTERN =
+  /(?<![\p{LC}\p{N}])(?:(?:annexe?|appendix|article|attachment|block|category|chapter|choice|class|clause|column|component|exhibit|factor|figure|grade|group|hepatitis|item|label|level|line|lot|model|module|option|panel|part|party|phase|plan|point|product|relation|room|row|scenario|schedule|section|series|set|site|stage|step|(?:sub-?)?task|table|team|tier|type|unit|variable|variant|vector|version|vitamin|war|word|zone)s?\s+|\p{LC}(?:\s*[,，、和或至]\s*|\s+(?:and|or|to)\s+)(?:(?:and|or)\s+)?)["'“‘`(（*_]*$/iu;
+
+// "J." of "J. Smith", "E." of "E. coli" and "U.S." of "U.S. Army", but not the
+// last letter of "Schedule A. Payment is due" or "groups A and B. Patients were".
+// The line below "... in the U.S." can be a heading.
+const isInitial = ({ before, gap, next, word }) =>
+  /^\p{Lu}(?:\.\p{Lu})*$/u.test(word) &&
+  (word.length === 1 || !gap.includes("\n")) &&
+  (/^(?:\p{Ll}|\p{Lu}\.$)/u.test(next) ||
+    (/^["'“‘(（*_]*[\p{L}\p{N}]/u.test(next) && SENTENCE_START_PATTERN.test(before)) ||
+    (/^\p{Lu}[\p{LC}'’-]/u.test(next) &&
+      !STARTS_SENTENCE_PATTERN.test(next) &&
+      BEFORE_NAME_PATTERN.test(before) &&
+      !TAKES_LETTER_PATTERN.test(before)));
+
+const isInsideSentence = ({ before, gap, next, word }) =>
+  NEVER_LAST_ABBREVIATION_PATTERN.test(word) ||
+  (/^nos?$/i.test(word) && /^(?:(?:[A-Za-z]+[-/]?)?\d|of$)/.test(next)) ||
+  (/^\p{Ll}$/u.test(word) && /^\d/.test(next)) ||
+  (GOES_ON_PATTERN.test(next) &&
+    (KNOWN_ABBREVIATIONS.has(word.toLowerCase()) || DOTTED_ACRONYM.test(word))) ||
+  ABBREVIATION_BEFORE_CAPITALS_PATTERN.test(`${word} ${next}`) ||
+  isInitial({ before, gap, next, word });
+
+// Around every cut into sentences, of a claim and of the evidence alike: a cut
+// inside "Acme Inc. signed" or "No E. coli was found" leaves two halves that
+// are checked without each other, and one of them can be dropped. Only where
+// the sentence surely goes on: "Acme Inc. The fee ..." can be two.
+export const protectAbbreviations = (value = "") =>
+  String(value ?? "").replace(WORD_WITH_PERIOD_PATTERN, (match, word, gap, next, offset, text) =>
+    isInsideSentence({ before: text.slice(Math.max(0, offset - 40), offset), gap, next, word })
+      ? `${word}${PROTECTED_PERIOD}`
+      : match
+  );
+
+// "in the U.S. [Source 1] The fee ...", "in the U.S. The fee ...": here it ends one.
+const NEXT_SENTENCE_PATTERN = /^(?:\s*(?:\[(?:[Ss]ource|来源)\s*\d+\]\s*)+[A-Z]|\s+([A-Z][a-z]*)(?=[\s,]))/;
+const startsNextSentence = (text) => {
+  const [match, word] = NEXT_SENTENCE_PATTERN.exec(text) ?? [];
+
+  return Boolean(match) && (!word || STARTS_SENTENCE_PATTERN.test(word));
+};
+
+// An answer writes "the U.S. Army" too, so there "U.S." ends a sentence only
+// where the next one surely starts. The evidence is cut in both places.
 export const protectDottedAbbreviations = (value = "") =>
-  String(value ?? "").replace(DOTTED_ABBREVIATION_PATTERN, (match) =>
-    match.replaceAll(".", PROTECTED_PERIOD)
+  protectAbbreviations(
+    String(value ?? "").replace(DOTTED_ABBREVIATION_PATTERN, (match, offset, text) =>
+      startsNextSentence(text.slice(offset + match.length, offset + match.length + 80))
+        ? match
+        : match.replaceAll(".", PROTECTED_PERIOD)
+    )
   );
 
 export const restoreProtectedPeriods = (value = "") =>
@@ -802,7 +866,7 @@ export const getChineseModalitySurfaceTerms = (value = "") => {
 };
 
 export const hasNegativePolarity = (value = "") =>
-  NEGATIVE_POLARITY_PATTERN.test(normalizeSemanticText(value));
+  NEGATIVE_POLARITY_PATTERN.test(normalizeSemanticText(value).replace(NO_NEGATION_PATTERN, " "));
 
 export const getTokenOverlap = ({ claimTerms, supportTerms }) => {
   if (claimTerms.length === 0) {

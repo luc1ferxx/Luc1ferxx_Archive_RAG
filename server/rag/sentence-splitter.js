@@ -44,7 +44,7 @@ const LOWERCASE_START = /^\p{Ll}/u;
 const DIGIT_START = /^[0-9]/;
 
 // Compared lowercased, without the final period.
-const ABBREVIATIONS = new Set([
+export const ABBREVIATIONS = new Set([
   "al",
   "e.g",
   "eg",
@@ -139,7 +139,7 @@ const ABBREVIATIONS = new Set([
 // ("No. 5", but "the answer is no. Then").
 const NUMBER_ABBREVIATIONS = new Set(["no", "nos", "nr"]);
 const INITIAL = /^\p{L}$/u;
-const DOTTED_ACRONYM = /^(?:\p{L}{1,2}\.)+\p{L}{1,2}$/u;
+export const DOTTED_ACRONYM = /^(?:\p{L}{1,2}\.)+\p{L}{1,2}$/u;
 // A "sentence" that would consist of nothing but a list or section number
 // ("1.", "3.2.", "ii.") or a caption label ("Table 1.", "Fig. 2.") is the
 // start of the item or caption that follows it, not a sentence of its own.

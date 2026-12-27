@@ -75,6 +75,15 @@ test("a sentence is finished only once its citation and what follows have arrive
     ["Fee is 12.5 k", ""],
     ["续约期为12个月。[来源 1]", ""],
     ["续约期为12个月。[来源 1]费用", "续约期为12个月。[来源 1]"],
+    // The period of an abbreviation is not the end of a sentence.
+    ["E. co", ""],
+    ["Fee is 5. [Source 1] It was signed by J. S", "Fee is 5. [Source 1]"],
+    ["Fee is 5. [Source 1] The deposit is approx. E", "Fee is 5. [Source 1]"],
+    ["Fee is 5. [Source 1] The deposit is approx. EUR 300 a", "Fee is 5. [Source 1]"],
+    ["Fee is 5. The deposit is due", "Fee is 5."],
+    ["Signed by J. Smith in 2020. [Source 1] The", "Signed by J. Smith in 2020. [Source 1]"],
+    ["Fee is 5. [Source 1] Acme Inc. may", "Fee is 5. [Source 1]"],
+    ["合同由J. Smith签署。[来源 1]费用", "合同由J. Smith签署。[来源 1]"],
   ];
 
   for (const [streamed, finished] of cases) {

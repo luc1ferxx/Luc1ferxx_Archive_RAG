@@ -271,6 +271,7 @@ test("whether an item belongs below its line is for the claim judge alone", asyn
     ["Hinges are covered for one year. Screens are covered for one year. Batteries are covered for two years.", "What is covered:\n1. Hinges are covered for one year. [Source 1]\n2. Screens and batteries are covered for two years. [Source 1]", "What is covered: Hinges are covered for one year", "What is covered: Screens and batteries are covered for two years"],
     ["Screens are covered. \"Batteries are covered\" is false.", "What is covered:\n1. Screens are covered. [Source 1]\n2. Batteries are covered. [Source 1]", "What is covered: Screens are covered", "What is covered: Batteries are covered"],
     ["In practice the buyer takes a discount and pays within 60 days. The contract gives 45 days to pay.", "According to the contract, the buyer\n1. takes a discount [Source 1]\n2. pays within 60 days [Source 1]", "According to the contract, the buyer: takes a discount", "According to the contract, the buyer: pays within 60 days"],
+    ["E. coli resists ampicillin. S. aureus resists penicillin.", "E. coli resists:\n1. ampicillin [Source 1]\n2. penicillin [Source 1]", "E. coli resists: ampicillin", "E. coli resists: penicillin"],
     ["电池不在保修范围内。屏幕在保修范围内。", "不在保修范围内：\n- 电池[来源 1]\n- 屏幕在保修范围内[来源 1]", "不在保修范围内: 电池", "不在保修范围内: 屏幕在保修范围内"],
   ]) {
     await assertJudged([cite(1, "guide.pdf", source)], answer, statements);
@@ -497,7 +498,6 @@ test("a list that is not laid out plainly is not read", () => {
     // No bare verdict, though the check knows none of its words.
     "**What not to do**\n1. SVM [Source 1]\n2. BERT [Source 1]",
     "**可以**\n- SVM\n- BERT\n\n**不可以**\n- Naive Bayes\n\n[Source 1]",
-    "E. coli is resistant to:\n1. SVM [Source 1]\n2. BERT [Source 1]",
     "A。The baselines used are:\n1. SVM [Source 1]\n2. BERT [Source 1]",
     // A "Yes." that cannot be left out of the answer without its source, its item or the rest of its line.
     "Yes [Source 1]. The baselines used are:\n1. SVM\n2. Naive Bayes",

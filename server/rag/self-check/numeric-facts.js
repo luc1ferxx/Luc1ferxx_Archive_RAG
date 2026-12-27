@@ -10,6 +10,7 @@ import {
   extractFactTerms,
   extractNumericOccurrences,
   normalizeNumericSyntax,
+  protectDottedAbbreviations,
   stripNumericValueSurfaces,
   uniqueValues,
 } from "./text.js";
@@ -328,7 +329,7 @@ const isMetadataNumericOccurrence = (text = "", occurrence = {}) => {
   const suffix = text.slice(occurrence.end, occurrence.end + 20);
 
   return (
-    /\b(?:page|policy\s+version|rule|section|version)\s*$/i.test(prefix) ||
+    /\b(?:page|policy\s+version|rule|section|sec\.|version)\s*$/i.test(prefix) ||
     /^\s*(?:policy|revision)\b/i.test(suffix) ||
     /第\s*$/.test(prefix)
   );
@@ -357,9 +358,8 @@ const getTrailingQualifierTerms = ({
   occurrence,
   text = "",
 } = {}) => {
-  const trailingText = text.slice(
-    occurrence.end,
-    nextOccurrence?.index ?? text.length
+  const trailingText = protectDottedAbbreviations(
+    text.slice(occurrence.end, nextOccurrence?.index ?? text.length)
   ).replace(/[.!?。！？]+\s*$/g, "");
   const match = trailingText.match(TRAILING_QUALIFIER_PATTERN);
 

@@ -415,6 +415,16 @@ Durable agent task 对外暴露一个轻量 goal plan，让前端 Agent Run Cent
 
 自检和 finalizer 的 claim 校验先走词法规则（`self-check/`）：claim 里每个关键词、数字都要能在它引用的证据里找到。它几乎不会放过编造，但也拒绝正确的改写：模型写"liability is capped at twelve months of fees"，证据写"shall not exceed the fees paid in the twelve (12) months"，词法校验判无支持。用本地 7B 模型时，这让合同题 21 次里只有 3 次得到回答，其余都转成澄清。
 
+答案和来源都先切成句子再核对。缩写的句点不算句末（2026-12-27 起，`self-check/text.js` 的 `protectAbbreviations`）。以前 `E. coli is resistant …` 在 `E.` 后面切开，`E.` 没有可核对的内容，收尾时被删，交付的是 `coli is resistant …`；`No E. coli was found` 交付成 `coli was found`，意思反了；`Acme Inc. signed …` 里公司和它做的事分开核对，换成另一家公司也能通过。现在的规则：
+
+- 认得的缩写（`Inc.`、`approx.`、`etc.`、`U.S.` 等）后面是小写字母、数字、汉字或括号时不切；`Dr.`、`Fig.`、`vs.` 这类后面一定还有话的，后面是大写也不切。
+- 单个大写字母加句点，默认当作名字的首字母（`J. Smith`、`George W. Bush`、`E. coli`）。前面的词要带字母（`Schedule A.`、`groups A and B.`），或者后面的词常用来开头（`The`、`However`），仍当作句末。答案里 `A. …`、`B. …` 这样给每一行编号的字母不参与核对，照原样交付。
+- 拿不准的照旧切开：`… by Acme Inc. Payment is …` 可能是两句。
+- 来源除了整句，还提供在每个句点切开的几段，所以只复述半句的答案也能通过。否定词后面的几段不单独提供，否则 `No E.` 后面会剩下 `coli was found`。
+- 名字的首字母要和同一句里同姓的人对得上：`J. Smith` 可以是 `John K. Smith`；来源这句只写 `Mr. Smith` 时，再看别的句子；是 `K. Smith` 就拒绝。`E. coli` 和 `C. coli` 同理。别的单个字母没有核对（`Schedule A` 和 `Schedule B`）。
+
+对比作答的引文、流式草稿和按句式读取条款的 `agent-clause-fact.js` 用同一条规则。
+
 词法校验按行读答案，所以列表的编号和引出列表的那一行会被当成没有依据的 claim。2026-12-26 起，照原样没通过的答案会再核对一次：先把列表读出来（`self-check/list-reading.js`），没有一条 claim 被拦下才采用；否则仍用照原样的结论。读法只去掉编号，别的字一个都不丢，因为“三项”“主要”“根据合同”都可能正是说错的地方：
 
 - 从 1 数起、逐个加一的编号（`1.`、`2)`、`（3）`、`四、`、`⑤`）去掉。写在同一行里的也算，但第一个编号要在冒号后面或行首，后面每个编号前面要有逗号、顿号、分号、句号、“和/或”或来源标签（`2.`、`2、` 只认分号、`。` 和来源标签），所以“（1）屏幕（2）铰链”不读。小数、“1、2号楼”“①③”这样的枚举不是编号，条目里提到的“第（一）、（三）项”也不是；带括号或带圈的编号来源里也用着时（“（1）班由王老师代课”，来源写成“1班”“一班”也算），编号留在句子里一起核对。
@@ -444,7 +454,7 @@ Durable agent task 对外暴露一个轻量 goal plan，让前端 Agent Run Cent
 `POST /chat/stream` 推送两类中间事件，最后的 `result` 与 `/chat` 完全一致：
 
 - `trace_step`：每记录一步 trace 推一个精简摘要（`agent-event-stream.js`）。
-- `answer_draft` / `answer_draft_reset`：主文档答案的"已校验草稿"（`answer-drafts.js`）。模型按 token 流式生成，但 token 不出服务器；每写完一句，就用 finalizer 同一套词法 claim 校验（`evaluateWrittenClaims` + 标题归一化，不把列表读成句子，也不经 LLM 评审）检查已生成的**前缀**，通过的 claim 按 finalizer 的格式推送（一句可能拆成几条 claim，只推通过的部分），不通过的扣下。一句话只有在它后面的 `[Source N]` 标签和下一个字符都到了才算写完，否则会在引用到达前被判为无支持。同一次模型调用的各个前缀共用一个校验 memo，已经校验过的句子直接取结果，所以每写完一句只校验新写的句子。重试或切换备用模型时推 `answer_draft_reset`，memo 也重新开始。模型流中途报错，或者既没有 `finish_reason` 也没有 `[DONE]` 就断开，算这次调用失败并重试，不会把半截文本当答案。
+- `answer_draft` / `answer_draft_reset`：主文档答案的"已校验草稿"（`answer-drafts.js`）。模型按 token 流式生成，但 token 不出服务器；每写完一句，就用 finalizer 同一套词法 claim 校验（`evaluateWrittenClaims` + 标题归一化，不把列表读成句子，也不经 LLM 评审）检查已生成的**前缀**，通过的 claim 按 finalizer 的格式推送（一句可能拆成几条 claim，只推通过的部分），不通过的扣下。一句话只有在它后面的 `[Source N]` 标签和下一个字符都到了才算写完，否则会在引用到达前被判为无支持；没有标签的英文句点要等后面整个词到齐，才看得出它是不是缩写（`approx.` 后面是 `EUR`）。同一次模型调用的各个前缀共用一个校验 memo，已经校验过的句子直接取结果，所以每写完一句只校验新写的句子。重试或切换备用模型时推 `answer_draft_reset`，memo 也重新开始。模型流中途报错，或者既没有 `finish_reason` 也没有 `[DONE]` 就断开，算这次调用失败并重试，不会把半截文本当答案。
 
 草稿只在 agent 用 `runWithAnswerDraftChannel` 包住的主文档检索里、且有流式客户端时产生；`/chat`、后台任务、评测（`eval:answer-drafts` 除外，它挂了事件接收端）、Skill 内部的模型调用和补检索都不产生草稿。草稿不是最终答案：自检失败后文档循环会补检索、可能换成补检索的答案或改为澄清，finalizer 也可能重写整段，所以界面把草稿标成"已通过证据校验，最终答案可能调整"，收到 `result` 后整体替换。保证是"不展示未经校验的内容"，不是"不撤回"。
 

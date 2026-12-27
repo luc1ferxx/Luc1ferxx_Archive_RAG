@@ -39,6 +39,7 @@ import {
   normalizeNumericAnchor,
   normalizeSearchTextInContext,
   normalizeSemanticText,
+  STARTS_SENTENCE_PATTERN,
   stripNumericValueSurfaces,
   stripClaimLeadLabel,
   uniqueValues,
@@ -92,6 +93,48 @@ const normalizeExactEvidenceMatchText = (value = "") =>
     .replace(/^[-*]\s+/, "")
     .replace(/[.!?。！？]+$/u, "")
     .toLocaleLowerCase();
+
+// "E. coli", "J. K. Smith".
+const NAME_PATTERN = /(?<![\p{LC}\p{N}.])(?!(?:U\.[KNS]|E\.U|D\.C)\.)((?:\p{Lu}\.\s*)+)(\p{LC}[\p{LC}\p{N}-]*)/gu;
+const getInitials = (names) => names.match(/(?<!\p{LC})\p{Lu}/gu);
+const isPartOf = (part, whole) => {
+  let from = 0;
+
+  return part.every((letter) => (from = whole.indexOf(letter, from) + 1) > 0);
+};
+
+const findNamesWithInitials = (claimText) =>
+  [...normalizeSemanticText(claimText).matchAll(NAME_PATTERN)]
+    .map(([name, initials, word]) => ({
+      name,
+      initials: getInitials(initials),
+      isSpecies: /^\p{Ll}/u.test(word),
+      pattern: new RegExp(
+        `(?<![\\p{LC}\\p{N}])((?:\\p{Lu}\\p{LC}*(?:\\.\\s*|[\\s-]+)){1,4})(?:${word}|${word.toUpperCase()})(?!\\p{LC})`,
+        "gu"
+      ),
+    }));
+
+// The words are compared without single letters, so this looks at the initials
+// that a sentence gives the same name: "C. coli" is not "E. coli", and "J. Smith"
+// can be "John K. Smith" or "Mr. Smith", but not "K. Smith". Where the sentence
+// has "Mr. Smith", the rest of the sources is asked.
+const hasOtherInitials = ({ initials, isSpecies, pattern }, ...texts) => {
+  for (const text of texts) {
+    const names = [...text.matchAll(pattern)].map(([, found]) => found);
+
+    if (names.map(getInitials).some((other) => isPartOf(initials, other) || isPartOf(other, initials))) {
+      return false;
+    }
+
+    // "Buyer Smith" does not say what the first name is; "Clostridium coli" does.
+    if (names.some((found) => (isSpecies ? !STARTS_SENTENCE_PATTERN.test(found.trim()) : /(?<!\p{LC})\p{Lu}(?!\p{LC})/u.test(found)))) {
+      return true;
+    }
+  }
+
+  return false;
+};
 
 const normalizeRelationOperators = (value = "") =>
   String(value ?? "")
@@ -604,6 +647,13 @@ export const evaluateClaimAgainstCitations = ({
     )
   );
   const claimHasNegativePolarity = hasNegativePolarity(factualInputClaim);
+  const claimNames = findNamesWithInitials(factualInputClaim);
+  const allCitedText =
+    claimNames.length > 0
+      ? documentLabelCitations
+          .flatMap((citation) => CHECKABLE_CITATION_FIELDS.map((field) => normalizeEvidenceText(citation?.[field])))
+          .join("\n")
+      : "";
   const metadataFactAnchors = getMetadataFactAnchors({
     claimText: factualInputClaim,
     citations: documentLabelCitations,
@@ -691,12 +741,14 @@ export const evaluateClaimAgainstCitations = ({
       claimText: factualClaimText,
       supportText: segment,
     });
+    const otherNames = claimNames.filter((name) => hasOtherInitials(name, segment, allCitedText));
     const tokenOverlap = getTokenOverlap({ claimTerms, supportTerms });
 
     return {
       supported:
         exactEvidenceMatch ||
         (missingAnchors.length === 0 &&
+          otherNames.length === 0 &&
           missingModalityAnchors.length === 0 &&
           missingMetadataFactAnchors.length === 0 &&
           missingBindingTerms.length === 0 &&
@@ -711,6 +763,7 @@ export const evaluateClaimAgainstCitations = ({
         ? []
         : [
             ...missingAnchors,
+            ...otherNames.map(({ name }) => `name:${name}`),
             ...missingModalityAnchors,
             ...missingMetadataFactAnchors,
             ...missingBindingTerms.map((term) => `subject:${term}`),
