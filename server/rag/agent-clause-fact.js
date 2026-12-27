@@ -1,6 +1,7 @@
 import { bindContractEvidence, contractQuery } from "./contract-task-plan.js";
 import { fullStopFor } from "./grounded-answer-finalizer.js";
 import { screenUntrustedText } from "./prompt-injection-screen.js";
+import { protectDottedAbbreviations, restoreProtectedPeriods } from "./self-check/text.js";
 
 // Only questions that ask for one unqualified quantity. Keep conditions,
 // compound requests, clause interpretation and leading questions on normal QA.
@@ -51,7 +52,9 @@ export const readClauseFact = ({ question, docId, bundle }) => {
   const citation = bundle.citations.find(c => c.docId === docId && c.pageNumber === pageNumber &&
     c.rank === entry.rank && (c.chunkIndex ?? null) === chunkIndex);
   if (!citation) return null;
-  const sentence = entry.text.normalize("NFKC").replace(/\s+/g, " ").split(/(?<=[.!?。！？])\s*/u)
+  const sentence = protectDottedAbbreviations(entry.text.normalize("NFKC").replace(/\s+/g, " "))
+    .split(/(?<=[.!?])\s+|(?<=[。！？])\s*/u)
+    .map(restoreProtectedPeriods)
     .find(part => part.includes(excerpt))?.trim();
   // The extract is returned as text. Do not transport markup, links,
   // conditional obligations or language addressed to the model.

@@ -63,6 +63,14 @@ test("literal facts retain the source sentence, pass the normal verifier and nev
     assert.equal(readClauseFact({ question, docId: docIds[0], bundle: sources }), null);
   }
 });
+test("the party of a clause is kept when its name has a period", async () => {
+  const { readClauseFact } = await import("../rag/agent-clause-fact.js");
+  for (const party of ["Acme Inc.", "J. Smith", "John K. Smith", "Dr. Smith"]) {
+    const sentence = `${party} may terminate this Agreement on 30 days written notice.`;
+    const answer = readClauseFact({ question, docId: docIds[0], bundle: bundle(`The fee is 5 euros. ${sentence} Notices are given in writing.`) });
+    assert.equal(answer?.text, `${sentence.slice(0, -1)} [Source 1].`);
+  }
+});
 test("decline ambiguous, injected, mis-scoped or conditioned facts", async () => {
   const { readClauseFact } = await import("../rag/agent-clause-fact.js");
   const read = (...texts) => readClauseFact({ question, docId: docIds[0], bundle: bundle(...texts) });

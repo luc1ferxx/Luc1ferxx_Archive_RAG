@@ -10,7 +10,7 @@ import {
   RECOMMEND_MODALITY_PATTERN,
   REQUIRE_MODALITY_PATTERN,
 } from "./patterns.js";
-import { normalizeSemanticText } from "./text.js";
+import { normalizeSemanticText, protectAbbreviations, restoreProtectedPeriods } from "./text.js";
 
 const PROTECTED_NUMERIC_RANGE_AND = "\uE001";
 const NUMERIC_ATOM_SOURCE = "[+-]?\\$?\\d+(?:,\\d{3})*(?:\\.\\d+)?%?";
@@ -134,8 +134,9 @@ const splitPredicateDelimitedClauses = (value = "") => {
 };
 
 export const splitModalityClauses = (value = "") =>
-  normalizeSemanticText(value)
+  protectAbbreviations(normalizeSemanticText(value))
     .split(MODALITY_CLAUSE_SPLIT_PATTERN)
+    .map(restoreProtectedPeriods)
     .flatMap(splitPredicateDelimitedClauses)
     .flatMap(splitCoordinatedClauses)
     .map((clause) => clause.trim())

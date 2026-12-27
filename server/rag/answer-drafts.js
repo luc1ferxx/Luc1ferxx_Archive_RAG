@@ -13,7 +13,7 @@ import {
   clearSelfCheckEvidenceContextTable,
   createSelfCheckEvidenceContext,
 } from "./self-check/evidence-context.js";
-import { normalizeGroupedSourceLabels } from "./self-check/text.js";
+import { normalizeGroupedSourceLabels, protectDottedAbbreviations } from "./self-check/text.js";
 import { guardAnswerLinks } from "./prompt-injection-screen.js";
 import { startsWithNotInEvidenceVerdict } from "./answer-verdict.js";
 
@@ -59,7 +59,7 @@ const TRAILING_LABELS_PATTERN = /^(?:[ \t]*\[[^\]\n]*\])*/;
 export const findCompletePrefix = (text) => {
   let complete = 0;
 
-  for (const match of text.matchAll(SENTENCE_END_PATTERN)) {
+  for (const match of protectDottedAbbreviations(text).matchAll(SENTENCE_END_PATTERN)) {
     const end = match.index + match[0].length;
 
     if (match[0] === "\n") {
@@ -68,7 +68,10 @@ export const findCompletePrefix = (text) => {
     }
 
     const labels = text.slice(end).match(TRAILING_LABELS_PATTERN)[0];
-    const next = text.slice(end + labels.length).match(/^[ \t]*([^ \t])/);
+    // The whole word after a period shows whether it ends a sentence: "approx. EUR 500".
+    const next = text
+      .slice(end + labels.length)
+      .match(match[0] === "." && !labels ? /^[ \t]*(\S)\S*\s/ : /^[ \t]*([^ \t])/);
 
     // An opening bracket may be a label still streaming in.
     if (next && next[1] !== "[") {

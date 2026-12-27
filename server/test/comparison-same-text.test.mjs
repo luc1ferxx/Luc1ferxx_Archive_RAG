@@ -175,6 +175,10 @@ const NOT_THE_SAME = {
     "The buyer may terminate this agreement for the reasons in clause 7.1 only.",
     "The buyer may terminate this agreement for the reasons in clause 7.10 only.",
   ],
+  "another initial": [enContract, "The guarantee was signed by J. Smith.", "The guarantee was signed by K. Smith."],
+  "another company form": [enContract, "Acme Inc. is liable for all damage.", "Acme Ltd. is liable for all damage."],
+  "names exchanged": [zhContract, "合同由 J. Smith 签署，由 K. Jones 见证。", "合同由 K. Jones 签署，由 J. Smith 见证。"],
+  "an amount after approx.": [enContract, "The deposit is approx. EUR 500.", "The deposit is approx. EUR 300."],
   "a decimal comma": [enContract, "Der Verzugszins beträgt 2,5 % pro Jahr.", "Der Verzugszins beträgt 25 % pro Jahr."],
   "a condition that moved to the other duty": [
     enContract,
@@ -189,7 +193,7 @@ for (const [name, [contract, left, right]] of Object.entries(NOT_THE_SAME)) {
     const quoted = (docId) => quotedLines(result.response.text, docId).join("").replace(/\s+/g, "");
     // The sentence or line of each side that the other side does not have, or
     // all of them when only their order is another.
-    const pieces = (text) => text.split(/\n|(?<=[。；])|(?<=[.](?<!No\.)) /);
+    const pieces = (text) => text.split(/\n|(?<=[。；])|(?<=[.](?<!(?:No|Inc|Ltd|approx| [JK])\.)) /);
     const only = (one, other) => {
       const missing = pieces(one).filter((piece) => !pieces(other).includes(piece));
       return missing.length > 0 ? missing : pieces(one).slice(1, 2);
@@ -218,6 +222,11 @@ for (const [name, left, right] of [
   ["line breaks inside a Chinese word and number", zhContract(ZH_CLAUSES), zhContract(ZH_CLAUSES).replace("应当向乙方", "应当向\n乙方").replace(" 10%", "\n10%")],
   ["page breaks", pagesBefore(enContract(EN_CLAUSES), "If the supplier"), pagesBefore(enContract(EN_CLAUSES), "Notices")],
   ["page breaks in Chinese", pagesBefore(zhContract(ZH_CLAUSES), "乙方逾期"), pagesBefore(zhContract(ZH_CLAUSES), "双方协商")],
+  [
+    "line breaks after an abbreviation",
+    enContract("Acme Inc. is the supplier. The guarantee was signed by J. Smith."),
+    enContract("Acme Inc.\nis the supplier. The guarantee was signed by J.\nSmith."),
+  ],
   [".0 at the end of a figure", enContract("The interest is 5.0% per year."), enContract("The interest is 5% per year.")],
 ]) {
   test(`one text is the same text with other ${name}`, async () => {
@@ -228,6 +237,29 @@ for (const [name, left, right] of [
     assertEveryLineSupported(result);
   });
 }
+
+test("a sentence with an abbreviation is quoted on one line", async () => {
+  const contract = (days) =>
+    enContract(`Acme Inc. shall pay J. Smith approx. EUR 500 within ${days} days. No refund is due.`);
+  const { response } = await compare({ alpha: contract(10), gamma: contract(15) });
+
+  assert.match(response.text, /^- Acme Inc\. shall pay J\. Smith approx\. EUR 500 within 10 days\. \[Source 1\]$/m);
+  assert.match(response.text, /^- Acme Inc\. shall pay J\. Smith approx\. EUR 500 within 15 days\. \[Source 2\]$/m);
+});
+
+test("clauses that end in Inc. or Ltd. are quoted apart, each with its own number", async () => {
+  for (const [one, two, three] of [["1.", "2.", "3."], ["(a)", "(b)", "(c)"], ["a.", "b.", "c."], ["A.", "B.", "C."]]) {
+    const contract = (seller) =>
+      enContract(`${one} The buyer is Acme Inc.\n${two} The seller is ${seller}\n${three} Payment is due in 30 days.`);
+    const { response } = await compare({ alpha: contract("Beta Ltd."), gamma: contract("Gamma Ltd.") });
+
+    assert.match(response.text, /^- (?:\S+ )?The seller is Beta Ltd\. \[Source 1\]$/m);
+    assert.match(response.text, /^- (?:\S+ )?The seller is Gamma Ltd\. \[Source 2\]$/m);
+    assert.doesNotMatch(response.text, /Inc\. (?:2\.|\(b\)|b\.|B\.)/);
+    assert.match(response.text, /^- contract-alpha states (?:\S+ )?The seller is Beta Ltd\. \[Source 1\]$/m);
+    assert.match(response.text, /^- contract-gamma states (?:\S+ )?The seller is Gamma Ltd\. \[Source 2\]$/m);
+  }
+});
 
 test("a sentence that only starts with its other half is the same, and the answer shows both", async () => {
   const result = await compare({

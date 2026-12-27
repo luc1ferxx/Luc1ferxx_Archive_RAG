@@ -9,7 +9,6 @@ import {
   DOCUMENT_IDENTITY_TERMS,
   MODALITY_CLAIM_TERMS,
   MONTH_PATTERN,
-  PROTECTED_PERIOD,
   SOURCE_AFTER_PUNCTUATION_PATTERN,
 } from "./patterns.js";
 import {
@@ -112,9 +111,7 @@ export const moveTrailingSourceLabelsBeforePunctuation = (value = "") =>
 /** The sentences of one line, each with the source labels right after it. */
 export const splitIntoSentences = (line = "") =>
   moveTrailingSourceLabelsBeforePunctuation(
-    protectDottedAbbreviations(
-      normalizeGroupedSourceLabels(line).replace(/\bvs\./gi, `vs${PROTECTED_PERIOD}`)
-    )
+    protectDottedAbbreviations(normalizeGroupedSourceLabels(line))
   ).split(CLAIM_SPLIT_PATTERN);
 
 // RAG_CLAIM_SOURCE_INHERITANCE: within one line, a sentence without a source
@@ -153,6 +150,13 @@ const inheritLineSourceRanks = (lineNodes = []) => {
   }
 };
 
+// "A. Delivery takes ...", "- B. Payment is ...": letters that count the lines, no
+// initials. "I." and "II." too.
+const LETTERED_LINES_PATTERNS = [["A", "B"], ["I", "II"]].map((marks) =>
+  marks.map((mark) => new RegExp(`^(?:[^\\S\\n]|[>#*_-])*${mark}\\.\\s`, "m"))
+);
+const LINE_LETTER_PATTERN = /^((?:\s|[>#*_-])*)(?:[A-J]|[IVX]+)\.\s+(?!\p{Ll})/u;
+
 export const splitAnswerStructure = (
   answerText = "",
   citations = [],
@@ -165,6 +169,7 @@ export const splitAnswerStructure = (
   let nextSectionId = 1;
   const rawNodes = [];
   const isStructuralClaimLabel = createStructuralClaimLabelTest(citations);
+  const hasLetteredLines = LETTERED_LINES_PATTERNS.some((marks) => marks.every((mark) => mark.test(answerText)));
 
   for (const line of String(answerText ?? "").split(/\n+/g)) {
     if (isStructuralSectionHeading(line)) {
@@ -212,7 +217,7 @@ export const splitAnswerStructure = (
 
     const lineNodes = [];
 
-    for (const rawClaim of splitIntoSentences(line)) {
+    for (const rawClaim of splitIntoSentences(hasLetteredLines ? line.replace(LINE_LETTER_PATTERN, "$1") : line)) {
       const sourceRanks = extractSourceRanks(rawClaim);
 
       for (const coordinatedClaim of splitCoordinatedClaim(rawClaim)) {
