@@ -147,7 +147,7 @@ export const SOURCE_AFTER_PUNCTUATION_PATTERN = new RegExp(
 export const DOTTED_ABBREVIATION_PATTERN =
   /\b(?:(?:[A-Za-z]\.){2,}|(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St)\.|No\.(?=\s*(?:[A-Za-z]+[-/]?)?\d))/g;
 export const PROTECTED_PERIOD = "";
-// Followed by the rest of their sentence, whatever it starts with.
+// Followed by the rest of their sentence, almost whatever it starts with (isNoTitle).
 export const NEVER_LAST_ABBREVIATION_PATTERN =
   /^(?:Mr|Mrs|Ms|Messrs|Dr|Prof|Rev|Hon|Gen|Col|Maj|Capt|Lt|Sgt|Sen|Rep|Gov|St|Mt|Figs?|Eqs?|Sec|vs|Vs|VS|[Cc]f|[Vv]iz|[Ee]\.g|[Ii]\.e)$/;
 // "approx. EUR 500", "excl. VAT", "5 p.m. CET", "Art. IV", "Co. Ltd.", without the first period.
@@ -161,17 +161,25 @@ export const MORE_ABBREVIATIONS =
 // next sentence: "... Acme Inc.\n(b) The seller ...", "etc. 10 days later ...".
 export const TAKES_NUMBER_PATTERN =
   /^(?:alg|appx?|approx|arts?|avg|ca|cf|ch|chap|cl|cor|def|eds?|eg|eqs?|est|excl|exp|figs?|ie|incl|lem|max|min|paras?|pp|prop|refs?|resp|rev|sect?|secs|tab|thm|viz|vols?|vs|a\.k\.a|e\.g|i\.e|v\.s|w\.r\.t)$/i;
-// But these end one: "for 30 min.", "30 days max.", "with the SEC.", "in San Diego, CA.", "opens the app."
+// But these end one: "for 30 min.", "30 calendar days max.", "with the SEC.", "in San Diego, CA.", "opens the app."
 export const TAKES_NO_NUMBER_PATTERN =
-  /(?:\d\S*(?:\s+\p{L}{3,}s)?\s*(?:max|min|sec)|(?<!\p{LC})(?:ART|CA|CF|ED|EST|SEC|app))$/u;
+  /(?:\d\S*(?:\s+(?:\p{L}+\s+)?\p{L}{3,}s)?\s*(?:max|min|sec)|(?<!\p{LC})(?:ART|CA|CF|ED|EST|SEC|app))$/u;
 export const DATE_ABBREVIATION_PATTERN =
   /^(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)$/i;
-// "(b)", "b)", "b.)", "(bb)", "(ii)", "(1.2)", "(1b)", "（二）", and the letters a PDF gives for bullets
+// "(b)", "b)", "b.)", "(bb)", "(ii)", "（二）", and the letters a PDF gives for bullets
 export const CLAUSE_MARK_PATTERN =
-  /^(?:(?:[(（](?:\d{1,2}(?:\.\d{1,2})*[a-z]?|[一二三四五六七八九十]{1,3}|(\p{LC})\1?|[ivx]+)|(\p{LC})\2?|[ivx]+)\.?[)）]|[lnoqü]$)/iu;
-// "2.", "2)", "4.2", "4.2.", "二、", "第二条", "乙方为 ...", "卖方："
+  /^(?:(?:[(（](?:[一二三四五六七八九十]{1,3}|(\p{LC})\1?|[ivxIVX]+)|(\p{LC})\2?|[ivxIVX]+)\.?[)）]|[lnoqü]$)/u;
+// "(2) The seller", "[2]The", "(R2) The", "(1b) the seller", "(2) seller: ...", but not "Acme Inc. (1) and
+// Beta Ltd. (2) agree", "Smith et al. [2] showed" or "The tenant M. (45) paid"
+export const NUMBERED_CLAUSE_PATTERN =
+  /^(?:\[\d+\]|[(（]\p{LC}{0,3}-?\d{1,3}(?:\.\d{1,2})*\p{LC}?\.?[)）])\s*(?:["'“‘„«]?[\p{Lu}\p{Script=Han}\d]|(?:an?|the)$|\S+[:：]$)/u;
+// "(1) tenants pay for paint, etc. (2) landlords pay ..."
+export const NUMBERED_ITEM_PATTERN = /^[(（]\d{1,2}(?:\.\d{1,2})*\p{LC}?[)）]\s*(?!and\b)\p{Ll}/u;
+// Before the last of "Acme Inc. (1) and Beta Ltd. (2) agree".
+export const NUMBERED_NAMES_PATTERN = /[)）] and [^()（）]*$/;
+// "2.", "2)", "4.2", "4.2.", "二、", "第二条", "乙方为 ...", "采购商：", but not "应：" or "地址："
 export const NUMBER_MARK_PATTERN =
-  /^(?:[甲乙丙丁]方|\p{Script=Han}{1,8}[：:]|\d{1,2}(?:(?:\.\d{1,2})*[.)）、](?!\d)|(?:\.\d{1,2})+$)|[一二三四五六七八九十]{1,3}、|第[一二三四五六七八九十百\d]{1,4}[条款])/u;
+  /^(?:[甲乙丙丁]方|\p{Script=Han}{0,7}(?:[方人商者行]|公司|单位|机构)为?[：:]|\d{1,2}(?:(?:\.\d{1,2})*[.)）、](?!\d)|(?:\.\d{1,2})+$)|[一二三四五六七八九十]{1,3}、|第[一二三四五六七八九十百\d]{1,4}[条款])/u;
 // At the start of a line only: "b.", "ii.", "违约金为 ..."
 export const LINE_MARK_PATTERN = /^(?:(?:\p{Ll}|[ivx]+)\.$|\p{Script=Han})/u;
 export const CLAIM_PREDICATE_PATTERN =

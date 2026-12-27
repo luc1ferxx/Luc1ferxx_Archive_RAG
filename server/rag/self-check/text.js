@@ -15,6 +15,9 @@ import {
   NEGATIVE_POLARITY_PATTERN,
   NEVER_LAST_ABBREVIATION_PATTERN,
   NO_NEGATION_PATTERN,
+  NUMBERED_CLAUSE_PATTERN,
+  NUMBERED_ITEM_PATTERN,
+  NUMBERED_NAMES_PATTERN,
   NUMBER_MARK_PATTERN,
   NUMBER_PATTERN,
   NUMERIC_CONSTRAINT_PATTERNS,
@@ -295,7 +298,7 @@ const normalizeChineseNumberWords = (value = "") =>
 
 const KNOWN_ABBREVIATIONS = new Set([...ABBREVIATIONS, ...MORE_ABBREVIATIONS]);
 // \p{LC}: letters that have a case. The name in "合同由J. Smith签署" starts after 由.
-const WORD_WITH_PERIOD_PATTERN = /(?<![\p{LC}\p{N}.])(\p{LC}+(?:\.\p{LC}+)*)\.(?=(\s+)(\S+)(?:\s+(\S))?)/gu;
+const WORD_WITH_PERIOD_PATTERN = /(?<![\p{LC}\p{N}.])(\p{LC}+(?:\.\p{LC}+)*)\.(?=(\s+)(\S+)(\s+\S+)?)/gu;
 const GOES_ON_PATTERN = /^(?:[\p{Ll}\p{Script=Han}(（]|\[\d|[-–+±~<>≤≥]?[\d\p{Sc}])/u;
 const NUMBER_START_PATTERN = /^[-–+±~<>≤≥]?[\d\p{Sc}]/u;
 // Also where a comparison answer quotes one: "contract-a states A. Payment is due".
@@ -334,20 +337,39 @@ const opensSentence = ({ before, gap, next, word }) =>
   /^["'“‘(（*_]*[\p{L}\p{N}\p{Sc}]/u.test(next) &&
   SENTENCE_START_PATTERN.test(before);
 
-const startsWithMark = ({ gap, next }) =>
-  CLAUSE_MARK_PATTERN.test(next) || (gap.includes("\n") && LINE_MARK_PATTERN.test(next));
+// Not "Smith et al. (2) showed", "The tenant M. (45) paid" or "Acme Inc. (1) and Beta Ltd. (2) agree".
+const startsWithItem = ({ after, before, next, word }) =>
+  NUMBERED_ITEM_PATTERN.test(next + after) &&
+  word !== "al" &&
+  !(/^\p{Lu}$/u.test(word) && /^.\d\d/.test(next)) &&
+  !NUMBERED_NAMES_PATTERN.test(before);
+
+const startsWithMark = (period) => {
+  const { after, gap, next } = period;
+
+  return (
+    CLAUSE_MARK_PATTERN.test(next) ||
+    // At the end of a line it belongs to that line: "... by Smith et al. (12)\n4.2 The seller"
+    (!after.includes("\n") && (NUMBERED_CLAUSE_PATTERN.test(next + after) || startsWithItem(period))) ||
+    // "... by Acme Inc. (The seller pays the rent.)", not "Acme Inc. (The Company) signed"
+    (/^[(（]\p{Lu}[^)）]*$/u.test(next + after) && STARTS_SENTENCE_PATTERN.test(next.slice(1))) ||
+    (gap.includes("\n") && LINE_MARK_PATTERN.test(next))
+  );
+};
 
 // "J." of "J. Smith", "E." of "E. coli" and "U.S." of "U.S. Army", but not the
 // last letter of "Schedule A. Payment is due" or "groups A and B. Patients were".
-const isInitial = ({ before, gap, next, word }) => {
+const isInitial = (period) => {
+  const { after, before, gap, next, word } = period;
   const isAcronym = word.length > 1;
 
   if (!/^\p{Lu}(?:\.\p{Lu})*$/u.test(word) || (isAcronym && gap.includes("\n"))) {
     return false;
   }
 
-  if (/^\p{Ll}/u.test(next)) {
-    return !startsWithMark({ gap, next });
+  // "E. coli"; "(Berlin)" and "(New York)" behind "The tenant M.", not "(Payment is due.)"
+  if (/^(?:\p{Ll}|[(（](?!\p{Lu}\p{Ll}+\s[^)）]*$))/u.test(next + after)) {
+    return !startsWithMark(period);
   }
 
   const isNoun = isAcronym
@@ -361,9 +383,7 @@ const isInitial = ({ before, gap, next, word }) => {
   }
 
   return (
-    // "Smith", or "(Berlin)" behind "The tenant M."
-    (/^\p{Lu}[\p{LC}'’-]/u.test(next) ||
-      (/^[(（](?!\p{Lu}\p{Ll}+$)/u.test(next) && !startsWithMark({ gap, next }))) &&
+    /^\p{Lu}[\p{LC}'’-]/u.test(next) &&
     !STARTS_SENTENCE_PATTERN.test(next) &&
     BEFORE_NAME_PATTERN.test(before) &&
     (isAcronym ? !isNoun || FOLLOWS_COUNTRY_PATTERN.test(next) : !isNoun && !STARTS_CLAUSE_PATTERN.test(next))
@@ -376,23 +396,26 @@ const goesOn = ({ next, word }) =>
 
 // "... Acme Inc.\n(b) The seller ...", "... at 8 a.m.\n2. The seller ...", "etc. 10 days later ...",
 // but "Jan. 5.", "5 p.m. 31 December" and "the U.S. 2018 elections" on one line.
-const startsNextClause = ({ after, before, gap, next, word }) => {
+const startsNextClause = (period) => {
+  const { after, before, gap, next, word } = period;
   const isNewLine = gap.includes("\n");
   const isDate = DATE_ABBREVIATION_PATTERN.test(word) && !/^\d+\.\d/.test(next);
 
   if (TAKES_NUMBER_PATTERN.test(word) && !TAKES_NO_NUMBER_PATTERN.test(before + word)) {
-    return false;
+    // "500 euros VAT incl. (b) The seller ...", "30 calendar days max. 4.2 The seller ...", not "incl. 8.1 % VAT"
+    return (
+      /^(?:approx|excl|incl|max|min)$/i.test(word) &&
+      (startsWithMark(period) || (NUMBER_MARK_PATTERN.test(next) && /^[\d.)）、]+\s*\p{Lu}\p{Ll}/u.test(next + after)))
+    );
   }
 
-  // "Smith et al. 2013", "Smith et al. (12) showed", but not "... by Smith et al. (2) The tenant pays"
-  if (word === "al" && (/^(?:19|20)\d\d(?!\d)/.test(next) || (/^[(（]?\d/.test(next) && /^\p{Ll}/u.test(after)))) {
+  // "Smith et al. 2013"
+  if (word === "al" && /^(?:19|20)\d\d(?!\d)/.test(next)) {
     return false;
   }
 
   return (
-    startsWithMark({ gap, next }) ||
-    // "Acme Inc. [2] The seller ...", not "Smith et al. [2] showed"
-    (/^\[\d+\]$/.test(next) && /^[\p{Lu}\p{Script=Han}]/u.test(after)) ||
+    startsWithMark(period) ||
     ((isNewLine || !isDate) && NUMBER_MARK_PATTERN.test(next)) ||
     (!isDate && (isNewLine || !/^(?:\p{Lu}(?:\.\p{Lu})+|[ap]\.m)$/u.test(word)) && NUMBER_START_PATTERN.test(next))
   );
@@ -404,14 +427,14 @@ const isNoTitle = ({ before, next, word }) =>
   (/^(?:Dr|St)$/.test(word) && STREET_PATTERN.test(before));
 
 const isInsideSentence = (period) => {
-  const { next, word } = period;
+  const { before, next, word } = period;
 
   return (
     (((NEVER_LAST_ABBREVIATION_PATTERN.test(word) && !isNoTitle(period)) || goesOn(period)) &&
       !startsNextClause(period)) ||
     (/^nos?$/i.test(word) && /^(?:(?:[A-Za-z]+[-/]?)?\d|of$)/.test(next)) ||
     // "p. 5", not "for 24 h. 10 ml of ..."
-    (/^(?![ghlm]$)\p{Ll}$/u.test(word) && /^\d/.test(next)) ||
+    (/^\p{Ll}$/u.test(word) && /^\d/.test(next) && !/\d\s*[dghlmst]$/.test(before + word)) ||
     ABBREVIATION_BEFORE_CAPITALS_PATTERN.test(`${word} ${next}`) ||
     opensSentence(period) ||
     isInitial(period)
@@ -421,7 +444,8 @@ const isInsideSentence = (period) => {
 // Around every cut into sentences, of a claim and of the evidence alike: a cut
 // inside "Acme Inc. signed" or "No E. coli was found" leaves two halves that
 // are checked without each other, and one of them can be dropped. Only where
-// the sentence surely goes on: "Acme Inc. The fee ..." can be two.
+// the sentence surely goes on: "Acme Inc. The fee ..." can be two. A single
+// capital is the other way round: a name unless something speaks against it.
 export const protectAbbreviations = (value = "") => {
   let marked = -1;
 

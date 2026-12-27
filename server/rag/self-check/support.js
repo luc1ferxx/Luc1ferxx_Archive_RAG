@@ -95,11 +95,10 @@ const normalizeExactEvidenceMatchText = (value = "") =>
     .replace(/[.!?。！？]+$/u, "")
     .toLocaleLowerCase();
 
-// "E. coli", "J. K. Smith".
-const NAME_PATTERN = /(?<![\p{LC}\p{N}.])(?!(?:U\.[KNS]|E\.U|D\.C)\.)((?:\p{Lu}\.\s*)+)(\p{LC}[\p{LC}\p{N}-]*)/gu;
-// "has", "pays", "signed", not "elegans" or "aureus".
-const VERB_PATTERN = new RegExp(`${CLAIM_PREDICATE_PATTERN.source}|(?:ed|(?<![ae]n|[aeiou])s)$`, "i");
-const getInitials = (names) => names.match(/(?<!\p{LC})\p{Lu}/gu);
+// "E. coli", "J. K. Smith", "J. van den Berg".
+const NAME_PATTERN =
+  /(?<![\p{LC}\p{N}.])(?!(?:U\.[KNS]|E\.U|D\.C)\.)((?:\p{Lu}\.\s*)+)((?:(?:van|von|de[nr]?|d[aiu]|l[ae]|te[nr])\s+)*\p{LC}[\p{LC}\p{N}-]*)/gu;
+const getInitials = (names) => names.match(/(?<!\p{LC})\p{Lu}/gu) ?? [];
 const isPartOf = (part, whole) => {
   let from = 0;
 
@@ -108,29 +107,31 @@ const isPartOf = (part, whole) => {
 
 const findNamesWithInitials = (claimText) =>
   [...normalizeSemanticText(claimText).matchAll(NAME_PATTERN)]
-    // Not "B. The fee ...", "B. Payment is due", "Acme S.A. is" or "The tenant M. pays".
-    .filter(
-      ([, initials, word]) =>
-        !STARTS_SENTENCE_PATTERN.test(word) &&
-        !STARTS_CLAUSE_PATTERN.test(word) &&
-        (/^\p{Lu}/u.test(word) || (/^\p{Lu}\.\s*$/u.test(initials) && !VERB_PATTERN.test(word)))
-    )
-    .map(([name, initials, word]) => ({
-      name,
-      initials: getInitials(initials),
-      isSpecies: /^\p{Ll}/u.test(word),
-      pattern: new RegExp(
-        `(?<![\\p{LC}\\p{N}])((?:\\p{Lu}\\p{LC}*(?:\\.\\s*|[\\s-]+)){1,4})(?:${word}|${word.toUpperCase()})(?!\\p{LC})`,
-        "gu"
-      ),
-    }));
+    // Not "B. The fee ..." or "B. Payment is due".
+    .filter(([, , word]) => !STARTS_SENTENCE_PATTERN.test(word) && !STARTS_CLAUSE_PATTERN.test(word))
+    .map(([name, initials, word]) => {
+      const isSpecies = !/\p{Lu}/u.test(word);
+
+      return {
+        name,
+        initials: getInitials(initials),
+        isSpecies,
+        pattern: new RegExp(
+          `(?<![\\p{LC}\\p{N}])((?:\\p{Lu}\\p{LC}*(?:\\.\\s*|[\\s-]+)){${isSpecies ? 0 : 1},4})(?:${word}|${word.toUpperCase()})(?!\\p{LC})`,
+          "gu"
+        ),
+      };
+    });
 
 // The words are compared without single letters, so this looks at the initials
 // that a sentence gives the same name: "C. coli" is not "E. coli", and "J. Smith"
 // can be "John K. Smith" or "Mr. Smith", but not "K. Smith". Undefined where the
-// text does not say: "Mr. Smith", or no Smith at all.
+// text does not say: "Mr. Smith", or no Smith at all. "The tenant M. paid" is no
+// such name where the text also has the word without one: "also paid", "If paid".
 const hasOtherInitials = ({ initials, isSpecies, pattern }, text) => {
-  const names = [...text.matchAll(pattern)].map(([, found]) => found);
+  const names = [...text.matchAll(pattern)].map(([, found]) =>
+    isSpecies && STARTS_SENTENCE_PATTERN.test(found.trim()) ? "" : found
+  );
 
   if (names.map(getInitials).some((other) => isPartOf(initials, other) || isPartOf(other, initials))) {
     return false;
@@ -138,9 +139,7 @@ const hasOtherInitials = ({ initials, isSpecies, pattern }, text) => {
 
   // "Buyer Smith" does not say what the first name is; "Clostridium coli" does.
   return (
-    names.some((found) =>
-      isSpecies ? !STARTS_SENTENCE_PATTERN.test(found.trim()) : /(?<!\p{LC})\p{Lu}(?!\p{LC})/u.test(found)
-    ) || undefined
+    names.some((found) => isSpecies || /(?<!\p{LC})\p{Lu}(?!\p{LC})/u.test(found)) || undefined
   );
 };
 
