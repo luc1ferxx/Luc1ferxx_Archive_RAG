@@ -163,16 +163,16 @@ export const TAKES_NUMBER_PATTERN =
   /^(?:alg|appx?|approx|arts?|avg|ca|cf|ch|chap|cl|cor|def|eds?|eg|eqs?|est|excl|exp|figs?|ie|incl|lem|max|min|paras?|pp|prop|refs?|resp|rev|sect?|secs|tab|thm|viz|vols?|vs|a\.k\.a|e\.g|i\.e|v\.s|w\.r\.t)$/i;
 // But these end one: "for 30 min.", "30 calendar days max.", "with the SEC.", "in San Diego, CA.", "opens the app."
 export const TAKES_NO_NUMBER_PATTERN =
-  /(?:\d\S*(?:\s+(?:\p{L}+\s+)?\p{L}{3,}s)?\s*(?:max|min|sec)|(?<!\p{LC})(?:ART|CA|CF|ED|EST|SEC|app))$/u;
+  /(?:\d\S*(?:\s+(?:\p{L}+\s+)?\p{L}{3,}s)?\s*(?:max|min|sec)|(?<!\p{LC})(?:ART|CA|CF|ED|EST|SEC|app|state[\s-]of[\s-]the[\s-]art|(?:contemporary|fine|modern)\s+art|(?:browser|new)\s+tab))$/u;
 export const DATE_ABBREVIATION_PATTERN =
   /^(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)$/i;
-// "(b)", "b)", "b.)", "(bb)", "(ii)", "（二）", and the letters a PDF gives for bullets
+// "(b)", "b)", "b.)", "(bb)", "(ii)", "(2)(b)", "（二）", and the letters a PDF gives for bullets
 export const CLAUSE_MARK_PATTERN =
-  /^(?:(?:[(（](?:[一二三四五六七八九十]{1,3}|(\p{LC})\1?|[ivxIVX]+)|(\p{LC})\2?|[ivxIVX]+)\.?[)）]|[lnoqü]$)/u;
+  /^(?:(?:(?:[(（]\d{1,2}(?:\.\d{1,2})*[)）])?[(（](?:[一二三四五六七八九十]{1,3}|(\p{LC})\1?|[ivxIVX]+)|(\p{LC})\2?|[ivxIVX]+)\.?[)）]|[(（]N[Oo]\.\s?\d{1,2}[)）]|[lnoqü](?!\S))/u;
 // "(2) The seller", "[2]The", "(R2) The", "(1b) the seller", "(2) seller: ...", but not "Acme Inc. (1) and
 // Beta Ltd. (2) agree", "Smith et al. [2] showed" or "The tenant M. (45) paid"
 export const NUMBERED_CLAUSE_PATTERN =
-  /^(?:\[\d+\]|[(（]\p{LC}{0,3}-?\d{1,3}(?:\.\d{1,2})*\p{LC}?\.?[)）])\s*(?:["'“‘„«]?[\p{Lu}\p{Script=Han}\d]|(?:an?|the)$|\S+[:：]$)/u;
+  /^(?:(?:\[(?:\d[\d,;\s–-]*|\p{L}[^\]\s]{0,12}\d\p{L}?)\](?:[,，]?\s(?=\[))?){1,4}|[(（]\p{LC}{0,3}-?\d{1,3}(?:\.\d{1,2})*\p{LC}?\.?[)）])\s*(?:["'“‘„«「『《【*_\p{Lu}\p{Lo}\d\p{Sc}]|(?:an?|the)$|\S+[:：]$)/u;
 // "(1) tenants pay for paint, etc. (2) landlords pay ..."
 export const NUMBERED_ITEM_PATTERN = /^[(（]\d{1,2}(?:\.\d{1,2})*\p{LC}?[)）]\s*(?!and\b)\p{Ll}/u;
 // Before the last of "Acme Inc. (1) and Beta Ltd. (2) agree".
@@ -262,7 +262,7 @@ export const NEGATIVE_POLARITY_PATTERN =
   /(?:\b(?:no\s+longer|no|not|never|without|absent|missing|lacks?|cannot|can't|mustn't|needn't|shouldn't|isn't|aren't|wasn't|weren't|doesn't|don't|didn't|hasn't|haven't|hadn't)\b|不|未|无|禁止|不得|不能|不可|没有|缺少)/i;
 // The "No." of "clause No. 5" denies nothing, nor does "Without prejudice to Art. 5, ...".
 export const NO_NEGATION_PATTERN =
-  /(?<=[^\s.!?:;。！？：；]\s*)\bno\.(?=\s*(?:(?:[a-z]+[-/]?)?\d|of\b))|^\W*without\s+(?:prejudice\s+to|limiting)\b/gi;
+  /\bno\.(?=\d)|(?<![?:？：]\s*)\bno\.(?=\s*(?:(?:[a-z]+[-/]?)?\d|of\b))|^\W*without\s+(?:prejudice\s+to|limiting)\b/gi;
 export const MODALITY_CLAUSE_SPLIT_PATTERN = new RegExp(
   `(?<=[.!?])\\s+|\\n+|[;；]+\\s*|(?:[,，]\\s*)?\\b(?:but|however|whereas|while|whilst|yet)\\b\\s*|(?:[,，]\\s*)?(?:而|但是?|然而|相比之下|相较之下)\\s*|${CJK_SENTENCE_SPLIT_SOURCE}`,
   "gi"

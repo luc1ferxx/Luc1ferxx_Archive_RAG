@@ -513,9 +513,10 @@ const computeNumericOccurrenceFacts = (value, ignoredTerms) => {
       distanceBetween(term, occurrences[occurrenceIndex])
     );
     const minimumDistance = Math.min(...distances);
-    const nearestIndexes = distances.flatMap((distance, index) =>
-      distance === minimumDistance ? [assignableOccurrenceIndexes[index]] : []
-    );
+    const nearestIndexes = distances
+      .flatMap((distance, index) => (distance === minimumDistance ? [assignableOccurrenceIndexes[index]] : []))
+      // "74.40% (Fig. 9)", "Art. 5, para. 2": as near to both, but the period belongs to the second.
+      .slice(text[term.end] === "." ? -1 : 0);
 
     if (nearestIndexes.length > 1) {
       ambiguous = true;

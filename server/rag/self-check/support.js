@@ -97,7 +97,7 @@ const normalizeExactEvidenceMatchText = (value = "") =>
 
 // "E. coli", "J. K. Smith", "J. van den Berg".
 const NAME_PATTERN =
-  /(?<![\p{LC}\p{N}.])(?!(?:U\.[KNS]|E\.U|D\.C)\.)((?:\p{Lu}\.\s*)+)((?:(?:van|von|de[nr]?|d[aiu]|l[ae]|te[nr])\s+)*\p{LC}[\p{LC}\p{N}-]*)/gu;
+  /(?<![\p{LC}\p{N}.])(?!(?:U\.[KNS]|E\.U|D\.C)\.|[AP]\.M(?!\p{L}))((?:\p{Lu}\.(?:-|\s*))+)((?:(?:van|von|de[nr]?|d[aiu]|l[ae]|te[nr])\s+){0,3}\p{LC}[\p{LC}\p{N}-]{0,60})/gu;
 const getInitials = (names) => names.match(/(?<!\p{LC})\p{Lu}/gu) ?? [];
 const isPartOf = (part, whole) => {
   let from = 0;
@@ -107,17 +107,24 @@ const isPartOf = (part, whole) => {
 
 const findNamesWithInitials = (claimText) =>
   [...normalizeSemanticText(claimText).matchAll(NAME_PATTERN)]
-    // Not "B. The fee ..." or "B. Payment is due".
-    .filter(([, , word]) => !STARTS_SENTENCE_PATTERN.test(word) && !STARTS_CLAUSE_PATTERN.test(word))
+    // Not "B. The fee ..." or "B. Payment is due", nor "Acme S.A. is": "SA" is compared as a word.
+    .filter(
+      ([, initials, word]) =>
+        !STARTS_SENTENCE_PATTERN.test(word) &&
+        !STARTS_CLAUSE_PATTERN.test(word) &&
+        (/\p{Lu}/u.test(word) || !/\.\p{Lu}/u.test(initials) || extractFactTerms(initials).length === 0)
+    )
     .map(([name, initials, word]) => {
       const isSpecies = !/\p{Lu}/u.test(word);
 
       return {
         name,
         initials: getInitials(initials),
+        letters: initials.trim(),
         isSpecies,
+        isLatin: /\p{Ll}{3}(?:a|ae|i|is|um|us|ans|ens)$/u.test(word),
         pattern: new RegExp(
-          `(?<![\\p{LC}\\p{N}])((?:\\p{Lu}\\p{LC}*(?:\\.\\s*|[\\s-]+)){${isSpecies ? 0 : 1},4})(?:${word}|${word.toUpperCase()})(?!\\p{LC})`,
+          `(?<![\\p{LC}\\p{N}])((?:\\p{Lu}\\p{LC}*(?:\\.(?:,?\\s+(?:and|or|&)${isSpecies ? "(?:\\s+the\\s+\\p{Ll}+)?" : ""}(?=\\s*\\p{Lu}\\.))?[\\s-]*|[\\s-]+)){${isSpecies ? 0 : 1},4})(?:${word}|${word.toUpperCase()}|${word[0] + word.slice(1).toLowerCase()})(?!\\p{LC})`,
           "gu"
         ),
       };
@@ -128,10 +135,11 @@ const findNamesWithInitials = (claimText) =>
 // can be "John K. Smith" or "Mr. Smith", but not "K. Smith". Undefined where the
 // text does not say: "Mr. Smith", or no Smith at all. "The tenant M. paid" is no
 // such name where the text also has the word without one: "also paid", "If paid".
-const hasOtherInitials = ({ initials, isSpecies, pattern }, text) => {
-  const names = [...text.matchAll(pattern)].map(([, found]) =>
-    isSpecies && STARTS_SENTENCE_PATTERN.test(found.trim()) ? "" : found
-  );
+const hasOtherInitials = ({ initials, isLatin, isSpecies, letters, pattern }, text) => {
+  const names = [...text.matchAll(pattern)]
+    .map(([, found]) => (isSpecies && STARTS_SENTENCE_PATTERN.test(found.trim()) ? "" : found))
+    // "Karl M. paid": "Karl M. and Anna paid" gives him no other initials, "Karl M. moved out, K. paid" does.
+    .filter((found) => !isSpecies || isLatin || !text.includes(letters) || !/\p{Lu}\p{LC}/u.test(found));
 
   if (names.map(getInitials).some((other) => isPartOf(initials, other) || isPartOf(other, initials))) {
     return false;
@@ -141,6 +149,20 @@ const hasOtherInitials = ({ initials, isSpecies, pattern }, text) => {
   return (
     names.some((found) => isSpecies || /(?<!\p{LC})\p{Lu}(?!\p{LC})/u.test(found)) || undefined
   );
+};
+
+// "8 p.m." is not "8 a.m."; a source that gives the hour without either is no contradiction.
+const getTimes = (text) => [
+  ...normalizeSemanticText(text).toLowerCase().replace(/[:.]00(?=\s*[ap]\.?\s?m)/g, "").matchAll(/(?<![\d:.])(\d[\d:.]*)\s*([ap])\.?\s?m(?![\p{L}\p{N}])/gu),
+];
+const hasOtherDayHalf = (claimTimes, text) => {
+  const times = claimTimes.length > 0 ? getTimes(text) : [];
+
+  return claimTimes.some(([, hour, half]) => {
+    const halves = times.filter(([, other]) => other === hour).map(([, , found]) => found);
+
+    return halves.length > 0 && !halves.includes(half);
+  });
 };
 
 const normalizeRelationOperators = (value = "") =>
@@ -654,6 +676,7 @@ export const evaluateClaimAgainstCitations = ({
     )
   );
   const claimHasNegativePolarity = hasNegativePolarity(factualInputClaim);
+  const claimTimes = getTimes(factualInputClaim);
   const claimNames = findNamesWithInitials(factualInputClaim);
   const allCitedText =
     claimNames.length > 0
@@ -761,6 +784,7 @@ export const evaluateClaimAgainstCitations = ({
         exactEvidenceMatch ||
         (missingAnchors.length === 0 &&
           otherNames.length === 0 &&
+          !hasOtherDayHalf(claimTimes, segment) &&
           missingModalityAnchors.length === 0 &&
           missingMetadataFactAnchors.length === 0 &&
           missingBindingTerms.length === 0 &&

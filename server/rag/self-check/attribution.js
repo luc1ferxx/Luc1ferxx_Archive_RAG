@@ -29,6 +29,8 @@ import {
   protectAbbreviations,
   protectDottedAbbreviations,
   restoreProtectedPeriods,
+  STARTS_SENTENCE_PATTERN,
+  TITLE_GOES_ON_PATTERN,
   uniqueValues,
 } from "./text.js";
 
@@ -347,11 +349,15 @@ const cutAtPeriods = (text) =>
     .map((sentence) => restoreProtectedPeriods(sentence).trim())
     .filter(Boolean);
 
-// "by J. Smith in 2020" is cut into "by J." and "J. Smith in 2020": whose
-// initial it is stays readable (hasOtherInitials).
+// "by J. K. Smith in 2020" is cut into "by J. K." and "J. K. Smith in 2020":
+// whose initials they are stays readable (hasOtherInitials).
 const cutAtInitials = (text) =>
   cutAtPeriods(
-    text.replace(/(?<![\p{LC}\p{N}.])((?:\p{Lu}\.)*\p{Lu})\.\s+(?=["'“‘]?\p{LC})/gu, `$1. $1${PROTECTED_PERIOD} `)
+    text.replace(/(?<![\p{LC}\p{N}.])((?:\p{Lu}\.[\s-]*){0,5}\p{Lu})\.\s+(?=["'“‘]?\p{LC})/gu, (_match, letters) => {
+      const initials = letters.replaceAll(".", PROTECTED_PERIOD);
+
+      return `${initials}. ${initials}${PROTECTED_PERIOD} `;
+    })
   );
 
 // A part of a sentence does not stand alone behind a "no": "No E." and "coli
@@ -371,6 +377,25 @@ const listLeads = (sentence) =>
     .slice(0, MAX_ABBREVIATION_CUTS)
     .map(({ index }) => sentence.slice(0, index));
 
+// "... is Acme Inc. (USA) The seller ...", "... to Acme Inc. (the “Landlord”) b) The deposit ...": brackets end a
+// sentence without a period, but not in "From Acme Inc. (Seller) To Beta Ltd." or "Acme Inc. (USA) (i) shall pay".
+const BRACKETS_AND_NEXT_PATTERN =
+  /(\.\s+(?![(（](?:19|20)\d\d\p{Ll}?[)）])[[(（](?:[^()（）[\]]|[(（][^()（）]*[)）])*[\])）](?:\s*[[(（][^()（）[\]]{3,}[\])）]){0,3})([^\S\n]*)(?=(\S+\s+\S+))/gu;
+const STARTS_BEHIND_BRACKETS_PATTERN =
+  /^(?:[(（]?(?![ai1][)）]\s\p{Ll})(?:\p{Ll}{1,2}|[ivx]+|\d{1,2}(?:\.\d{1,2})*)[)）]|\d{1,2}(?:\.\d{1,2})+\.?\s+\p{Lu}|[甲乙丙丁]方|[-–•*]\s|THE\s)/u;
+const cutBehindBrackets = (text) =>
+  text.replace(BRACKETS_AND_NEXT_PATTERN, (match, end, gap, next) =>
+    (gap && STARTS_BEHIND_BRACKETS_PATTERN.test(next) && !/\d[)）\]]\s*[(（]\d/u.test(end + next)) ||
+    (STARTS_SENTENCE_PATTERN.test(next.match(/^\p{Lu}\p{Ll}*(?=[\s,，])/u)?.[0] ?? "") &&
+      !TITLE_GOES_ON_PATTERN.test(next))
+      ? `${end}\n`
+      : match
+  );
+
+// "4.2 The Seller pays 50 euros.", "(2) The Seller ...", "§ 4 ...": the number of a clause is no figure of it.
+const CLAUSE_NUMBER_PATTERN =
+  /^(?:[(（]\d{1,2}(?:\.\d{1,2})*[)）]|§+\s*\d+|\d{1,2}(?:[)）、]|(?:\.\d{1,2})+\.?(?=\s)))\s*(?=["'“‘]?(?:\p{Lu}|(?![万亿千百十倍个元])\p{Script=Han}))/u;
+
 // "Acme Inc. signed the contract." is read whole, and in the parts its periods
 // make, for a claim that restates one of them.
 const splitSupportSentences = (text = "") =>
@@ -378,13 +403,13 @@ const splitSupportSentences = (text = "") =>
     "splitSupportSentences",
     text,
     () =>
-      cutAtPeriods(protectAbbreviations(text)).flatMap((sentence) => {
+      cutAtPeriods(protectAbbreviations(cutBehindBrackets(text))).flatMap((sentence) => {
         const parts = cutAtInitials(sentence);
 
         return parts.length < 2
           ? sentence
           : uniqueValues([sentence, ...listLeads(sentence), ...parts.filter(createNegationFilter(parts))]);
-      }),
+      }).flatMap((sentence) => uniqueValues([sentence, sentence.replace(CLAUSE_NUMBER_PATTERN, "")])),
     copyArray
   );
 
