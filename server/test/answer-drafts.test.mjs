@@ -153,6 +153,22 @@ test("a Chinese draft ends with 。, as the finalizer writes it", async () => {
   assert.deepEqual(draftTexts(events), ["续约期为 12 个月。 [Source 1]"]);
 });
 
+test("every lettered or numbered line of an answer is drafted", async () => {
+  for (const [one, two] of [["A.", "B."], ["I.", "II."], ["1.", "2."]]) {
+    const { events } = await captureEvents(() =>
+      runWithAnswerDraftChannel(async () => {
+        const drafts = createAnswerDraftReleaser({ citations: [CITATION] });
+        stream(
+          drafts.completionOptions,
+          `${one} The agreement renews every 12 months. [Source 1]\n${two} The monthly fee is 12.5 thousand dollars. [Source 1]\n`
+        );
+      })
+    );
+
+    assert.equal(draftTexts(events).length, 2, one);
+  }
+});
+
 test("a sentence is sent before the rest of the answer has been generated", async () => {
   const seen = [];
 

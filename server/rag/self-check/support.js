@@ -39,6 +39,7 @@ import {
   normalizeNumericAnchor,
   normalizeSearchTextInContext,
   normalizeSemanticText,
+  STARTS_CLAUSE_PATTERN,
   STARTS_SENTENCE_PATTERN,
   stripNumericValueSurfaces,
   stripClaimLeadLabel,
@@ -105,6 +106,7 @@ const isPartOf = (part, whole) => {
 
 const findNamesWithInitials = (claimText) =>
   [...normalizeSemanticText(claimText).matchAll(NAME_PATTERN)]
+    .filter(([, , word]) => !STARTS_CLAUSE_PATTERN.test(word))
     .map(([name, initials, word]) => ({
       name,
       initials: getInitials(initials),
@@ -117,23 +119,21 @@ const findNamesWithInitials = (claimText) =>
 
 // The words are compared without single letters, so this looks at the initials
 // that a sentence gives the same name: "C. coli" is not "E. coli", and "J. Smith"
-// can be "John K. Smith" or "Mr. Smith", but not "K. Smith". Where the sentence
-// has "Mr. Smith", the rest of the sources is asked.
-const hasOtherInitials = ({ initials, isSpecies, pattern }, ...texts) => {
-  for (const text of texts) {
-    const names = [...text.matchAll(pattern)].map(([, found]) => found);
+// can be "John K. Smith" or "Mr. Smith", but not "K. Smith". Undefined where the
+// text does not say: "Mr. Smith", or no Smith at all.
+const hasOtherInitials = ({ initials, isSpecies, pattern }, text) => {
+  const names = [...text.matchAll(pattern)].map(([, found]) => found);
 
-    if (names.map(getInitials).some((other) => isPartOf(initials, other) || isPartOf(other, initials))) {
-      return false;
-    }
-
-    // "Buyer Smith" does not say what the first name is; "Clostridium coli" does.
-    if (names.some((found) => (isSpecies ? !STARTS_SENTENCE_PATTERN.test(found.trim()) : /(?<!\p{LC})\p{Lu}(?!\p{LC})/u.test(found)))) {
-      return true;
-    }
+  if (names.map(getInitials).some((other) => isPartOf(initials, other) || isPartOf(other, initials))) {
+    return false;
   }
 
-  return false;
+  // "Buyer Smith" does not say what the first name is; "Clostridium coli" does.
+  return (
+    names.some((found) =>
+      isSpecies ? !STARTS_SENTENCE_PATTERN.test(found.trim()) : /(?<!\p{LC})\p{Lu}(?!\p{LC})/u.test(found)
+    ) || undefined
+  );
 };
 
 const normalizeRelationOperators = (value = "") =>
@@ -741,7 +741,12 @@ export const evaluateClaimAgainstCitations = ({
       claimText: factualClaimText,
       supportText: segment,
     });
-    const otherNames = claimNames.filter((name) => hasOtherInitials(name, segment, allCitedText));
+    // Where the sentence has "Mr. Smith", the rest of the sources is asked, once for all sentences.
+    const otherNames = claimNames.filter(
+      (name) =>
+        hasOtherInitials(name, segment) ??
+        (name.isOtherElsewhere ??= hasOtherInitials(name, allCitedText) ?? false)
+    );
     const tokenOverlap = getTokenOverlap({ claimTerms, supportTerms });
 
     return {

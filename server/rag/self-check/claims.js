@@ -150,10 +150,12 @@ const inheritLineSourceRanks = (lineNodes = []) => {
   }
 };
 
-// "A. Delivery takes ...", "B. Payment is ...": letters that count the lines, no
+// "A. Delivery takes ...", "- B. Payment is ...": letters that count the lines, no
 // initials. "I." and "II." too.
-const LETTERED_LINES_PATTERNS = [[/^A\.\s/m, /^B\.\s/m], [/^I\.\s/m, /^II\.\s/m]];
-const LINE_LETTER_PATTERN = /^(?:[A-J]|[IVX]+)\.\s+(?!\p{Ll})/u;
+const LETTERED_LINES_PATTERNS = [["A", "B"], ["I", "II"]].map((marks) =>
+  marks.map((mark) => new RegExp(`^(?:[^\\S\\n]|[>#*_-])*${mark}\\.\\s`, "m"))
+);
+const LINE_LETTER_PATTERN = /^((?:\s|[>#*_-])*)(?:[A-J]|[IVX]+)\.\s+(?!\p{Ll})/u;
 
 export const splitAnswerStructure = (
   answerText = "",
@@ -215,7 +217,7 @@ export const splitAnswerStructure = (
 
     const lineNodes = [];
 
-    for (const rawClaim of splitIntoSentences(hasLetteredLines ? line.replace(LINE_LETTER_PATTERN, "") : line)) {
+    for (const rawClaim of splitIntoSentences(hasLetteredLines ? line.replace(LINE_LETTER_PATTERN, "$1") : line)) {
       const sourceRanks = extractSourceRanks(rawClaim);
 
       for (const coordinatedClaim of splitCoordinatedClaim(rawClaim)) {

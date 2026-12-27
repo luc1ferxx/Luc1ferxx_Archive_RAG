@@ -362,6 +362,15 @@ const createNegationFilter = (parts) => {
   return (text, start) => firstNo < 0 || start <= firstNo || hasNegativePolarity(text);
 };
 
+// "The fee is approx. 500 euros, i.e. 20 euros per hour.": complete without what
+// explains it.
+const EXPLANATION_PATTERN = /(?<!\p{LC})(?:i\.e|e\.g|incl|excl|vs)\.(?=\s)/giu;
+const MAX_ABBREVIATION_CUTS = 8;
+const listLeads = (sentence) =>
+  [...sentence.matchAll(EXPLANATION_PATTERN)]
+    .slice(0, MAX_ABBREVIATION_CUTS)
+    .map(({ index }) => sentence.slice(0, index));
+
 // "Acme Inc. signed the contract." is read whole, and in the parts its periods
 // make, for a claim that restates one of them.
 const splitSupportSentences = (text = "") =>
@@ -369,12 +378,12 @@ const splitSupportSentences = (text = "") =>
     "splitSupportSentences",
     text,
     () =>
-      cutAtInitials(protectAbbreviations(text)).flatMap((sentence) => {
+      cutAtPeriods(protectAbbreviations(text)).flatMap((sentence) => {
         const parts = cutAtInitials(sentence);
 
         return parts.length < 2
           ? sentence
-          : uniqueValues([sentence, ...parts.filter(createNegationFilter(parts))]);
+          : uniqueValues([sentence, ...listLeads(sentence), ...parts.filter(createNegationFilter(parts))]);
       }),
     copyArray
   );
@@ -443,7 +452,6 @@ export const buildCitationSupportSentences = (citations = []) =>
 // or at the end, "It is open from 8 a.m. to 6 p.m. It is closed on Sundays.".
 // The checks by words read the text cut at every period that can end a sentence
 // (above): they would take the words of two sentences for one.
-const MAX_ABBREVIATION_CUTS = 8;
 const splitCopySentences = (text) =>
   protectDottedAbbreviations(text)
     .split(SUPPORT_SENTENCE_SPLIT_PATTERN)

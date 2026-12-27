@@ -65,6 +65,8 @@ test("a sentence with an abbreviation is delivered whole, with and without a ver
     ["Rev. Smith signed the contract."],
     ["The U.S. Army pays the fee every month.", "Every month the U.S. Army pays the fee."],
     ["J.K. Rowling wrote the book in 1997.", "In 1997 J.K. Rowling wrote the book."],
+    ["The contract was signed by S.A. Miller.", "The contract was signed by S.A. Miller in 2019."],
+    ["A. $500 is the fee.", "$500 is the fee."],
     ["The notice period is approx. 30 days."],
     ["The fee is approx. EUR 500."],
     ["The fee is approx. $500."],
@@ -150,6 +152,9 @@ test("the initials of a name are compared, a letter that ends a sentence or coun
     ["The contract was signed by K. Smith.", ["The contract was signed by J. Smith."], false],
     ["The contract was signed by K. Jones.", ["The contract was signed by J. Smith. K. Jones is a witness."], false],
     ["The contract was signed by the buyer K. Smith.", ["The contract was signed by the buyer J. Smith."], false],
+    ["The contract was signed by the client K. Smith.", ["The contract was signed by the client J. Smith."], false],
+    ["The contract was signed by the buyer: K. Smith.", ["The contract was signed by the buyer: J. Smith."], false],
+    ["The contract was signed by the buyer - K. Smith.", ["The contract was signed by the buyer - J. Smith."], false],
     ["合同由K. Smith签署。", ["合同由J. Smith签署。"], false],
     ["J. Smith signed the contract.", ["K. SMITH signed the contract."], false],
     // There are two of that name: the sentence it is said of counts.
@@ -168,6 +173,8 @@ test("the initials of a name are compared, a letter that ends a sentence or coun
     ["The current is 5 A. Payment is due in 30 days.", ["Payment is due in 30 days. The current is 5 A."], true],
     ["The samples were heated to 90 °C. Cells were counted.", ["Cells were counted. The samples were heated to 90 °C."], true],
     ["A. The office opened in 2019.", ["The office opened in 2019."], true],
+    ["C. Delivery takes 5 days.", [terms], true],
+    ["A. €5 is the fee. [Source 1]\nB. €6 is the deposit.", ["€5 is the fee. €6 is the deposit."], true],
     ["A. Payment is due in 30 days. [Source 1]\nB. Delivery takes 5 days.", [terms], true],
     ["A. Delivery takes 5 days. [Source 1]\nB. Payment is due in 30 days.", [terms], true],
     ["I. Delivery takes 5 days. [Source 1]\nII. Payment is due in 30 days.", [terms], true],
@@ -186,6 +193,100 @@ test("a sentence can still end in an abbreviation", () => {
     ["The U.S. Army pays the fee. [Source 1]", "The U.S. Army pays the fee."],
   ]) {
     assert.equal(deliver(answer, ...sources), answer);
+  }
+});
+
+test("two sentences stay two when the first one ends in an abbreviation or a letter", () => {
+  const ends = [
+    "is owned by Acme Inc.", "is owned by Acme S.A.", "is owned by Company A.", "is sold in the U.S.", "is sold in Washington, D.C.",
+    "starts at 8 a.m.", "needs oil, fuel, etc.", "is kept in Building B.", "is listed in Schedule A.", "is kept at 5 Main St.",
+    "was sold in Jan.", "is 6 ft.", "was built by Smith et al.", "has the colour: B.", "is of type X.",
+  ];
+  const starts = ["The seller", "Customers", "Payment", "Beta Corp.", "J. Miller", "Dr. Miller"];
+  const marks = [["", " "], ["", "\n"], ["(a) ", " (b) "], ["(a) ", "\n(b) "], ["a) ", "\nb) "], ["1. ", "\n2. "], ["A. ", "\nB. "], ["（一）", "\n（二）"], ["- ", "\n- "]];
+  const wrong = [];
+
+  for (const end of ends) {
+    for (const start of starts) {
+      for (const [mark, gap] of marks) {
+        const first = `The machine ${end}`;
+        const second = `${start} was closed in winter.`;
+        const source = `${mark}${first}${gap}${second}`;
+
+        for (const [answer, holds] of [
+          [first, true],
+          [second, true],
+          ["The machine was closed in winter.", false],
+          [`${start} ${end}`, false],
+        ]) {
+          if ((deliver(`${answer} [Source 1]`, source) === `${answer} [Source 1]`) !== holds) wrong.push([holds, answer, source]);
+        }
+      }
+    }
+  }
+
+  assert.deepEqual(wrong, []);
+});
+
+test("where a sentence ends decides which half a claim is checked with", () => {
+  for (const [answer, source, holds] of [
+    // The mark or number of the next clause does not belong to the abbreviation before it ...
+    ["The seller is Beta Ltd.", "1) The buyer is Acme Inc.\n2) The seller is Beta Ltd.\n3) The carrier is Gamma Corp.", true],
+    ["The buyer is Beta Ltd.", "1) The buyer is Acme Inc.\n2) The seller is Beta Ltd.\n3) The carrier is Gamma Corp.", false],
+    ["The buyer is Beta Ltd.", "4.1 The buyer is Acme Inc.\n4.2 The seller is Beta Ltd.", false],
+    ["The buyer is Beta Ltd.", "(1.1) The buyer is Acme Inc.\n(1.2) The seller is Beta Ltd.", false],
+    ["The buyer is Beta Ltd.", "[1] The buyer is Acme Inc.\n[2] The seller is Beta Ltd.", false],
+    ["乙方为Beta Ltd.", "乙方为Acme Inc.\n甲方为Beta Ltd.", false],
+    ["乙方为Beta Ltd.", "一、乙方为Acme Inc. 二、甲方为Beta Ltd.", false],
+    ["乙方为Beta Ltd.", "第一条 乙方为Acme Inc. 第二条 甲方为Beta Ltd.", false],
+    ["The supplier is Acme Corp.", "The supplier is Acme Corp. $300 is due in May.", true],
+    ["$300 is due in May.", "No supplier is as large as Acme Corp. $300 is due in May.", true],
+    ["The fee covers parts, labour, etc.", "The fee covers parts, labour, etc. 10 days later the lease ends.", true],
+    ["20 minutes later the bus came.", "We were not in the sun. 20 minutes later the bus came.", true],
+    // ... but goes on behind one that takes a number, across a line break too.
+    ["Under para. (2) of the Act, the buyer is liable.", "Under para.\n(2) of the Act, the buyer is liable.", true],
+    ["In Exp. 1, the buyer pays the fee.", "In Exp. 1, the buyer pays the fee.", true],
+    ["In the test, the loss w.r.t. (2) is small.", "The loss w.r.t. (2) is small in the test.", true],
+    ["Jones et al. 2013 describe the method.", "Smith et al. 2013 describe the method. Jones et al. 2015 test it.", false],
+    ["The notice was sent on Jan. 5.", "The notice was sent on Jan. 5. The fee was paid on Jan. 7.", true],
+    ["The notice was sent on Jan. 7.", "The notice was sent on Jan. 5. The fee was paid on Jan. 7.", false],
+    ["On the island the shop sells U.S. 5-year notes.", "The shop sells U.S. 5-year notes on the island.", true],
+    // A letter that is a label or a grade ends its sentence, whatever noun comes next.
+    ["The machine is new.", "The machine is kept in Building A. Doors in this building are new.", false],
+    ["Nausea was reported in 5 patients.", "No fever was reported for Drug A. Nausea was reported in 5 patients.", true],
+    ["Repairs cost 5 euros.", "The house does not have energy class: B. Repairs cost 5 euros.", true],
+    ["Tests are run daily.", "The program is not written in C. Tests are run daily.", true],
+    ["Lamps are sold in May.", "The current is not above 5 A. Lamps are sold in May.", true],
+    ["The fee is 5 euros.", "The film is not about Malcolm X. The fee is 5 euros.", true],
+    ["Customers pay a fee.", "The film is not about Malcolm X. Customers pay a fee.", true],
+    ["The rent is due in May.", "The offices are not in Building A. Rent is due in May.", true],
+    // A street ends one, "Dr." before a name does not.
+    ["The fee is 5 euros.", "The office is not on Ocean Dr. The fee is 5 euros.", true],
+    ["Miller signed the contract.", "There is no proof that on 3 May Dr. Miller signed the contract.", false],
+    // "in the U.S." can end one, "The U.S." and "the U.S. Army" cannot.
+    ["Customers in Canada pay a fee.", "The app is not free in the U.S. Customers in Canada pay a fee.", true],
+    ["The U.S. pays a fee.", "The app is free in the U.S. Customers in Canada pay a fee.", false],
+    ["The U.S. Department of Energy pays the fee.", "In May the U.S. Department of Energy pays the fee.", true],
+    ["The U.N. Security Council pays the fee.", "The U.N. Security Council pays the fee in May.", true],
+    ["The Washington D.C. Council pays the fee.", "The Washington D.C. Council pays the fee in May.", true],
+    ["Operators pay a fee.", "The app is not sold by Acme S.A. Operators pay a fee.", true],
+    ["Applicants without a degree pay a fee.", "Smith does not hold a B.A. Applicants without a degree pay a fee.", true],
+    // Staff who work until 5 p.m. are not on "IT" time.
+    ["IT staff must leave.", "The office does not close at 5 p.m. IT staff must leave.", true],
+    ["The fee is approx. 500 euros.", "The fee is approx. 500 euros, i.e. 20 euros less than in 2019.", true],
+  ]) {
+    assert.equal(deliver(`${answer} [Source 1]`, source), holds ? `${answer} [Source 1]` : null, `${answer} <- ${source}`);
+  }
+});
+
+test("lettered lines are read without their letters, with a bullet before them too", () => {
+  const source = "A. Money is due in 30 days.\nB. Goods arrive in 3 days.\nC. The fee is 5 euros.";
+
+  for (const [one, two, three] of [["A.", "B.", "C."], ["I.", "II.", "III."], ["- A.", "- B.", "- C."], ["**A.**", "**B.**", "**C.**"]]) {
+    const answer = `${one} Goods arrive in 3 days. [Source 1]\n${two} Money is due in 30 days. [Source 1]\n${three} The fee is 5 euros. [Source 1]`;
+
+    assert.equal(deliver(answer, source), answer);
+    assert.equal(deliver(answer.replace("30 days", "60 days"), source), null);
   }
 });
 
@@ -233,9 +334,9 @@ test("a source is read whole at an abbreviation, across a line break too", () =>
 });
 
 test("a line below one that ends in U.S. can be a heading", () => {
-  const text = "The firm moved to the U.S.\nPayment Terms";
-
-  assert.equal(joinWrappedLines(text), text);
+  for (const text of ["The firm moved to the U.S.\nPayment Terms", "The firm moved to N.Y.\nPayment Terms", "U.S.\nPayment Terms"]) {
+    assert.equal(joinWrappedLines(text), text);
+  }
 });
 
 test("thousands of single letters are read in linear time", () => {

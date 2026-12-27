@@ -6,5 +6,6 @@
 // Work Policy" / "Employees may ..."), list items and labelled values
 // ("Fee: 100" / "Term: 12 months") start in uppercase or follow a colon and
 // are never joined; scripts without case, such as Chinese, are not rejoined.
+// joinWrappedLines also joins "Acme Inc." / "shall pay"; ingest leaves these two lines.
 export const isWrappedLineContinuation = (previous = "", line = "") =>
   !/[.!?。！？:：;；]$/.test(previous) && /^[a-z]/.test(line);

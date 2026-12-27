@@ -247,6 +247,20 @@ test("a sentence with an abbreviation is quoted on one line", async () => {
   assert.match(response.text, /^- Acme Inc\. shall pay J\. Smith approx\. EUR 500 within 15 days\. \[Source 2\]$/m);
 });
 
+test("clauses that end in Inc. or Ltd. are quoted apart, each with its own number", async () => {
+  for (const [one, two, three] of [["1.", "2.", "3."], ["(a)", "(b)", "(c)"], ["a.", "b.", "c."], ["A.", "B.", "C."]]) {
+    const contract = (seller) =>
+      enContract(`${one} The buyer is Acme Inc.\n${two} The seller is ${seller}\n${three} Payment is due in 30 days.`);
+    const { response } = await compare({ alpha: contract("Beta Ltd."), gamma: contract("Gamma Ltd.") });
+
+    assert.match(response.text, /^- (?:\S+ )?The seller is Beta Ltd\. \[Source 1\]$/m);
+    assert.match(response.text, /^- (?:\S+ )?The seller is Gamma Ltd\. \[Source 2\]$/m);
+    assert.doesNotMatch(response.text, /Inc\. (?:2\.|\(b\)|b\.|B\.)/);
+    assert.match(response.text, /^- contract-alpha states (?:\S+ )?The seller is Beta Ltd\. \[Source 1\]$/m);
+    assert.match(response.text, /^- contract-gamma states (?:\S+ )?The seller is Gamma Ltd\. \[Source 2\]$/m);
+  }
+});
+
 test("a sentence that only starts with its other half is the same, and the answer shows both", async () => {
   const result = await compare({
     alpha: enContract("With written approval, staff may travel by plane."),
