@@ -151,7 +151,7 @@ const ENGLISH_NUMBER_SEQUENCE_PATTERN = new RegExp(
   `\\b(?:${ENGLISH_NUMBER_TOKEN_SOURCE})(?:(?:[ -]+and)?[ -]+(?:${ENGLISH_NUMBER_TOKEN_SOURCE}))*\\b`,
   "gi"
 );
-const ENGLISH_SIMPLE_NUMBER_SOURCE = [
+export const ENGLISH_SIMPLE_NUMBER_SOURCE = [
   ...ENGLISH_NUMBER_VALUES.keys(),
 ].join("|");
 const ENGLISH_MIXED_FRACTION_PATTERN = new RegExp(

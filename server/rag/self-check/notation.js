@@ -5,6 +5,7 @@ import { escapeRegExp } from "./reportive-claims.js";
 import {
   collapseParenthesizedNumberRestatements,
   ENGLISH_NUMBER_WORDS_PATTERN,
+  ENGLISH_SIMPLE_NUMBER_SOURCE,
   normalizeEnglishNumberWords,
   normalizeSemanticText,
   PARENTHESIZED_NUMBER_RESTATEMENT_PATTERN,
@@ -57,7 +58,8 @@ const NOT_IN_NUMBER = `(?<![\\d几数上统唯${HAN_DIGITS}千万亿] ?|[\\d${HA
 // "两三" is two or three, "五六" five or six, "两千五" is 2,500, and "二十千" of "二十千米" no number.
 const readHanNumber = (value) =>
   /(?:^|[十百千万])[一二两三四五六七八九]{2}(?:$|[十百千万])|[百千万][一二两三四五六七八九]$|十[^万]*[百千]|百[^万]*千/.test(value) ? null : parseChineseIntegerWords(value);
-const divide = (number, by) => Number((number / by).toPrecision(15));
+// 0.1 * 3 is 0.30000000000000004.
+const round = (number) => Number(number.toPrecision(15));
 
 // "1亿5000万", "三万五千". Not "三万五", which is 35,000.
 const readMixedHanNumber = (value) => {
@@ -71,6 +73,17 @@ const readMixedHanNumber = (value) => {
   return parts.map(([part]) => part).join("") === value && !numbers.some(Number.isNaN) ? numbers.reduce((sum, number) => sum + number) : null;
 };
 
+const SCALES = new Map([
+  ["hundred", 100], ["k", 1e3], ["thousand", 1e3], ["m", 1e6], ["mn", 1e6], ["million", 1e6], ["b", 1e9], ["bn", 1e9], ["billion", 1e9], ["trillion", 1e12],
+  ["百", 100], ["千", 1e3], ["万", 1e4], ["亿", 1e8],
+]);
+const scaleUp = (number, scale) => round(number * (SCALES.get(scale.toLowerCase()) ?? [...scale].reduce((product, part) => product * SCALES.get(part), 1)));
+// "20至30万" and "two to three million" say the scale once. "900 to 2 million" is something else.
+const scaleRange = (match, first, gap, second, scale, read) => {
+  const [from, to] = [first, second].map((number) => (/\d/.test(number) ? Number(number) : Number(read(number) ?? NaN)));
+
+  return from < to ? `${scaleUp(from, scale)}${gap}${scaleUp(to, scale)}` : match;
+};
 const FIGURES = [
   // "人民币(大写)伍万元整(小写:¥50,000.00)"
   [/([币\d元整]) ?\([大小]写\) ?/g, "$1"],
@@ -92,16 +105,19 @@ const FIGURES = [
   // Not "队伍", "大陆份额" and "收拾"
   [/[壹贰叁肆伍陆柒捌玖拾佰仟萬圆]{2,}|[壹贰叁柒捌玖佰仟萬]|(?<![队大])[肆伍陆拾](?=[万亿元份])|(?<=\d ?)圆(?![桌形心柱圈])/g, (match) => [...match].map((digit) => FORMAL_HAN_DIGITS.get(digit)).join("")],
   [/元整/g, "元"],
+  // "三至五万元", "三百至五百万", "三到五百万", but not "3至5千米", "一至三百号" and "周一至五"
+  [new RegExp(`${NOT_IN_NUMBER}(?<![\\w.,周期-]|第 ?)(${NUMBER}|[一二两三四五六七八九十]+)([百千]?)( ?[-–—~至到] ?)(${NUMBER}|[一二两三四五六七八九十]+)([百千]?(?:万亿|[万亿])|[百千](?![克米瓦卡帕伏焦赫安牛分]))(?![\\d${HAN_DIGITS}千万亿]| ?[号楼层室栋页条])`, "g"),
+    (match, first, own, gap, second, scale) => (scale.startsWith(own) ? scaleRange(match, first, gap, second, scale, readHanNumber) : match)],
   // "3千万元" and "5百人", but not "5千克" or "5千瓦"
-  [new RegExp(`(?<![\\w.,百千])(${NUMBER})([百千])(?![克米瓦卡帕伏焦赫安牛分\\d${HAN_DIGITS}])`, "g"), (_match, number, scale) => Number((number * (scale === "百" ? 100 : 1000)).toPrecision(15))],
+  [new RegExp(`(?<![\\w.,百千])(${NUMBER})([百千])(?![克米瓦卡帕伏焦赫安牛分\\d${HAN_DIGITS}])`, "g"), (_match, number, scale) => scaleUp(number, scale)],
   [new RegExp(`(?<![${HAN_DIGITS}千万亿\\d])([百千万])分之(?:([${HAN_DIGITS}]+)(?:点([零〇一二三四五六七八九]+))?|(${NUMBER}))`, "g"), (match, base, whole, decimals, digits) => {
     const value = digits ?? readHanNumber(whole);
     const figure = `${value}${decimals ? `.${[...decimals].map(parseChineseIntegerWords).join("")}` : ""}`;
 
-    return value === null ? match : `${base === "百" ? figure : divide(figure, base === "千" ? 10 : 100)}%`;
+    return value === null ? match : `${base === "百" ? figure : round(figure / (base === "千" ? 10 : 100))}%`;
   }],
-  [new RegExp(`(${NUMBER}) ?‰`, "g"), (_match, number) => `${divide(number, 10)}%`],
-  [new RegExp(`(?<![\\w.,] ?)${NOT_IN_NUMBER}(?:${NUMBER}|[${HAN_DIGITS}千]+)[万亿][\\d${HAN_DIGITS}千万]+(?![\\d.,${HAN_DIGITS}千万亿])`, "g"), (match) => readMixedHanNumber(match) ?? match],
+  [new RegExp(`(${NUMBER}) ?‰`, "g"), (_match, number) => `${round(number / 10)}%`],
+  [new RegExp(`${NOT_IN_NUMBER}(?:${NUMBER}|[${HAN_DIGITS}千]+)[万亿][\\d${HAN_DIGITS}千万]+`, "g"), (match) => readMixedHanNumber(match) ?? match],
   [new RegExp(`${NOT_IN_NUMBER}[${HAN_DIGITS}][${HAN_DIGITS}千万]*(?=[元亿])`, "g"), (match) => readHanNumber(match) ?? match],
 ];
 
@@ -126,7 +142,7 @@ const DATES = [
     (match, first, _day, name, year) => (isMonth(name, year) ? `${first} ${name}${year ? ` ${year}` : ""} to ` : match)],
   [new RegExp(`(?<!\\p{Script=Latin})${MONTH} (\\d{1,2}) ?(?:[-–—]|to) ?(?=${DAY}(?! ${MONTH_NAME})(?:${YEAR})?)`, "giu"),
     (match, name, first, _day, year) => (isMonth(name, year) ? `${name} ${first}${year ? ` ${year}` : ""} to ${name} ` : match)],
-  [/(?<!\d)0([1-9])(?= ?月)|(?<=月 ?)0([1-9])(?= ?[日号])/g, "$1$2"],
+  [/(?<!\d)0([1-9])(?= ?[月日号])/g, "$1"],
   [/([零〇一二三四五六七八九]{4})年([一二三四五六七八九十]{1,3})月([一二三四五六七八九十]{1,3})[日号](?! ?[之以]?[前后])/g,
     (_match, ...date) => writeDate(...date.slice(0, 3).map(parseChineseIntegerWords))],
   // "13/01/2024", "01/13/2024", "01.02.2024" (the day is first before periods), but not "01/02/2024"
@@ -151,21 +167,17 @@ const DATES = [
   [/(?<![\w.,/-])((?:1[89]|20)\d\d)[-–—](?=(?:1[89]|20)\d\d(?![\w/-]|[.,]\d))/g, "$1 to "],
 ];
 
-const SCALES = new Map([
-  ["k", 1e3], ["thousand", 1e3], ["m", 1e6], ["mn", 1e6], ["million", 1e6], ["b", 1e9], ["bn", 1e9], ["billion", 1e9], ["trillion", 1e12],
-  ["千", 1e3], ["万", 1e4], ["亿", 1e8], ["万亿", 1e12],
-]);
-const writeScale = (_match, sign, number, scale) => `${sign}${Number((number * SCALES.get(scale.toLowerCase())).toPrecision(15))}`;
 // "20 thousand", "$5m", "20k", "50万". Not "$5 or 7 million", where the first figure can have the scale as well, not
 // "HK$5 million", nor "3M masks", "a 10K report", "4K monitors" and "5 m", which are no amounts.
+const COUNT = `${NUMBER}|(?:${ENGLISH_SIMPLE_NUMBER_SOURCE})(?:-(?:${ENGLISH_SIMPLE_NUMBER_SOURCE}))?`;
+const writeScale = (_match, sign, number, scale) => `${sign}${scaleUp(number, scale)}`;
 const AMOUNTS = [
-  // "2 to 3 million" and "20至30万" say the scale once. In one piece: "2 to 3,000,000" is something else, and so is "900 to 2 million".
-  [new RegExp(`(?<![\\w.,])(${NUMBER})( ?(?:[-–—~至到]|to|(?<=\\bbetween ${NUMBER} )and) ?)(${NUMBER})[ -]?(thousand|million|billion|trillion|万|亿)(?!\\p{Script=Latin}|[\\d${HAN_DIGITS}千万亿])`, "giu"),
-    (match, first, gap, second, scale) => (Number(first) < Number(second) ? `${writeScale(match, "", first, scale)}${gap}${writeScale(match, "", second, scale)}` : match)],
+  [new RegExp(`(?<![\\w.,-])(${COUNT})( ?(?:[-–—~]|to|(?<=\\bbetween (?:US)?[$€£¥]?(?:${COUNT}) )and) ?(?:US)?[$€£¥]?)(${COUNT})[ -]?(hundred|thousand|million|billion|trillion)(?!\\p{Script=Latin})`, "giu"),
+    (match, first, gap, second, scale) => scaleRange(match, first, gap, second, scale, normalizeEnglishNumberWords)],
   [new RegExp(`(?<![\\w.,-]|\\d ?(?:[-–—~至到]|to|and|or) ?|(?:[A-RT-Z]|(?<!U)S)\\$ ?)()(${NUMBER})[ -]?(thousand|million|billion|trillion|bn)(?!\\p{Script=Latin})`, "giu"), writeScale],
   [new RegExp(`(?<![A-RT-Z]|(?<!U)S)([$€£¥] ?)(${NUMBER})(k|m|b| ?mn| ?bn)(?![\\p{Script=Latin}\\p{N}])`, "giu"), (match, sign, number, scale) => writeScale(match, sign, number, scale.trim())],
   [new RegExp(`(?<![\\w.,-])()(${NUMBER})(k)(?![\\p{Script=Latin}\\p{N}])`, "gu"), writeScale],
-  [new RegExp(`(?<![\\w.,-]|[万亿] ?|\\d ?[~至到] ?)()(${NUMBER}) ?(万亿|[万亿]|千(?=元))(?![\\d${HAN_DIGITS}千万亿])`, "gu"), writeScale],
+  [new RegExp(`(?<![\\w.,-]|[万亿] ?|\\d ?[~至到] ?)()(${NUMBER}) ?(万亿|[万亿])(?![\\d${HAN_DIGITS}千万亿])`, "gu"), writeScale],
 ];
 
 // "5 percent", "500 euros", "EUR 500". "$500" can be Canadian dollars and "20 pounds" a weight.
@@ -176,10 +188,10 @@ const CURRENCIES = [
   ].flatMap(([sign, before, behind]) => [
     ...(before ? [[new RegExp(`(?<!\\w)${before} ?(?=\\d)`, "gu"), () => sign]] : []),
     // Not "500 USD vendors", which counts vendors.
-    [new RegExp(`(?<![\\w$€£¥.,-])(${NUMBER})[ -]?(?:${behind})(?!\\p{Script=Latin}| (?!plus|less|unless|gross|this|across)\\p{L}{3,}s(?!\\p{L})|\\d)`, "giu"), (_match, number) => sign + number],
+    [new RegExp(`(?<![\\w$€£¥.,])(${NUMBER})[ -]?(?:${behind})(?!\\p{Script=Latin}| (?!plus|less|unless|gross|this|across)\\p{L}{3,}s(?!\\p{L})|\\d)`, "giu"), (_match, number) => sign + number],
   ]),
   // "5 to 7 euros" (now "5 to €7") and "€5-7", but not "€5 - 7 days"
-  [new RegExp(`(?<![\\w$€£¥.,-])(${NUMBER}) ?(?:to|[-–—~]) ?((?:US)?[$€£])(?=\\d)`, "g"), "$2$1 to $2"],
+  [new RegExp(`(?<![\\w$€£¥.,-])(${NUMBER}) ?(?:to|[-–—~]) ?((?:US)?[$€£])`, "g"), "$2$1 to $2"],
   [new RegExp(`((?:US)?[$€£])(${NUMBER}) ?(?:to|[-–—~]) ?(?:\\1)?(${NUMBER})(?= ?(?:$|[;:!?)/\\n${PERIOD}]|[.,](?!\\d)|(?:per|an?|each|every|and|or|for|in|on|if|when|depending|plus)\\b))`, "g"), "$1$2 to $1$3"],
 ];
 const YUAN = [
@@ -209,7 +221,7 @@ const TIMES = [
   [new RegExp(`(?<![\\d:.])(0?[1-9]|1[0-2])(?:[:.]([0-5]\\d))? ?(?:([ap])[.${PERIOD}]? ?m|([AP])[.${PERIOD}]? ?M)(?![\\p{L}\\p{N}])${PERIOD}?`, "gu"),
     (_match, hour, minutes, lower, upper) => writeTime((hour % 12) + (/p/i.test(lower ?? upper) ? 12 : 0), minutes)],
   // "下午3点半", "15时30分". "9点" can be in the evening.
-  [/(?:(上午|早上)|(下午|晚上(?= ?(?:[6-9]|1[01])(?!\d))))? ?(?<![\d:.])(\d{1,2})(?::([0-5]\d)|[点时]钟?(?:(半)|(\d{1,2})分)?整?)(?![\d:])/gu,
+  [/(?:(上午|早上)|(下午|晚上(?= ?(?:[6-9]|1[01]))))? ?(?<![\d:.])(\d{1,2})(?::([0-5]\d)|[点时]钟?(?:(半)|(\d{1,2})分)?整?)(?![\d:])/gu,
     (match, morning, afternoon, hour, colonMinutes, half, wordMinutes) => {
       const minutes = half ? "30" : (colonMinutes ?? (wordMinutes ?? "00").padStart(2, "0"));
 
@@ -255,7 +267,7 @@ const QUANTITIES = [
   SAID_TWICE,
   // "80% to 85%", "80 to 85%", "80-85%", and "5-7天"
   [/\bbetween (\d[\d.]*)%? and (?=\d[\d.]*%)/g, "$1% to "],
-  [/(?<=\d)% ?(?:to|[-–—~至到]) ?(?=\d[\d.]*%)/g, "% to "],
+  [/% ?(?:to|[-–—~至到]) ?(?=\d[\d.]*%)/g, "% to "],
   [/(?<![\w.,-])(\d[\d.]*)(?: to |[-–—~至到])(?=\d[\d.]*%)/g, "$1% to "],
   // "3月5日-4月7日", and "3月5日至7日" says the month once
   [/(?<=日) ?[-–—~到] ?(?=(?:\d{4} ?年 ?)?(?:\d{1,2} ?月 ?)?\d{1,2} ?[日号])/g, "至"],
@@ -270,15 +282,12 @@ const QUANTITIES = [
   [new RegExp(`\\b(?:(?:no|not) more than|not (?:to exceed|exceeding)|up to|a maximum of|max(?:imum|${PERIOD})?)${BEFORE_NUMBER}`, "gi"), "at most"],
   [/(\d[\d.]*%?) or (?:more\b(?! than)|(less|fewer)\b(?! than))/gi, (_match, number, less) => `at ${less ? "most" : "least"} ${number}`],
   [new RegExp(`\\b(?:about|roughly|approx${PERIOD}?)${BEFORE_NUMBER}`, "gi"), "approximately"],
-  [/(?<!\d ?(?:[%°]|\p{L}{1,3})? ?)~ ?(?=(?:US)?[$€£¥]?\d)/gu, "approximately "],
   [new RegExp(`不得?(?:少于|低于|小于)${BEFORE_NUMBER}`, "g"), "至少"],
   [new RegExp(`(?:不得?(?:超过|多于|高于|大于)|至多)${BEFORE_NUMBER}`, "g"), "最多"],
   [/(?:为 ?)?(?<![\w.,第]|至少 ?)(\d[\d.]* ?(?:%|(?![层楼])\p{Script=Han}{1,2}))以上/gu, "至少$1"],
   [/(至少|最多)为 ?(?=\d)/g, "$1"],
   // Within so many days, not until a day of the month
-  [/(?<=(?<!月的? ?)(?<!\d)\d{1,9}) ?日(?=[以之]?内)|(?<=(?:提前|逾期|超过|之日起) ?\d{1,3}) ?日|(?<=(?<![\d月] ?)(?:3[2-9]|[4-9]\d|\d{3})) ?日/g, "天"],
-  // "3 条" and "第 3 条"
-  [/(?<=\d) (?=\p{Script=Han})|(?<=\p{Script=Han}) (?=\d)/gu, ""],
+  [/(?<=(?<!月的? ?)(?<!\d)\d{1,9}) ?日(?=[以之]?内)|(?<=(?:提前|逾期|超过|之日起) ?\d{1,3}) ?日|(?<=3[2-9]|[4-9]\d|\d{3}) ?日/g, "天"],
   // "€5/kg", "50 km/h" and "100 requests/minute". A word follows: "5/12" is no rate.
   [/ ?\/(?<=\d[\d.]{0,20}(?:[ /]?[\p{L}%°]{1,14}\d?){0,2} ?\/) ?(?=(?:hours?|hrs?|h|minutes?|min|seconds?|s|days?|nights?|weeks?|months?|quarters?|years?|persons?|users?|units?|pieces?|kg|kilograms?|g|ml|m2|km|kWh)(?!\p{L}))/gu, " per "],
   // "5 euros a month", but not "5 euros a month after the delivery"
@@ -296,7 +305,7 @@ const WORDS = [
   [new RegExp(`\\bi[.${PERIOD}]e\\b[.${PERIOD}]?`, "gi"), "that is"],
   [/\bwon't\b/gi, "will not"],
   [/\bcan(?:'t| not(?! only))\b/gi, "cannot"],
-  [/(?<=\p{L})n't\b/giu, " not"],
+  [/n't\b/gi, " not"],
   [/\b(?:shall not|(?:is|are) (?:not (?:allowed|permitted)|forbidden|prohibited) to)\b/gi, "must not"],
   [/\b(?:need not|(?:do|does) not (?:have|need) to|(?:is|are) not (?:required|obliged|obligated) to)\b/gi, "is not required to"],
   [/\b(?:is|are) (?:allowed|permitted) to\b/gi, "may"],
@@ -304,7 +313,6 @@ const WORDS = [
   [new RegExp(`(?:(?<!\\b${NO}\\b[^.!?\\n]{0,200})|(?<=(?:^|[.!?;\\n] ?)(?:if|where|when|unless|once|(?:no|not) later than)\\b[^.!?\\n]{0,200},(?:(?!\\b${NO}\\b)[^.!?,\\n]){0,100}))\\b(?:shall|(?:has|have|(?:is|are) (?:required|obliged|obligated)) to)\\b`, "gi"), "must"],
   [/\bnot later than\b/gi, "no later than"],
   [/\bsuch as\b/gi, "like"],
-  [/(?<=\p{L}) & (?=\p{L})/gu, " and "],
   // Not "应收账款", "应用系统" and "相应", but "应付清"
   [/(?<![相反供适对响感效答回顺呼因报照接])应(?:(?=付清|付给|收取|收回)|(?![当该收付届用急变聘诉得激力邀运征允有]))/g, "应当"],
   [new RegExp(`${PARTY}(?:必须|须(?!知))`, "g"), "应当"],
@@ -313,24 +321,24 @@ const WORDS = [
   [new RegExp(`${PARTY}可(?![以能用靠见观行持变支乐])`, "g"), "可以"],
   [/每个(?=月)/g, "每"],
   [/星期(?=[一二三四五六日天])/g, "周"],
-  [/(?<=周)天(?![\d天])|(?<=周[一二三四五六日天])(?:到|[-–—~])(?=周)/g, (match) => (match === "天" ? "日" : "至")],
+  [/(?<=周)天(?![\d天数气])|(?<=周[一二三四五六日天])(?:到|[-–—~])(?=周)/g, (match) => (match === "天" ? "日" : "至")],
 ];
 // The same word in British and American English, and with and without its hyphen.
 const SPELLINGS = [
   [/(?<=\p{L}{3})our(?=(?:s|ed|ing|able|ite|ites|ful|hood|ly|al)?\b)/giu, "or"],
   [/(?<=\p{L}{3}i|\p{L}aly)s(?=(?:e[ds]?|ers?|ing|ations?)\b)/giu, "z"],
-  [/(?<=cent|met|lit|theat|fib)re(?=s?\b)/gi, "er"],
-  [/(?<=\b(?:lic|def|off))ence(?=s?\b)/gi, "ense"],
+  [/(?<=cent|met|lit|theat|fib)re(d?)/gi, (_match, past) => (past ? "ered" : "er")],
+  [/(?<=\b(?:lic|def|off))ence/gi, "ense"],
   [/(?<=(?:labe|mode|trave|cance|signa|channe|leve|tota))ll(?=(?:ed|ing|ers?)\b)/gi, "l"],
-  [/(?<=\b(?:cata|dia)lo)gue(?=s?\b)/gi, "g"],
+  [/(?<=\b(?:cata|dia)lo)gue/gi, "g"],
   [/(?<=\bprogra)mme(?=s?\b)/gi, "m"],
   // Not the name
   [/\bgrey(?=s?\b)/g, "gray"],
   [/(?<=\b(?:insta|enro|fulfi|wi|ski))l(?=ments?\b|s?\b|ful(?:ly)?\b)/gi, "ll"],
   [/(?<=\b(?:judg|acknowledg))ement/gi, "ment"],
   [/(?<=\blearn)t\b/gi, "ed"],
-  [/(?<=\bna)ï(?=ve)/gi, "i"],
-  [/\b(pre|bi|multi|hyper|semi|sub|non|fine|feed)-(?=\p{Ll}{3})/giu, "$1"],
+  [/ï/gi, "i"],
+  [/\b(pre|bi|multi|hyper|semi|sub|non|fine|feed)-(?=\p{L}{3})/giu, "$1"],
   [/\b(e)-(?=mails?\b)|\b(co)-(?=operat|ordinat|worker)/gi, "$1$2"],
   [/\b(?:tyre|aluminium|analogue|artefact|cheque)(?=s?\b)/gi, (word) => ({ aluminium: "aluminum", analogue: "analog", artefact: "artifact", cheque: "check", tyre: "tire" })[word.toLowerCase()]],
   [/\bdata set(?=s?\b)/gi, "dataset"],
@@ -338,7 +346,7 @@ const SPELLINGS = [
 ];
 
 // "3 years" and "36 months". "2 to 3 years" is one piece, "2 or 36 months" is not "2 or 3 years".
-const convert = (factor, unit) => (_match, first, gap, second) => `${first ? Number((first * factor).toPrecision(15)) + gap : ""}${Number((second * factor).toPrecision(15))}${unit}`;
+const convert = (factor, unit) => (_match, first, gap, second) => `${first ? round(first * factor) + gap : ""}${round(second * factor)}${unit}`;
 const NOT_BEHIND_NUMBER = "(?<![\\w.,:第-]|\\d ?(?:[-–—~至到或和、,]|to|and|or) ?)";
 const CONVERSIONS = [
   ...[["years?", 12, " months"], ["weeks?", 7, " days"], ["hours", 60, " minutes"]].map(([from, factor, to]) => [
@@ -354,7 +362,8 @@ const RESTATED = [PARENTHESIZED_NUMBER_RESTATEMENT_PATTERN, (match) => collapseP
 const HAN_UNIT =
   "[%个人元天周年日月次章席项页把间台辆套件份名位条款节块张家栋层楼吨米倍种类批笔期箱瓶岁本季]|小时|分钟|公斤|千克|公里|千米|平方米|平米|工作日";
 const NUMBER_WORDS = [
-  [ENGLISH_NUMBER_WORDS_PATTERN, (match) => normalizeEnglishNumberWords(match)],
+  // Not the "million" of "HK$5 million" and "5 or 7 million", which no rule for amounts has read
+  [new RegExp(`(?<!\\d[ -]?(?=hundred|thousand|million))(?:${ENGLISH_NUMBER_WORDS_PATTERN.source})`, "gi"), (match) => normalizeEnglishNumberWords(match)],
   // "五把钥匙", "第三条", "三至五名" and "三十多家". "二层" is the second floor and not "两层".
   [new RegExp(`${NOT_IN_NUMBER}(?!(?<!第 ?)二 ?[层期批栋套])(?:[${HAN_DIGITS}万]|千(?![克米]))+(?=(?: ?[-–—~至到] ?[\\d${HAN_DIGITS}千万]+)? ?[多余]?[万亿]? ?(?:${HAN_UNIT}))`, "g"),
     (match) => readHanNumber(match) ?? match],
@@ -396,10 +405,7 @@ const OF_OTHERS = new RegExp(`${QUOTED}|:\\s(?:['‘][^\\n]*|[^.!?\\n\"“„«]
 // A text with the "we" of someone else, or with a quote that is cut off, is left as it is.
 const isWrittenByAuthors = (text) => !/["“”„«»]/.test(text.replace(new RegExp(QUOTED, "g"), "")) && !text.match(OF_OTHERS)?.some((part) => /\b(?:we|our)\b/i.test(part));
 // A sentence keeps its capital letter: in small letters it would go on with the one before.
-const AS_AUTHORS = [
-  [/\b(W|w)e\b/g, (_match, letter) => `${letter === "W" ? "T" : "t"}he authors`],
-  [/\b(O|o)ur\b/g, (_match, letter) => `${letter === "O" ? "T" : "t"}heir`],
-];
+const AS_AUTHORS = [[/\b(W|w)e\b/g, (_match, letter) => `${letter === "W" ? "T" : "t"}he authors`]];
 
 // "5%,10天" and "12:00,14:00" are two numbers each, "1,000" is one.
 const NUMBER_BEFORE = /(?:[+-]?(?:US)?[$€£¥]?\d+(?:[.:-]\d+|,\d{3}(?!\d))*%? ?|[\p{Script=Latin}\d$€£¥+-]+)$/u;
