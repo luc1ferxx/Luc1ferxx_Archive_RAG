@@ -208,7 +208,7 @@ test("what is no other notation stays as it is", () => {
 test("a statement is read in the notation of the sentence it is about", () => {
   checkTable([
     ["The fee is 20%. The deposit is 20 per cent.", ["The fee is 20 percent.", "The deposit is 20 percent.", "The deposit is 20%."], ["The rent is 20 percent."]],
-    // "has to" is no obligation to the check of one text, so "must" is not written that way for the "can" of another sentence.
+    // "has to" is no obligation to the check, so "must" written that way does not contradict the "can" of the other sentence.
     ["The owner has to leave. The tenant can leave by noon.", [], ["The tenant must leave by noon."]],
     ["The owner has to leave and the tenant can leave by noon.", [], ["The tenant must leave by noon."]],
     ["The owner can stay. The tenant has to leave by noon.", ["The tenant must leave by noon."], ["The owner must stay."]],
@@ -232,9 +232,17 @@ test("who does what, how much and when stays, whatever the notation", () => {
     ["No. 1 may be terminated without notice.", [], ["No one may be terminated without notice."]],
     ["合同于2024-03-05前终止。", [], ["合同于2024-03-05终止。", "合同于2024年3月5日终止。"]],
     ["该地区有20至30万名居民。", [], ["该地区有20至300000名居民。"]],
-    // "三把" is no number to the check: "3把" is written that way for the same thing only.
+  ]);
+});
+
+test("a figure the check does not see in the notation of the source is still checked", () => {
+  checkTable([
+    ["押金为伍拾万元整，租金为叁万元整。", ["押金为500,000元，租金为30,000元。"], ["押金为30,000元。", "租金为500,000元。"]],
+    ["违约金为百分之五，滞纳金为百分之十。", ["违约金为5%，滞纳金为10%。"], ["违约金为10%。", "滞纳金为5%。"]],
     ["乙方应返还五把椅子和三把钥匙。", ["乙方应返还5把椅子和3把钥匙。"], ["乙方应返还5把钥匙。", "乙方应返还3把椅子。"]],
     ["第2步核对合同的金额，哪一条都不能跳过。", [], ["第1步核对合同的金额，哪一条都不能跳过。"]],
+    // "8:00" would be two figures.
+    ["Opening time: 8 a.m.\nClosing time: 5 p.m.", ["The opening time is 8 AM.", "The closing time is 5 PM."], ["The opening time is 5 PM.", "The opening time is 8 PM.", "The opening time is 9 AM."]],
   ]);
 });
 

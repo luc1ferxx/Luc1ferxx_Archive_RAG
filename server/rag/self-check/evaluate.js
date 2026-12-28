@@ -45,7 +45,10 @@ import {
 // (list-reading.js): only the claim judge can say whether it holds.
 const NOT_BY_WORDS = { anchors: [], missingAnchors: [], supported: false, tokenOverlap: 0 };
 
-/** "5 percent" where the source has "5%": what the word check refuses as written is read again in the notation of the source. */
+/**
+ * "5 percent" where the source has "5%": what the word check refuses as written is read again in the notation of the source.
+ * That can hide a figure ("叁万元"), so it has to hold with both in one notation as well.
+ */
 const evaluateClaimInAnyNotation = (input) => {
   const asWritten = evaluateClaimAgainstCitations(input);
 
