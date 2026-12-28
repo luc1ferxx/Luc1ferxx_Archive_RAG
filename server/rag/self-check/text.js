@@ -181,7 +181,7 @@ const CHINESE_NUMBER_VALUES = new Map([
   ["八", 8],
   ["九", 9],
 ]);
-export const CHINESE_NUMBER_WITH_UNIT_PATTERN =
+const CHINESE_NUMBER_WITH_UNIT_PATTERN =
   /([零〇一二两三四五六七八九十百千万]{1,12})(?=\s*(?:%|个|人|元|天|小时|分钟|周|年|日|月|次|章|席|项|页))/g;
 
 const parseEnglishIntegerWords = (value = "") => {

@@ -15,13 +15,16 @@ const WIDE_CHARACTER = new RegExp(WIDE, "gu");
 // The cells of a table row and "第一条 租金", but not "使用 BERT 模型"
 const GAP = new RegExp(`${WIDE}\\s+\\p{Script=Han}|\\d\\s+\\d`, "u");
 const STARTS_ITEM =
-  /^(?:第[零〇一二两三四五六七八九十百\d]+[编章节条款项部]|[(（]?(?:[一二三四五六七八九十]{1,3}|\d{1,3}|[a-z])(?:[)）、．]|\.(?!\d))|[①-⑳•●○■□▪◆◇※·*–—-]|[^，。；,;]{1,14}[:：])/iu;
+  /^(?:第[零〇一二两三四五六七八九十百\d]+[编章节条款项部]|[(（]?(?:[一二三四五六七八九十]{1,3}|\d{1,3}|[a-z])(?:[)）、．]|\.(?!\d))|[①-⑳•●○■□▪◆◇※·*–—-]|(?:[图表] ?)?(?:\d{1,3}(?:[-–.]\d{1,3})*|[a-z]) +(?=\p{Script=Han})|附[件录]|[^，。；,;]{1,14}[:：])/iu;
 // What cannot be cut at the end of a line: a word, a number, a character with the mark behind it.
 const FIRST_PIECE = new RegExp(`^(?:${WIDE}|(?:(?!${WIDE})\\S)+)[，。、；：！？）》」』”’]*`, "u");
-const STARTS_WITH_PARTY = /^\p{Script=Han}{1,3}方/u;
+const STARTS_WITH_PARTY = /^(?:\p{Script=Han}{1,3}方|[原被]告|\p{Script=Han}{2,4}人)/u;
+const HAS_MARK = /[，、。；：（）“”,;:()]/;
+// "关于…的管理规定": a heading without a number
+const TITLE = /^关于|(?:规定|通知|办法|细则|条例|方案|意见|决定|报告|公告|说明|制度|范围|标准|要求|指南|计划|措施|情况|问题)$/u;
 const NEARBY = 3; // lines
 const MIN_WIDTH = 25; // characters
-const INDENT = 2; // characters: the first line of a paragraph
+const INDENT = 2; // characters: a first line is that much shorter than the lines below it
 const countNarrow = (text) => text.replace(WIDE_CHARACTER, "").length;
 const getWidth = (text) => text.length - countNarrow(text) / 2;
 
@@ -30,47 +33,52 @@ const beginAlike = (line, next) =>
   (STARTS_WITH_PARTY.test(line) && STARTS_WITH_PARTY.test(next)) ||
   [...line.slice(0, 8)].filter((character, index) => character === next[index]).length > 1;
 
-/** Whether the next word would not have fitted on the line, which is as wide as the lines nearby. */
+/** Whether the next word would not have fitted on the line. The lines nearby show how much fits: the longest point of a list is not full. */
 const isFull = (lines, index, startsParagraph) => {
   const line = lines[index];
-  const widest = lines
-    .slice(Math.max(0, index - NEARBY), index + NEARBY + 1)
-    .reduce((wide, other) => (getWidth(other) > getWidth(wide) ? other : wide));
+  const others = [...lines.slice(Math.max(0, index - NEARBY), index), ...lines.slice(index + 1, index + NEARBY + 1)];
+  const widest = others.reduce((wide, other) => (getWidth(other) > getWidth(wide) ? other : wide), "");
   const room = getWidth(widest) - getWidth(line);
   const word = getWidth(FIRST_PIECE.exec(lines[index + 1] ?? "")?.[0] ?? "");
   // The width of letters and digits is a guess: half a Chinese character, give or take a fifth.
-  const error = (countNarrow(widest) + countNarrow(line)) / 5;
+  const error = Math.min(INDENT, (countNarrow(widest) + countNarrow(line)) / 5);
 
-  return room - error < word || (startsParagraph && room + error > INDENT - 1 && room - error < word + INDENT);
+  return room + error >= -INDENT && (room - error < word || (startsParagraph && room + error > INDENT - 1 && room - error < word + INDENT));
 };
 
 /**
  * After which lines a Chinese sentence goes on (one entry a line). What shows it is the layout: the line is full or ends
- * in a comma, no gap cuts it, and the lines it goes on in reach a "。". The last but one also has a mark inside, as prose
- * has and the points of a list seldom have. Two rows of a table, two parties and the points of a slide stay apart.
- * shortcut: for the claim check and its quotes only; lines of narrow columns, and most lines full of English, stay
- * apart too. When ingest joins Chinese lines, which knows the geometry of the page (pdf-paragraphs.js), this can go.
+ * in a comma, no gap cuts it, and the lines it goes on in reach a "。". The last line but one has a mark inside, and so
+ * has the first one if it could be a heading: prose has marks, headings and the points of a list seldom do. Blank lines
+ * show nothing: a chunk has one behind every line. Two rows of a table, two parties and a footnote stay apart.
+ * shortcut: for the claim check and its quotes only. Two points of a list that are about as wide are joined, and so is
+ * a heading as wide as the lines below that has no number and none of the words of TITLE; lines of narrow columns, and
+ * most lines full of English, stay apart. When ingest joins Chinese lines, which knows the geometry of the page
+ * (pdf-paragraphs.js), this can go.
  */
 export const findHanWraps = (lines = []) => {
   const goesOn = [];
 
   lines.forEach((line, index) => {
     const next = lines[index + 1] ?? "";
+    const content = line.replace(STARTS_ITEM, "").trimStart();
 
     goesOn.push(
       /\p{Script=Han}/u.test(line) &&
+        !/[ぁ-ヿ]/.test(line + next) &&
         !/[.!?。！？:：;；]$/.test(line) &&
         getWidth(line) >= MIN_WIDTH &&
         (/[，、]$/.test(line) || (!beginAlike(line, next) && isFull(lines, index, !goesOn[index - 1]))) &&
-        !GAP.test(line) &&
+        !GAP.test(content) &&
         !GAP.test(next) &&
+        (goesOn[index - 1] || HAS_MARK.test(content) || (content === line && !TITLE.test(line))) &&
         !STARTS_ITEM.test(next.normalize("NFKC")) &&
         !(/\d$/.test(line) && /^\d/.test(next))
     );
   });
   for (let index = lines.length - 1; index >= 0; index -= 1) {
     goesOn[index] &&=
-      Boolean(goesOn[index + 1]) || (/[，、。；：（）“”,;:()]/.test(lines[index]) && /[。！？；]/.test(lines[index + 1] ?? ""));
+      Boolean(goesOn[index + 1]) || (HAS_MARK.test(lines[index]) && /[。！？；]/.test(lines[index + 1] ?? ""));
   }
 
   return goesOn;

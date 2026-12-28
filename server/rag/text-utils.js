@@ -99,7 +99,7 @@ const isCjkToken = (value) => /[\u4e00-\u9fff]/.test(value);
 // PDFs made by Chrome store 方 as the radical ⽅ (U+2F45) and 长 as ⻓ (U+2ED3): they look the same, and no search and no
 // comparison found them. NFKC knows the first block; the pairs are what ten common fonts give for the second.
 const HAN_BY_RADICAL = new Map(
-  Array.from("⺠民⺩王⺫目⺴网⺽臼⻁虎⻄西⻅见⻆角⻉贝⻋车⻑長⻓长⻔门⻘青⻙韦⻚页⻛风⻜飞⻝食⻢马⻣骨⻤鬼⻥鱼⻦鸟⻧卤⻨麦⻩黄⻪黾⻫斉⻬齐⻭歯⻮齿⻯竜⻰龙⻱龜⻲亀".matchAll(/(.)(.)/gu), ([, radical, han]) => [radical, han])
+  Array.from("⺠民⺩王⺫目⺴网⺽臼⻁虎⻄西⻅见⻆角⻉贝⻋车⻑長⻓长⻔门⻘青⻙韦⻚页⻛风⻜飞⻝食⻢马⻣骨⻤鬼⻥鱼⻦鸟⻧卤⻨麦⻩黄⻪黾⻫斉⻬齐⻭歯⻮齿⻯竜⻰龙⻱龜⻲亀⼾户⾭青".matchAll(/(.)(.)/gu), ([, radical, han]) => [radical, han])
 );
 
 export const replaceHanRadicals = (value = "") =>

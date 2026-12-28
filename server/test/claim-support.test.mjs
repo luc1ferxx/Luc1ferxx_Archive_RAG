@@ -5392,7 +5392,7 @@ test("a Chinese sentence cut by the lines of a PDF supports a claim that restate
   }
 });
 
-test("rejoining Chinese lines never merges headings, points, parties or the rows of a table", () => {
+test("Chinese headings, points that begin alike or differ in length, parties, footnotes and the rows of a table stay apart", () => {
   const lines = (page) => joinWrappedLines(page).split("\n");
   const apart = [
     "甲方负责提供施工所需的全部图纸和技术资料，并承担审查费用\n乙方负责按照图纸组织现场的施工作业，并承担安全生产责任\n双方均应遵守国家的规定。",
@@ -5402,11 +5402,27 @@ test("rejoining Chinese lines never merges headings, points, parties or the rows
     "乙方应当提供下列材料，并对其真实性负责，材料不全的不予受理\n（一）营业执照复印件。\n（二）法定代表人身份证明。",
     "物业管理费 按照每平方米8元的标准支付，每季度结算一次 乙方\n停车费 按照每个车位每月600元的标准支付，每月结算一次 乙方\n以上由乙方承担。",
     "年度预算为人民币五百万元，其中设备采购费用为三百万元，合计 2024\n2025 年的预算另行通知。",
+    "婚假为十个工作日，需要提前两周向部门负责人提交书面申请和证明\n病假超过三天应当提供医院证明，工资按照百分之八十发放\n事假期间不发放工资。",
+    "原告王小明，男，1980年3月5日出生，汉族，住上海市浦东新区世纪大道100号\n被告李四，男，1975年6月8日出生，汉族，无固定职业，住北京市朝阳区。",
+    "受访者中有百分之六十二的人表示支持该项政策，百分之二十的人表示反对，\n1 受访者均为城镇居民，农村居民的支持率为百分之四十五。",
+    "备用泵与主泵采用相同的安装方式，并且每月至少试运行一次，由厂方负责\n图5 备用泵的额定流量为每小时三十立方米，出水压力为零点六兆帕。",
+    "正社員は年間二十日の有給休暇を取得することができ、翌年度への繰越も認められる\nパート社員は賞与の対象外とする。",
   ];
 
   for (const page of apart) {
     assert.deepEqual(lines(page), page.split("\n"));
   }
+  for (const [heading, first, second] of [
+    ["（二）严格禁止向未成年人出售烟草制品和电子烟以及含酒精饮料", "经营者应当在店内显著位置设置警示标志，对难以判明年龄的顾客", "应当要求其出示身份证件，拒不出示的不得出售。"],
+    ["关于禁止在办公楼内使用大功率电器以及私拉电线的管理规定", "行政部负责统一采购空调和饮水机，各部门应当在每月二十五", "日前提交采购申请，逾期不予受理。"],
+  ]) {
+    assert.deepEqual(lines([heading, first, second].join("\n")), [heading, first + second]);
+  }
+  // The space behind the number of a clause is no gap between two cells.
+  assert.deepEqual(
+    lines("第八条 承租人应当在租赁期限届满之后十五日内将房屋内的全部物品搬离，并\n将钥匙交还给出租人，逾期搬离的，应当按照日租金的两倍支付占用费，直至实\n际搬离之日为止。"),
+    ["第八条 承租人应当在租赁期限届满之后十五日内将房屋内的全部物品搬离，并将钥匙交还给出租人，逾期搬离的，应当按照日租金的两倍支付占用费，直至实际搬离之日为止。"]
+  );
   assert.deepEqual(lines(chinesePage), chinesePage.replace("办\n公", "办公").replace("房屋\n进", "房屋进").replace("日\n内", "日内").split("\n"));
   // Two words of a Latin script keep the space the line break stood for.
   assert.equal(
@@ -5423,6 +5439,9 @@ test("a claim is supported by a PDF that stores characters as radicals", () => {
   assert.equal(isStated("最长租期为十年。", page), true);
   assert.equal(isStated("甲方应当在每月5日前支付租金。", page), false);
   assert.equal(isStated("最短租期为十年。", page), false);
+  // NFKC alone would write 戶 and 靑.
+  assert.equal(isStated("用户应当在三十日内支付费用。", "⽤⼾应当在三⼗⽇内⽀付费⽤。"), true);
+  assert.equal(isStated("青年员工每年享受5天年假。", "⾭年员⼯每年享受5天年假。"), true);
 });
 
 // A sentence quoted as it stands from the evidence must pass the lexical
