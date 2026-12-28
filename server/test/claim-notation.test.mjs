@@ -346,7 +346,8 @@ test("what is no other notation stays as it is", () => {
     "相应的供应商响应了回应，反应和对应关系适应了效应。",
     "应税收入和应纳税额，应缴款项和应退费用，应发工资和应计利息，为应对风险，企业应对风险的能力，一应俱全，应试者。",
     "购票须知和入住须知，押金毋须支付，无须盖章，胡须。",
-    "银行发生可疑交易，学校产生可燃气体和可回收物，供应商可信度，公司可供分配利润。",
+    "乙方可否转租和应否付款，甲方须否同意，由法院认定。",
+    "银行发生可疑交易，学校产生可燃气体和可回收物，供应商可信度，公司可供分配利润，公司可转换债券和企业可转债。",
     "会议晚一点开始，孩子们早一点睡觉。",
     "The time that the buyer has to cancel, the best rooms the hotel has to offer, and what guests have to say.",
     "How many days do customers have to return the 5 items?",
@@ -468,6 +469,33 @@ test("who does what, how much and when stays, whatever the notation", () => {
   ]);
 });
 
+test("a duty or a permission that a sentence does not state is not read as one", () => {
+  const duty = ["The tenant must pay 5 euros.", "The tenant is required to pay 5 euros."];
+
+  checkTable([
+    ["Does the tenant have to pay 5 euros? No.", [], duty],
+    ["Q: Does the tenant have to pay 5 euros?\nA: Yes, on arrival.", duty, []],
+    ["The tenant has to pay 5 euros. Is it refunded? No.", duty, []],
+    ["If the tenant has to pay 5 euros, he gets a receipt.", ["If the tenant must pay 5 euros, he gets a receipt."], duty],
+    ["It depends on the contract whether\nthe tenant has to pay 5 euros.", ["It depends on the contract whether the tenant must pay 5 euros."], duty],
+    ["If the tenant is late, he has to pay 5 euros.", ["If the tenant is late, he must pay 5 euros."], []],
+    ["It is a myth that the tenant has to pay 5 euros.", [], duty],
+    ["The tenant may also have to pay 5 euros.", [], duty],
+    ["The parties dispute whether the tenant is allowed to keep 5 pets.", [], ["The tenant may keep 5 pets."]],
+    ["If the tenant is not allowed to keep 5 pets, he can cancel.", [], ["The tenant must not keep 5 pets."]],
+    ["No visitor of the exhibition\nhas to pay 5 euros.", [], ["No visitor of the exhibition must pay 5 euros."]],
+    ["乙方应支付押金5000元吗？否。", [], ["乙方应当支付押金5000元。"]],
+    ["乙方是否应支付押金5000元，由双方另行约定。", ["乙方是否应当支付押金5000元，由双方另行约定。"], ["乙方应当支付押金5000元。"]],
+    ["如果乙方应支付押金5000元，甲方出具收据。", ["如果乙方应当支付押金5000元，甲方出具收据。"], ["乙方应当支付押金5000元。"]],
+    ["乙方应支付押金5000元的，甲方出具收据。", [], ["乙方应当支付押金5000元。"]],
+    ["乙方应否支付押金5000元，由法院认定。", [], ["乙方应当支付押金5000元。"]],
+    ["乙方可否转租房屋给3人，由双方另行约定。", [], ["乙方可以转租房屋给3人。"]],
+    ["员工应如实说明请假3天的情况。", ["员工应当如实说明请假3天的情况。"], []],
+    ["每月工资发放时间最迟不得超过15日。", [], ["每月工资发放时间最迟不得超过15天。"]],
+    ["乙方最迟应提前30日通知甲方。", ["乙方最迟应提前30天通知甲方。"], ["乙方最迟应提前3天通知甲方。"]],
+  ]);
+});
+
 test("a figure the check does not see in the notation of the source is still checked", () => {
   checkTable([
     ["押金为伍拾万元整，租金为叁万元整。", ["押金为500,000元，租金为30,000元。"], ["押金为30,000元。", "租金为500,000元。"]],
@@ -586,7 +614,7 @@ test("the judge is asked about a number in another notation, not about another n
 });
 
 test("a long text of one repeated piece is read in time", () => {
-  for (const piece of ["3万亿", "甲方应付款，", "公司对于投诉在", "5k ", "$5 or ", "5 March ", "1,000,", "5 p.m. ", "not has to ", "B.A., B.S., M.A., ", "“we", "said: ", "min. ", "A. "]) {
+  for (const piece of ["3万亿", "甲方应付款，", "公司对于投诉在", "5k ", "$5 or ", "5 March ", "1,000,", "5 p.m. ", "not has to ", "B.A., B.S., M.A., ", "“we", "said: ", "min. ", "A. ", "if he must ", "如必须"]) {
     const text = `${piece.repeat(Math.ceil(40_000 / piece.length))} shall pay.`;
     const startedAt = performance.now();
 

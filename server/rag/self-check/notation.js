@@ -325,8 +325,8 @@ const QUANTITIES = [
   [new RegExp(`(?:不得?(?:超过|多于|高于|大于)|至多)${BEFORE_NUMBER}`, "g"), "最多"],
   [/(?:为 ?)?(?<![\w.,第]|至少 ?)(\d[\d.]* ?(?:%|(?![层楼])\p{Script=Han}{1,2}))以上/gu, "至少$1"],
   [/(至少|最多)为 ?(?=\d)/g, "$1"],
-  // Within so many days, not until a day of the month
-  [/(?<=(?<!月的? ?(?:\d{1,2} ?日? ?[-–—~至到] ?)?)(?<!\d)\d{1,9}) ?日(?=[以之]?内)|(?<=(?:提前|逾期|超过|之日起|最多|至少) ?\d{1,3}) ?日|(?<=3[2-9]|[4-9]\d|\d{3}) ?日/g, "天"],
+  // Within so many days, not until a day of the month: "每月工资发放不得超过15日"
+  [/(?<=(?<!月的? ?(?:\d{1,2} ?日? ?[-–—~至到] ?)?)(?<!\d)\d{1,9}) ?日(?=[以之]?内)|(?<=(?<!(?:[每当次]月|日期|最迟(?!应?提前))[^,，。;；\n]{0,20})(?:提前|逾期|超过|之日起|最多|至少) ?\d{1,3}) ?日|(?<=3[2-9]|[4-9]\d|\d{3}) ?日/g, "天"],
   [/(?<=\d ?(?:km|公里|千米)) ?\/ ?小时/g, " per hours"],
   [/(?<=\d ?(?:升|毫升|m?[lL])) ?\/ ?分钟?/g, " per minutes"],
   // "€5/kg", "50 km/h" and "100 requests/minute". A word follows: "5/12" is no rate.
@@ -337,9 +337,15 @@ const QUANTITIES = [
 
 // Not the "no" of "clause no. 5"
 const NO = `\\b(?:no(?!${PERIOD})|not|nobody|none|nowhere|never|neither|nor|nothing|hardly|scarcely|barely|rarely|seldom|without)\\b`;
-// Any character of a sentence: the periods of "3.5", "bldg. 5" and "the U.S. Embassy" do not end it. Each character fits one
-// of the three only: with two ways to read "B.A., B.S., M.A." the time doubles with every period.
-const INSIDE = "(?:[^.!?\\n]|[.!?](?!\\s(?!\\d))|(?<=\\b\\p{L}|& Co)\\.(?=\\s(?!\\d)))";
+// Any character of a sentence: the periods of "3.5", "bldg. 5" and "the U.S. Embassy" do not end it, nor does a line break
+// before a small letter. Each character fits one of the four only: with two ways to read "B.A., B.S., M.A." the time doubles with every period.
+const INSIDE = "(?:[^.!?\\n]|\\n(?=\\p{Ll})|[.!?](?!\\s(?!\\d))|(?<=\\b\\p{L}|& Co)\\.(?=\\s(?!\\d)))";
+// Where a word for a duty or a permission states none: "whether" or "if the tenant has to pay", "it is a myth that he has to",
+// "he may have to", and a question, if the answer is not yes. "If it rains, he has to pay" states it.
+const UNSTATED = `(?:(?<=\\b(?:[Ww]hether|[Ii]f|[Uu]nless(?! otherwise)|[Ii]n case(?! of)|myths?|misconceptions?|rumou?rs?|wrongly|mistakenly|falsely|(?:false|untrue|incorrect|den(?:y|ies|ied)|doubts?|claim(?:s|ed)?|propos(?:als?|ed)) that)\\b(?:(?![,;])${INSIDE}){0,200}|\\b(?:may|might|could|would|[Ss]hould|used to)(?: \\p{L}+)?\\s[Mm]ust)|(?=${INSIDE}{0,400}\\?(?!\\s+(?:A\\S{0,6}\\s+)?(?:[Yy]es|YES)\\b)))`;
+// A line of a Chinese PDF breaks anywhere in a sentence.
+const INSIDE_HAN = "(?:[^,，。;；!?！？\\n]|(?<=\\p{Script=Han})\\n(?=\\p{Script=Han}))";
+const UNSTATED_HAN = `(?:(?<=(?:是否|如(?![下何实期约此])|若(?!干)|假如|倘若|除非|误[以认]为|误传|谣传|声称|主张|诉称|辩称|可能)${INSIDE_HAN}{0,60})|(?=${INSIDE_HAN}{0,60}(?:与否|吗|的(?:[,，]|说法|传言|谣言|误解|主张)))|(?=(?:${INSIDE_HAN}|[,，]){0,100}[?？](?!\\s*(?:答[:：]\\s*)?(?:是(?!否)|对[,，。]))))`;
 const PARTY_WORD = "(?:[方人员工户商者客师]|(?<![发产])生|公司|企业|单位|机构|部门|业主|房东|股东|董事|学校|医院|银行)";
 const PARTY = `(?<=${PARTY_WORD}(?:每[日天周月年])?)`;
 const WORDS = [
@@ -361,15 +367,18 @@ const WORDS = [
   [/\bnot later than\b/gi, "no later than"],
   [/\bsuch as\b/gi, "like"],
   [/不应当?(?![当该收付届用急变聘诉得激力邀运征允有])/g, "不得"],
-  // Not "应收账款", "应用系统", "相应", "应税行为" and "为应对疫情", but "应付清" and "公司应对员工进行培训"
-  [new RegExp(`(?<![相反供适对响感效答回顺呼因报照接])应(?:(?=付清|付给|收取|收回)|(?![当该收付届用急变聘诉得激力邀运征允有税对俱试]|[纳缴退还](?:税[款额所项]|款项|金额|费用|本[金息])|发工资|发数|计利息))|${PARTY}应(?=对[^，。；,;]{1,20}(?:进行|予以|给予|加以|[作做]出|承担|负责|实[行施]|开展|提供|支付|履行|保密))`, "g"), "应当"],
+  // Not "应收账款", "应用系统", "相应", "应税行为", "应否" and "为应对疫情", but "应付清" and "公司应对员工进行培训"
+  [new RegExp(`(?<![相反供适对响感效答回顺呼因报照接])应(?:(?=付清|付给|收取|收回)|(?![当该收付届用急变聘诉得激力邀运征允有税对俱试否]|[纳缴退还](?:税[款额所项]|款项|金额|费用|本[金息])|发工资|发数|计利息))|${PARTY}应(?=对[^，。；,;]{1,20}(?:进行|予以|给予|加以|[作做]出|承担|负责|实[行施]|开展|提供|支付|履行|保密))`, "g"), "应当"],
   // "公司必须", "员工均必须" and "公司对于投诉必须", but not "公司的发票必须"
-  [new RegExp(`(?<=${PARTY_WORD}(?:[均都也亦还仍则]|每[日天周月年次]|(?:对于?|在|于|自|就|按照?|因|如)[^，。；：,;:.!?\\n的]{1,20})?)必?须(?!知)`, "g"), "应当"],
+  [new RegExp(`(?<=${PARTY_WORD}(?:[均都也亦还仍则]|每[日天周月年次]|(?:对于?|在|于|自|就|按照?|因|如)[^，。；：,;:.!?\\n的]{1,20})?)必?须(?![知否])`, "g"), "应当"],
   // Not "无须", "须知" and "胡须". The check knows 必须 as a duty.
-  [/(?<![必无毋勿免不只何胡触根])须(?![知要臾弥根发眉])/g, "必须"],
+  [/(?<![必无毋勿免不只何胡触根])须(?![知否要臾弥根发眉])/g, "必须"],
   [new RegExp(`${PARTY}不可(?:以|(?![抗避能或分见靠]))`, "g"), "不得"],
   [/(?<=^|[，,。；;：:\n] ?)(?:如果|假如|倘若|若(?!干))/g, "如"],
-  [new RegExp(`${PARTY}可(?![以能用靠见观行持变支乐疑燃供辨信]|回收[物垃])`, "g"), "可以"],
+  [new RegExp(`${PARTY}可(?![以否能用靠见观行持变支乐疑燃供辨信]|回收[物垃]|转换?[债股])`, "g"), "可以"],
+  // Words that the check does not know as a duty or a permission, in the claim and its sources alike
+  [new RegExp(`\\b(?:[Mm]ust(?: not)?|may|May(?= \\p{Ll})|is not required to)\\b${UNSTATED}`, "gu"), (match) => ({ must: "has to", "must not": "has to not", may: "gets to" })[match.toLowerCase()] ?? "has not to"],
+  [new RegExp(`(?:应当|必须|不得|(?<!不)可以)${UNSTATED_HAN}`, "gu"), (match) => ({ 不得: "不要", 可以: "能" })[match] ?? "要"],
   [/每个(?=月)/g, "每"],
   [/每日/g, "每天"],
   [/星期(?=[一二三四五六日天])/g, "周"],

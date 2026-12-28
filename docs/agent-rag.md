@@ -432,7 +432,7 @@ Durable agent task 对外暴露一个轻量 goal plan，让前端 Agent Run Cent
 
 - 数字、百分比、金额、日期、星期、钟点、单位和区间：`$5 million` 和 `5,000,000 dollars`，`5 March 2024` 和 `2024-03-05`，`17:00` 和 `5 p.m.`，`5-7 days` 和 `5 to 7 days`，“伍拾万元整”和“¥500,000”，“1亿5000万元”和“1.5亿元”，“三至五万元”和“3万元至5万元”，“三十日内”和“30天内”。`¥`、“人民币”只有在答案和来源都没提到别的币种时才当作“元”。
 - 严格相等的时间：`3 years` 和 `36 months`，`two weeks` 和 `14 days`，`1.5 hours` 和 `90 minutes`，中文同理。`one month` 和 `30 days` 不相等，不换。
-- 同一种要求的不同说法：`shall not`、`is not allowed to` 和 `must not`，`not less than` 和 `at least`，“应”“须”“必须”和“应当”，“不超过”和“最多”，“如果”和“若”。
+- 同一种要求的不同说法：`shall not`、`is not allowed to` 和 `must not`，`not less than` 和 `at least`，“应”“须”“必须”和“应当”，“不超过”和“最多”，“如果”和“若”。只在句子确实这样要求或允许时才换：来源是 `Do tenants have to pay? No.`、`whether tenants have to pay`、`tenants may have to pay`，或者“乙方是否应支付”“如果乙方应支付，……”，都不能证明 `Tenants must pay` 或“乙方应当支付”。
 - 英式和美式拼写，`pre-trained` 和 `pretrained` 这类连字符，`such as` 和 `like`，`e.g.` 和 `for example`。
 - 句首什么都没说明的 `Specifically,`、`According to the document,`、“具体来说，”；论文写 `we`、答案说 `the authors`（来源里有引文或受访者说的 `we` 时不换）。
 
