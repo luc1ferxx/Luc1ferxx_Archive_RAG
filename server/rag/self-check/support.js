@@ -258,12 +258,13 @@ const mixesJoinedLines = (claimText, supportText, seams) => {
       supportText.slice(seam + end.length),
       end + start,
     ].map((part) => new Set(listTerms(part)));
+    const elsewhere = new Set([supportText.slice(0, seam), supportText.slice(seam + end.length + start.length)].flatMap(listTerms));
     const sides = claimTerms.filter((term) => before.has(term) !== behind.has(term)).map((term) => before.has(term));
 
     return (
       sides.includes(true) &&
       sides.includes(false) &&
-      (sides.indexOf(false) < sides.lastIndexOf(true) || !claimTerms.some((term) => near.has(term)))
+      (sides.indexOf(false) < sides.lastIndexOf(true) || !claimTerms.some((term) => near.has(term) && !elsewhere.has(term)))
     );
   });
 };
@@ -826,7 +827,10 @@ export const evaluateClaimAgainstCitations = ({
       polaritySupported &&
       assertionSupported &&
       tokenOverlap >= SUPPORT_TOKEN_OVERLAP_THRESHOLD;
-    const mixesLines = holds && mixesJoinedLines(factualInputClaim, segment, hanSeams);
+    // A sentence that stands on one line was not joined, also if it repeats the characters around a joint.
+    const standsOnOneLine = () =>
+      citations.some((citation) => CHECKABLE_CITATION_FIELDS.some((field) => String(citation?.[field] ?? "").includes(segment)));
+    const mixesLines = holds && mixesJoinedLines(factualInputClaim, segment, hanSeams) && !standsOnOneLine();
 
     return {
       supported: exactEvidenceMatch || (holds && !mixesLines),
@@ -1153,13 +1157,14 @@ const buildPredicateValueSlot = ({
 const buildContrastFactSignature = ({
   clause = "",
   citations = [],
+  read = writeOneWay,
 } = {}) => {
   const comparisonClause = String(clause ?? "").replace(
     /^.*?\bdiffer(?:s|ed|ent)?\b\s*:?\s*/i,
     ""
   );
   // "$5 million" and "$5,000,000" are no difference.
-  const factualClause = writeOneWay(
+  const factualClause = read(
     normalizeDocumentReportiveClaim({
       claimText: comparisonClause,
       documentAliases: citations.flatMap((citation) =>
@@ -1174,7 +1179,7 @@ const buildContrastFactSignature = ({
   });
   const supportTerms = new Set(
     buildCitationSupportSegments(citations).flatMap((segment) =>
-      extractFactTerms(writeOneWay(segment))
+      extractFactTerms(read(segment))
     )
   );
   const groundedTerms = extractFactTerms(
@@ -1282,6 +1287,7 @@ const buildContrastFactSignature = ({
       EXCLUSIVE_RELATION_PATTERN.test(predicatePrefix),
     scopeTerms: uniqueValues(scopeTerms),
     values: uniqueValues(values),
+    ...(read === writeOneWay ? { asWritten: buildContrastFactSignature({ clause, citations, read: (text) => text }) } : {}),
   };
 };
 
@@ -1298,7 +1304,7 @@ const hasPredicateValueContrast = (factSignatures = []) => {
   );
 };
 
-const hasSubstantiveContrast = (factSignatures = []) => {
+const hasContrast = (factSignatures = []) => {
   if (factSignatures.length < 2) {
     return false;
   }
@@ -1450,6 +1456,14 @@ const hasSubstantiveContrast = (factSignatures = []) => {
     new Set(controlledValueSignatures).size > 1
   );
 };
+
+const listFacts = ({ anchors, controlledValues, modality }) => [anchors, controlledValues, modality].map(serializeValues).join();
+
+// "Allowed" and "not allowed", or "3 p.m." and "11 a.m.", are a difference as written and none in one notation, which knows
+// one of the two as a duty or a time. What is the same in one notation is no difference, however it is written.
+const hasSubstantiveContrast = (factSignatures = []) =>
+  hasContrast(factSignatures) ||
+  (new Set(factSignatures.map(listFacts)).size > 1 && hasContrast(factSignatures.map(({ asWritten }) => asWritten)));
 
 const buildDifferenceClaimEntry = ({
   claim,

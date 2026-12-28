@@ -513,7 +513,11 @@ const buildDocEvidenceEntries = (bundle) => {
     const entry = entriesByDocId.get(docId);
     entry.ranks.push(result.rank);
 
-    for (const sentence of listEvidenceSentences(result.document.pageContent)) {
+    const { metadata, pageContent = "" } = result.document;
+    // Every chunk of a section starts with its heading. The text below does not go on from there.
+    const heading = metadata?.sectionHeading && pageContent.startsWith(metadata.sectionHeading) ? metadata.sectionHeading : "";
+
+    for (const sentence of [heading, pageContent.slice(heading.length)].flatMap(listEvidenceSentences)) {
       const canonical = normalizeComparableSentence(sentence);
 
       // A bare heading quoted on its own states nothing.

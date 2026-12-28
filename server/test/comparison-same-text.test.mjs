@@ -247,6 +247,32 @@ test("a sentence with an abbreviation is quoted on one line", async () => {
   assert.match(response.text, /^- Acme Inc\. shall pay J\. Smith approx\. EUR 500 within 15 days\. \[Source 2\]$/m);
 });
 
+// Which Chinese lines are one sentence is a guess, and nothing checks a quote.
+test("a quote of Chinese lines shows where they meet", async () => {
+  const contract = (rate) =>
+    `合同签订后七日内，买方支付合同总价百分之三十的预付款给卖方\n全部设备安装调试完毕并通过最终验收后，支付百分之${rate}的验收款\n剩余百分之五作为质保金，质保期满无质量问题后一次性无息付清。`;
+  const { response } = await compare({ alpha: contract("二十五"), gamma: contract("三十五") });
+
+  assert.match(response.text, /支付百分之二十五的验收款(?: | \[Source 1\]\n- )剩余百分之五作为质保金/);
+  assert.match(response.text, /支付百分之三十五的验收款(?: | \[Source 2\]\n- )剩余百分之五作为质保金/);
+});
+
+test("the line that a later excerpt repeats as its heading is not quoted as the beginning of its first sentence", async () => {
+  const leaves = "婚假 产假 丧假 年假 事假 探亲假 陪产假 育儿假 哺乳假 调休假 学习假 护理假 公假 工伤假 节育假 隔离假 搬家假 志愿假".split(" ");
+  const rules = (years) =>
+    [
+      "员工请假应当提前三天在OA系统中提交申请，经部门负责人批准以后方可离岗，未经批准离岗的按照旷工处理。",
+      ...leaves.map((leave, index) => `${leave}的申请应当附上相应的证明材料，由人力资源部负责审核并且保存${index + years}年，材料不齐全的退回本人补充，补充以后重新计算审批的时间。`),
+    ].join("").match(/.{1,34}/gu).join("\n");
+  const { evidenceCitations, response } = await compare({ alpha: rules(10), gamma: rules(20) }, { retrieved: [1] });
+
+  const [heading] = evidenceCitations[0].evidenceText.split("\n");
+
+  assert.match(heading, /^员工请假.+方可离$/);
+  assert.match(response.text, new RegExp(`^- ${heading} \\[Source 1\\]$`, "m"));
+  assert.doesNotMatch(response.text, new RegExp(`${heading}(?! \\[Source)`));
+});
+
 test("clauses that end in Inc. or Ltd. are quoted apart, each with its own number", async () => {
   for (const [one, two, three] of [["1.", "2.", "3."], ["(a)", "(b)", "(c)"], ["a.", "b.", "c."], ["A.", "B.", "C."]]) {
     const contract = (seller) =>
