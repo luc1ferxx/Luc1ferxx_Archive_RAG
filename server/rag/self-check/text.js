@@ -308,8 +308,9 @@ const readEnglishNumbers = (words) => {
   for (const { 0: and, index } of words.matchAll(/\s+and\s+/gi)) {
     const [first, second] = [words.slice(0, index), words.slice(index + and.length)];
     const numbers = [first, second].map(parseEnglishIntegerWords);
-    // The first figure of "fifty and one hundred thousand" can be 50,000.
-    const saysScaleOnce = /(?:thousand|million)$/i.test(second) && !/thousand|million/i.test(first);
+    // The first figure of "fifty and one hundred thousand" can be 50,000, and that of "two and three hundred" 200.
+    const saysScaleOnce =
+      (/(?:thousand|million)$/i.test(second) && !/thousand|million/i.test(first)) || (/hundred$/i.test(second) && numbers[0] < 10);
 
     if (numbers.every(Number.isFinite) && !saysScaleOnce) {
       return numbers.join(and);

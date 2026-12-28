@@ -65,7 +65,7 @@ const NOTATIONS = [
   ["The fee is _.", ["5%", "**five** percent", "5 %", "5 percent", "5 per cent", "five percent", "5 pct", "$5\\%$", "5.0%", "five percent (5%)"], ["0.5%", "5 percentage points", "15%", "five percent (4%)", "€5"]],
   ["The fee is _.", ["$5,000,000", "$5 million", "$5m", "$5 mn", "5 million dollars", "five million dollars", "$5,000,000.00", "five million dollars ($5,000,000)"], ["$5 billion", "€5 million", "$500,000", "5 million Canadian dollars", "-$5 million"]],
   ["The fee is _.", ["US$500", "USD 500", "500 USD", "500 U.S. dollars", "five hundred US dollars"], ["500 euros", "US$5,000"]],
-  ["The fee is _.", ["€20,000", "EUR 20k", "20 000 euros", "20 thousand euros", "€20 000"], ["£20,000", "€200,000"]],
+  ["The fee is _.", ["€20,000", "EUR 20k", "EUR20,000", "20 000 euros", "20 thousand euros", "€20 000"], ["£20,000", "€200,000"]],
   ["The fee is _.", ["$1,000,000", "a million dollars", "one million dollars"], ["a billion dollars"]],
   ["The fee is _.", ["€500,000", "half a million euros", "0.5 million euros"], ["a million euros", "€50,000"]],
   ["The fee is _.", ["5 euros less", "five euros less"], ["5 euros", "€5", "five euros", "5 euros more"]],
@@ -82,9 +82,13 @@ const NOTATIONS = [
   ["The fee is _.", ["5 to 7 euros", "5-7 euros", "€5-7", "€5–€7", "five to seven euros"], ["€7", "5 to 8 euros", "€5 - 7 days"]],
   ["费用为_。", ["50万元", "¥500,000", "人民币50万元", "RMB 500,000", "伍拾万元整", "五十万元", "500,000元", "500,000 yuan", "人民币伍拾万元整（¥500,000.00）", "人民币（大写）伍拾万元整（小写：¥500,000.00）"], ["$500000", "5万元", "500万元", "几十万元"]],
   ["工资为_。", ["12,000元", "1万2千元", "1.2万元", "1万2000元", "一万二千元"], ["1万2元", "2000元"]],
+  ["罚款为_。", ["5000元至1万元", "5000至1万元"], ["5000元至10万元", "500至1万元"]],
+  ["押金为_。", ["5万元", "5万元人民币", "RMB5万元"], ["5元人民币", "5万美元"]],
+  ["Revenue was _.", ["RMB 5.2 billion", "RMB5.2 billion", "5.2 billion yuan"], ["RMB 5.2 million", "$5.2 billion"]],
+  ["The set has _.", ["100,000 to 200,000 rows", "100k-200k rows", "100k to 200k rows"], ["100 to 200 rows", "100k-300k rows"]],
   ["注册资本为_。", ["1.5亿元", "一亿五千万元", "1亿5000万元", "壹亿伍仟万元整", "150,000,000元"], ["1亿元", "5000万元"]],
   ["费用为_。", ["3千万元", "3000万元", "三千万元", "30,000,000元"], ["300,000,000元", "30万元"]],
-  ["费用为_。", ["3万元至5万元", "三至五万元", "3-5万元", "30,000元至50,000元"], ["3至50000元", "3万元至6万元", "3至5元"]],
+  ["费用为_。", ["3万元至5万元", "三至五万元", "3-5万元", "3万-5万元", "30,000元至50,000元"], ["3至50000元", "3万元至6万元", "3至5元"]],
   ["费用为_。", ["三至五千元", "3至5千元", "3000元至5000元", "三千至五千元"], ["3至5000元", "3元至5000元"]],
   ["费用为_。", ["三百万至五百万元", "三到五百万元", "三百至五百万元", "300-500万元"], ["300至5000000元", "3万元至500万元"]],
   ["费用为_。", ["五十至二百万元", "50万元至200万元", "50-200万元"], ["50元至200万元", "五十元至二百万元"]],
@@ -118,7 +122,7 @@ const NOTATIONS = [
   ["The contract ends on _.", ["5 March 2024", "March 5, 2024", "5th of March, 2024", "Mar. 5, 2024", "2024-03-05", "2024/3/5"], ["3 May 2024", "2024-05-03", "March 15, 2024", "05/03/2024"]],
   ["The contract ends on _.", ["13/01/2024", "01/13/2024", "13.1.2024", "January 13, 2024"], ["13/02/2024"]],
   ["The contract ends on _ next year.", ["March 5", "Mar. 5", "March 5th", "5 March", "5th of March"], ["May 3", "March 15"]],
-  ["The sale runs from _.", ["March 5 to April 7", "March 5 – April 7", "5 March to 7 April"], ["March 5 to April 17"]],
+  ["The sale runs from _.", ["March 5 to April 7", "March 5 – April 7", "March 5-April 7", "5 March to 7 April", "5 March–7 April"], ["March 5 to April 17"]],
   ["On March 5, _ people came.", ["2,000", "two thousand"], ["200"]],
   ["The sale runs from _.", ["March 10 to April 15", "March 10 to 15 April"], ["March 10 to March 15"]],
   ["The report covers _.", ["March 2024", "Mar 2024", "Mar. 2024"], ["May 2024", "March 2023"]],
@@ -129,7 +133,7 @@ const NOTATIONS = [
   ["合同有效期为_。", ["3年2个月", " 3 年 2 个月"], ["2年3个月"]],
   ["合同自_起生效。", ["2024-03-05", "二〇二四年三月五日"], ["2024年5月3日"]],
   ["展览于_举行。", ["3月5日至4月7日", "3月5日-4月7日"], ["3月5日至5月7日"]],
-  ["展览于_举行。", ["3月5日至3月7日", "3月5日至7日", "3月5日-7日"], ["3月5日至8日", "4月5日至7日"]],
+  ["展览于_举行。", ["3月5日至3月7日", "3月5日至7日", "3月5日-7日", "3月5-7日"], ["3月5日至8日", "4月5日至7日"]],
   ["投标于_截止。", ["2024年3月5日17:00", "2024年3月5日17时", "2024-03-05 17:00", "2024年3月5日下午5点"], ["2024年3月5日15:00", "2024年3月6日17:00"]],
   ["会议于_开始。", ["2024年3月5日晚8点", "2024年3月5日20:00"], ["2024年3月5日早8点"]],
   ["合同自_起生效。", ["2024年3月5日", "2024-03-05", "二〇二四年三月五日", "2024年03月05日"], ["2024年5月3日"]],
@@ -137,17 +141,19 @@ const NOTATIONS = [
   ["The office closes at _.", ["5:30 p.m.", "5:30 PM", "17:30"], ["5:30 a.m.", "7:30", "5 p.m."]],
   ["The office closes at _.", ["5 p.m.", "17:00 hrs", "17:00 hours"], ["5 a.m.", "15:00 hrs"]],
   ["The office is open _.", ["between 5 p.m. and 8 p.m.", "between 5 and 8 p.m."], ["between 5 a.m. and 8 p.m."]],
-  ["The office is open from _.", ["9 a.m. to 5 p.m.", "9:00 to 17:00", "9 AM - 5 PM", "9am–5pm"], ["9 p.m. to 5 a.m.", "9 a.m. to 6 p.m."]],
+  ["The office is open from _.", ["9 a.m. to 5 p.m.", "9 a.m.-5 p.m.", "9:00 to 17:00", "9 AM - 5 PM", "9am–5pm"], ["9 p.m. to 5 a.m.", "9 a.m. to 6 p.m."]],
   ["The office is open from _.", ["5 p.m. to 8 p.m.", "5 to 8 p.m.", "5-8 pm", "17:00 to 20:00"], ["5 a.m. to 8 p.m.", "8 p.m."]],
   ["会议在_开始。", ["15:30", "15时30分", "下午3点30分", "15点半"], ["3:30", "15:00"]],
+  ["会议在_开始。", ["15:15", " 15 点 15 分", "15点15分"], ["15:50", "15点"]],
+  ["会议在_开始。", ["9:30", "09:30", "09时30分", "9点30分"], ["9:00", "10:30"]],
   ["会议在_开始。", ["下午3点半", "下午3:30", "15:30"], ["上午3:30", "下午4:30"]],
   ["会议在_开始。", ["晚上8点", "晚8点", "20:00"], ["早上8点", "上午8:00"]],
   ["会议在_开始。", ["下午三点", "下午3点", "15:00"], ["上午三点", "下午四点"]],
   ["会议在_开始。", ["上午九时三十分", "上午9:30", "上午9点半"], ["上午9:00"]],
   ["会议在_开始。", ["下午三点一刻", "下午3点15分", "15:15"], ["下午3点", "下午3点45分"]],
-  ["参观时间为_。", ["9:00至17:00", "9时至17时", "上午9点至下午5点"], ["9时至18时"]],
+  ["参观时间为_。", ["9:00至17:00", "9时至17时", "9-17点", "上午9点至下午5点"], ["9时至18时"]],
   ["门诊时间为_。", ["上午9:00-12:00，下午2:00-5:00", "上午9:00至12:00，下午2:00至5:00"], ["上午9:00-12:00，下午3:00-5:00"]],
-  ["门诊时间为_。", ["下午2:00至5:00", "下午2点到下午5点", "14:00-17:00"], ["上午2:00至5:00", "14:00-18:00"]],
+  ["门诊时间为_。", ["下午2:00至5:00", "下午2点到下午5点", "下午2-5点", "14:00-17:00"], ["上午2:00至5:00", "14:00-18:00"]],
   ["营业时间为_。", ["周一至周五", "周一到周五", "星期一至星期五"], ["周一至周六"]],
   ["The office is open _.", ["Monday to Friday", "Mon-Fri", "Mon. – Fri.", "Monday through Friday", "Mondays to Fridays"], ["Mon-Sat", "Tuesday to Friday"]],
   ["营业时间为周一至周五_。", ["9:00-17:30", "上午9:00至下午5:30"], ["9:00-18:30"]],
@@ -161,6 +167,8 @@ const NOTATIONS = [
   ["The dose is _.", ["5 millilitres", "5 ml"], ["5 mm", "5 litres"]],
   ["The tank holds _.", ["20 litres", "20 L", "20 l"], ["20 ml", "20 m"]],
   ["水箱容量为_。", ["20升", "20L"], ["20毫升"]],
+  ["水泵流量为_。", ["20升/分钟", "20L/min"], ["20毫升/分钟", "20升/天"]],
+  ["The limit is _.", ["10 micrograms per litre", "10 µg/L", "10 mcg per liter"], ["10 mg/L", "10 µg/ml"]],
   ["该路段限速_。", ["50公里/小时", "50 km/h"], ["50公里/天", "50 m/h"]],
   ["该药_服用3次。", ["每天", "每日"], ["每周"]],
   ["The bolt measures _.", ["5 millimetres", "5 mm"], ["5 cm"]],
@@ -218,6 +226,8 @@ const NOTATIONS = [
   ["The seller _ refuse the 5 items.", ["cannot", "can't", "can not"], ["can"]],
   ["乙方_在10天内付款。", ["应当", "应", "必须", "须"], ["可以", "无需"]],
   ["公司_在10天内付款。", ["应当", "应", "必须", "须"], ["可以", "无需"]],
+  ["公司对于投诉_在5天内答复。", ["应当", "应", "必须", "须"], ["可以", "无须"]],
+  ["乙方_转租5间房。", ["不得", "不应", "不应当"], ["应当", "可以"]],
   ["考生_携带2支铅笔。", ["必须", "须", "应当"], ["可以"]],
   ["押金_在10天内支付。", ["必须", "须"], ["无须", "可以"]],
   ["业主_使用2个车位。", ["可以", "可"], ["不可"]],
@@ -330,6 +340,12 @@ test("what is no other notation stays as it is", () => {
     "下午三方会谈，公司提出五点建议，评分为3.5点。",
     "第3名以上，住户在3楼以上，人数最多为宜，每月5日内付款，当月的10日内发放。",
     "相应的供应商响应了回应，反应和对应关系适应了效应。",
+    "应税收入和应纳税额，应缴款项和应退费用，应发工资和应计利息，为应对风险，企业应对风险的能力，一应俱全，应试者。",
+    "购票须知和入住须知，押金毋须支付，无须盖章，胡须。",
+    "银行发生可疑交易，学校产生可燃气体和可回收物，供应商可信度，公司可供分配利润。",
+    "会议晚一点开始，孩子们早一点睡觉。",
+    "The time that the buyer has to cancel, the best rooms the hotel has to offer, and what guests have to say.",
+    "How many days do customers have to return the 5 items?",
     "乙方须知，甲方不可抗力条款，乙方不可分割的权利，租户不可见的数据，若干文件。",
     "饮料例如果汁共5元，每个房间3人，每周天数为5天，周一到公司，周五-休息，放假到周五。",
     "Ms. Grey bought Part 10-12 and a 5G phone in the 90's.",
@@ -338,6 +354,10 @@ test("what is no other notation stays as it is", () => {
   }
   for (const [text, written] of [
     ["The trains leave at 5 and 8 p.m.", "The trains leave at 5 and 20:00."],
+    // Five dollars or five million: only what a range says of both ends is written out.
+    ["The plants cost $5, $7 and $9 million, $5 or $7m, €5/€7k, 5 and 7k, and 80, 10 and 10k.", "The plants cost $5, $7 and $9 million, $5 or $7 m, €5/€7k, 5 and 7k, and 80, 10 and 10k."],
+    ["The tree has 2k leaves, where k is the depth.", "The tree has 2k leaves, where k is the depth."],
+    ["注册资本分别为500、300和200万元，由5000降至3000万元，为2或3万元。", "注册资本分别为500、300和200万元,由5000降至3000万元,为2或3万元。"],
     ["The level is 3.5 to 8 p.m.", "The level is 3.5 to 20:00."],
     ["Come on 5 March 2-5 p.m. or on March 6 – 8 p.m. for lunch.", "Come on March 5 14:00 to 17:00 or on March 6 – 20:00 for lunch."],
     ["At 17:30 the 8 amps fuse blew, at 9:00 it was new.", "At 17:30 the 8 amps fuse blew, at 9:00 a.m. it was new."],
@@ -388,8 +408,33 @@ test("who does what, how much and when stays, whatever the notation", () => {
     ["工期为3周年。", [], ["工期为21天。"]],
     ["酒吧营业至晚上1点。", [], ["酒吧营业至下午1点。"]],
     ["乙方不是必须支付50元押金。", [], ["乙方不应支付50元押金。"]],
+    ["押金毋须支付。", [], ["押金必须支付。"]],
+    ["购票须知：儿童可以免费入园。", [], ["儿童必须购票。"]],
+    ["申请人须携带2份原件，复印件不予受理。", [], ["申请人不应携带2份原件。"]],
+    ["发票应当在三十日内开具。", ["发票应当在30天内开具。"], ["发票可以在30天内开具。"]],
+    ["为应对疫情，医院增加了50张床位。", [], ["医院必须增加50张床位。"]],
+    ["企业应对风险时可以降低成本。", [], ["企业必须降低成本。"]],
+    ["公司应对员工进行2次培训。", ["公司应当对员工进行两次培训。"], ["公司可以对员工进行2次培训。"]],
+    ["纳税人发生应税行为可以开具发票。", [], ["纳税人必须开具发票。"]],
+    ["发生可疑交易时，银行应当在5个工作日内上报。", [], ["银行可以在5个工作日内上报。"]],
     ["The magazine costs A$5.", [], ["The magazine costs 5 dollars."]],
     ["The fee is -5 euros.", [], ["The fee is €5."]],
+    ["By 3 March 200 000 people had voted.", [], ["By March 3.2 million people had voted.", "By March 3,200,000 people had voted."]],
+    // The scale of the last figure can be that of the others.
+    ["The fund invests EUR 5 to EUR 7 million.", ["The fund invests €5 million to €7 million."], ["The fund invests €5 to €7,000,000."]],
+    ["The corpus has between 10 and 20k texts.", [], ["The corpus has between 10 and 20,000 texts."]],
+    ["The salary is 40–50k euros.", [], ["The salary is 40 to 50,000 euros."]],
+    ["Net profit fell from $12 to $9 million.", [], ["Net profit fell from $12 to $9,000,000."]],
+    ["The plants cost €5, €7 and €9 million.", [], ["The plants cost €5, €7 and €9,000,000."]],
+    ["The fine is $5 or $7m.", [], ["The fine is $5 or $7,000,000."]],
+    ["The company cut the price of Model 3 to $30k.", ["The company cut the price of Model 3 to $30,000."], ["The company cut the price of Model 3 to $3,000."]],
+    ["Plots of two and three hundred square metres are sold.", [], ["Plots of 2 and 300 square metres are sold."]],
+    ["The event drew between a hundred and a thousand people.", [], ["The event drew 101,000 people."]],
+    ["净利润由5,000降至3,000万元。", [], ["净利润由5,000降至30,000,000元。"]],
+    ["香港员工的最低工资为每小时40元。", [], ["香港员工的最低工资为每小时人民币40元。"]],
+    ["租金应当在每月1日至5日内支付。", [], ["租金应当在每月1至5天内支付。"]],
+    ["仓库5:00关门。当库存低于20时，系统自动补货。", [], ["仓库上午5:00关门。"]],
+    ["会议晚一点开始。", [], ["会议晚上1点开始。"]],
     ["The contract runs for 2 or 3 years.", [], ["The contract runs for 2 or 36 months."]],
     ["项目二期投资5000元。", [], ["项目两期投资5000元。"]],
     // "17:30" says that "9:00" is in the morning, "晚" that it is not.
@@ -401,6 +446,14 @@ test("who does what, how much and when stays, whatever the notation", () => {
     ["If the rent is not paid, the tenant has to pay 5 euros.", ["If the rent is not paid, the tenant must pay 5 euros."], ["If the rent is not paid, the tenant need not pay 5 euros."]],
     ["No vehicle lighter than 3.5 tonnes has to pay 5 euros.", [], ["No vehicle lighter than 3.5 tonnes must pay 5 euros."]],
     ["No visitor of the U.S. Embassy has to pay 5 euros.", [], ["No visitor of the U.S. Embassy must pay 5 euros."]],
+    ["No visitor in bldg. 5 has to register.", [], ["No visitor in bldg. 5 shall register."]],
+    ["No employee of Miller GmbH & Co. KG is obliged to pay 5 euros.", [], ["No employee of Miller GmbH & Co. KG shall pay 5 euros."]],
+    [`No visitor of the exhibition ${"with paintings of the region ".repeat(9)}has to pay 5 euros.`, [], ["No visitor of the exhibition must pay 5 euros."]],
+    ["Nowhere in the building do visitors have to pay 5 euros.", [], ["Nowhere in the building shall visitors pay 5 euros."]],
+    ["4.2 If the rent is not paid, the tenant has to pay 5 euros.", ["If the rent is not paid, the tenant must pay 5 euros."], ["If the rent is paid, the tenant must pay 5 euros."]],
+    ["- If the rent is not paid, the tenant has to pay 5 euros.", ["If the rent is not paid, the tenant must pay 5 euros."], []],
+    ["The time that consumers have to cancel the contract is 14 days.", [], ["Consumers must cancel the contract."]],
+    ["The brochure lists the 5 museums the city has to offer.", [], ["The city must offer 5 museums."]],
     ["Hardly any tenant has to pay 5 euros.", [], ["Hardly any tenant must pay 5 euros."]],
     ["If the alarm rings, no nurse, doctor or visitor has to pay 5 euros.", [], ["If the alarm rings, no nurse, doctor or visitor must pay 5 euros."]],
     ["In the event that the rent is not paid within 2.5 days, the tenant has to pay 5 euros.", ["In the event that the rent is not paid within 2.5 days, the tenant must pay 5 euros."], []],
@@ -460,6 +513,21 @@ test("what an answer says of the authors, the paper says with \"we\"", () => {
     ["Nurse (Berlin): It was a hard year. We like the 5 designs.", [], ["The authors like the 5 designs."]],
     ["We like the 5 designs. (Nurse 2)", [], ["The authors like the 5 designs."]],
     ["Abstract: Models are slow. We use 5 layers.", ["The authors use 5 layers."], []],
+    ["Abstract: We use 5 layers.", ["The authors use 5 layers."], []],
+    ["Q1: Are models slow?\nWe use 5 layers.", ["The authors use 5 layers."], []],
+    ["Experiment 1: Layers\nWe use 5 layers.", ["The authors use 5 layers."], []],
+    ["We use 5 layers on 8 P100 GPUs. Speaker 1 asks. We interviewed 12 nurses (P1–P12). We use a decoder (see Table 2).", ["The authors use 5 layers on 8 P100 GPUs."], []],
+    ["Table 1: Examples of tweets\nnegative We hate the 5 phones.", [], ["The authors hate the 5 phones."]],
+    // Who has said it can stand behind the words, or before them at the start of a line, which the excerpt does not show.
+    ["It is easy. We like the 5 designs. (patient 7)", [], ["The authors like the 5 designs."]],
+    ["It is easy. We like the 5 designs. [Nurse A]", [], ["The authors like the 5 designs."]],
+    ["It is easy. We like the 5 designs (P7).", [], ["The authors like the 5 designs."]],
+    ["It is easy. We like the 5 designs. — Anna, 34", [], ["The authors like the 5 designs."]],
+    ["4 Results\nNurse: It is easy. We like the 5 designs.", [], ["The authors like the 5 designs."]],
+    ["4 Results\n- Midwife 4: It is easy. We like the 5 designs.", [], ["The authors like the 5 designs."]],
+    ["4 Results\nMaria: It is easy. We like the 5 designs.", [], ["The authors like the 5 designs."]],
+    ["Q. Is it easy? A. It was a hard year. We like the 5 designs.", [], ["The authors like the 5 designs."]],
+    ["Several nurses described the change: It is easy. We like the 5 designs.", [], ["The authors like the 5 designs."]],
   ]);
 });
 
@@ -484,6 +552,10 @@ test("the same value in two notations is no difference between two documents", (
     ["sets a fee of $5 million.", "sets a fee of $6,000,000.", true],
     ["allows breaks of 5 hrs.", "allows breaks of 5 hours.", false],
     ["allows breaks of 5 hrs.", "allows breaks of 5 min.", true],
+    ["says that tenants are allowed to keep pets.", "says that tenants are not allowed to keep pets.", true],
+    ["states that check-in starts at 3 p.m.", "states that check-in starts at 11 a.m.", true],
+    ["states that check-in starts at 3 p.m.", "states that check-in starts at 15:00.", false],
+    ["states that the office is closed on March 1st.", "states that the office is closed on May 1st.", true],
   ]) {
     assert.equal(isAccepted(["alpha", one, `The handbook ${one}`], ["beta", other, `The handbook ${other}`]), expected, `${one} / ${other}`);
   }
@@ -510,12 +582,12 @@ test("the judge is asked about a number in another notation, not about another n
 });
 
 test("a long text of one repeated piece is read in time", () => {
-  for (const piece of ["3万亿", "甲方应付款，", "5k ", "5 March ", "1,000,", "5 p.m. ", "not has to ", "“we", "min. ", "A. "]) {
-    const text = piece.repeat(Math.ceil(40_000 / piece.length));
+  for (const piece of ["3万亿", "甲方应付款，", "公司对于投诉在", "5k ", "$5 or ", "5 March ", "1,000,", "5 p.m. ", "not has to ", "B.A., B.S., M.A., ", "“we", "said: ", "min. ", "A. "]) {
+    const text = `${piece.repeat(Math.ceil(40_000 / piece.length))} shall pay.`;
     const startedAt = performance.now();
 
     writeOneWay(text);
-    evaluateClaimSupport({ answerText: "The authors pay five euros [Source 1].", citations: [{ rank: 1, docId: "doc-1", fileName: "report.pdf", evidenceText: text.slice(0, 3000) }] });
+    evaluateClaimSupport({ answerText: "The authors pay five euros [Source 1].", citations: [{ rank: 1, docId: "doc-1", fileName: "report.pdf", evidenceText: text.slice(-3000) }] });
     // The time of a quadratic pattern is a multiple of this, also on a slow computer.
     assert.ok(performance.now() - startedAt < 5_000, piece);
   }

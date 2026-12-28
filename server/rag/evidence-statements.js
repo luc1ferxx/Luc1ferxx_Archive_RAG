@@ -3,7 +3,7 @@
 // text (comparison-engine.js), and quotes the places where it is not the same
 // (answer-writer.js).
 import { getChunkOverlap } from "./config.js";
-import { isStructuralSectionHeading, joinWrappedLines } from "./self-check/attribution.js";
+import { isStructuralSectionHeading, joinWrappedLinesForQuotes } from "./self-check/attribution.js";
 import { hasClaimPredicate, isUncheckableClaimText } from "./self-check/claims.js";
 import { CJK_SENTENCE_SPLIT_SOURCE } from "./self-check/patterns.js";
 import { protectDottedAbbreviations, restoreProtectedPeriods } from "./self-check/text.js";
@@ -62,7 +62,7 @@ export const isBareHeadingSentence = (sentence = "") => {
   );
 };
 
-// joinWrappedLines joins a line that starts in lowercase onto any previous
+// joinWrappedLinesForQuotes joins a line that starts in lowercase onto any previous
 // line without final punctuation, a heading included ("Notice Period" / "the
 // supplier must ..."). A bare heading line is therefore kept apart before the
 // soft wraps around it are rejoined, so it is never glued onto the sentence
@@ -72,7 +72,7 @@ const joinEvidenceSoftWraps = (text = "") => {
   let wrappedLines = [];
   const flush = () => {
     if (wrappedLines.length > 0) {
-      blocks.push(joinWrappedLines(wrappedLines.join("\n")));
+      blocks.push(joinWrappedLinesForQuotes(wrappedLines.join("\n")));
       wrappedLines = [];
     }
   };

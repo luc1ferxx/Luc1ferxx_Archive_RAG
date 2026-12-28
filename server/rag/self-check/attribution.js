@@ -437,7 +437,7 @@ const listLines = (text) =>
     .map((line) => line.trim())
     .filter(Boolean);
 
-const computeJoinWrappedLines = (text = "") => {
+const computeJoinWrappedLines = (text = "", getGap = getHanWrapGap) => {
   const lines = listLines(text);
   const hanWraps = findHanWraps(lines);
   const joinedText = lines.reduce((joined, line, index) => {
@@ -445,7 +445,7 @@ const computeJoinWrappedLines = (text = "") => {
       return line;
     }
     if (hanWraps[index - 1]) {
-      return joined + getHanWrapGap(lines[index - 1], line) + line;
+      return joined + getGap(lines[index - 1], line) + line;
     }
 
     const wrapped =
@@ -457,6 +457,9 @@ const computeJoinWrappedLines = (text = "") => {
 
   return restoreProtectedPeriods(joinedText);
 };
+
+/** For a quote, which nothing checks: a space shows where two Chinese lines meet, since they can be two points of a list. */
+export const joinWrappedLinesForQuotes = (text) => computeJoinWrappedLines(text, () => " ");
 
 /** Where Chinese lines were joined: the last characters of the one and the first of the next, an English word whole. */
 const listHanSeams = (text) =>
