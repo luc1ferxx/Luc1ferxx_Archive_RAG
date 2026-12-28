@@ -207,6 +207,10 @@ test("what is no other notation stays as it is", () => {
 test("a statement is read in the notation of the sentence it is about", () => {
   checkTable([
     ["The fee is 20%. The deposit is 20 per cent.", ["The fee is 20 percent.", "The deposit is 20 percent.", "The deposit is 20%."], ["The rent is 20 percent."]],
+    // "has to" is no obligation to the check of one text, so "must" is not written that way for the "can" of another sentence.
+    ["The owner has to leave. The tenant can leave by noon.", [], ["The tenant must leave by noon."]],
+    ["The owner has to leave and the tenant can leave by noon.", [], ["The tenant must leave by noon."]],
+    ["The owner can stay. The tenant has to leave by noon.", ["The tenant must leave by noon."], ["The owner must stay."]],
     // One statement in two parts: the figures of the second say what the first is about.
     ["The rate fell in the years 1999 and 2000 when it was highest (32.9% and 32.8%).", ["The rate fell in the years 1999 and 2000 when it was highest (32.9 percent and 32.8 percent)."], ["The rate fell in the years 1999 and 2000 when it was highest (32.9 percent and 32.7 percent)."]],
   ]);

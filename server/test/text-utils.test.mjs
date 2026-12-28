@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeSearchText, normalizeToken, tokenize } from "../rag/text-utils.js";
+import { normalizeSearchText, normalizeToken, normalizeWhitespace, tokenize } from "../rag/text-utils.js";
 
 test("tokenize keeps ASCII and Chinese tokens as they were", () => {
   assert.deepEqual(tokenize("What's the GPT-4 notice period (30 days)?"), [
@@ -20,4 +20,11 @@ test("tokenize reads Korean, Cyrillic and accented Latin as whole words", () => 
   assert.deepEqual(tokenize("Kündigungsfrist für Mieter"), ["kündigungsfrist", "für", "mieter"]);
   assert.equal(normalizeSearchText("Préavis de résiliation — Срок!"), "préavis de résiliation срок");
   assert.equal(normalizeToken("«Договор»,"), "договор");
+});
+
+test("the radicals a PDF stores instead of characters are read as the characters", () => {
+  // U+2F45, U+2F64: compatibility characters. U+2ED3, U+2ED4: only the table knows them.
+  assert.equal(normalizeWhitespace("⼄⽅使⽤⻓期⻔禁"), "乙方使用长期门禁");
+  assert.deepEqual(tokenize("⼄⽅⻓期"), tokenize("乙方长期"));
+  assert.equal(normalizeWhitespace("ﬁ ① Ａ （一），"), "ﬁ ① Ａ （一），");
 });

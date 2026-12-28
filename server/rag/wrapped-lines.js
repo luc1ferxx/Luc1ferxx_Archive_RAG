@@ -18,35 +18,50 @@ const STARTS_ITEM =
   /^(?:第[零〇一二两三四五六七八九十百\d]+[编章节条款项部]|[(（]?(?:[一二三四五六七八九十]{1,3}|\d{1,3}|[a-z])(?:[)）、．]|\.(?!\d))|[①-⑳•●○■□▪◆◇※·*–—-]|[^，。；,;]{1,14}[:：])/iu;
 // What cannot be cut at the end of a line: a word, a number, a character with the mark behind it.
 const FIRST_PIECE = new RegExp(`^(?:${WIDE}|(?:(?!${WIDE})\\S)+)[，。、；：！？）》」』”’]*`, "u");
+const STARTS_WITH_PARTY = /^\p{Script=Han}{1,3}方/u;
 const NEARBY = 3; // lines
-const MIN_WIDTH = 16; // characters
+const MIN_WIDTH = 25; // characters
 const INDENT = 2; // characters: the first line of a paragraph
 const countNarrow = (text) => text.replace(WIDE_CHARACTER, "").length;
 const getWidth = (text) => text.length - countNarrow(text) / 2;
 
+/** "采购部门负责..." and "财务部门负责...", "甲方负责..." and "乙方负责...": two points of a list. */
+const beginAlike = (line, next) =>
+  (STARTS_WITH_PARTY.test(line) && STARTS_WITH_PARTY.test(next)) ||
+  [...line.slice(0, 8)].filter((character, index) => character === next[index]).length > 1;
+
+/** Whether the next word would not have fitted on the line, which is as wide as the lines nearby. */
+const isFull = (lines, index, startsParagraph) => {
+  const line = lines[index];
+  const widest = lines
+    .slice(Math.max(0, index - NEARBY), index + NEARBY + 1)
+    .reduce((wide, other) => (getWidth(other) > getWidth(wide) ? other : wide));
+  const room = getWidth(widest) - getWidth(line);
+  const word = getWidth(FIRST_PIECE.exec(lines[index + 1] ?? "")?.[0] ?? "");
+  // The width of letters and digits is a guess: half a Chinese character, give or take a fifth.
+  const error = (countNarrow(widest) + countNarrow(line)) / 5;
+
+  return room - error < word || (startsParagraph && room + error > INDENT - 1 && room - error < word + INDENT);
+};
+
 /**
- * After which lines a Chinese sentence goes on (one entry a line). What shows it is the layout: the line ends in a comma,
- * or the next word would not have fitted on it, as wide as the widest line nearby is; no gap cuts it; and the lines it goes
- * on in reach a "。". Two rows of a table, two parties and the points of a slide stay apart.
- * shortcut: for the claim check and its quotes only, and few lines of a text full of English are found; when ingest
- * joins Chinese lines, which knows the geometry of the page (pdf-paragraphs.js), this can go.
+ * After which lines a Chinese sentence goes on (one entry a line). What shows it is the layout: the line is full or ends
+ * in a comma, no gap cuts it, and the lines it goes on in reach a "。". The last but one also has a mark inside, as prose
+ * has and the points of a list seldom have. Two rows of a table, two parties and the points of a slide stay apart.
+ * shortcut: for the claim check and its quotes only; lines of narrow columns, and most lines full of English, stay
+ * apart too. When ingest joins Chinese lines, which knows the geometry of the page (pdf-paragraphs.js), this can go.
  */
 export const findHanWraps = (lines = []) => {
   const goesOn = [];
 
   lines.forEach((line, index) => {
     const next = lines[index + 1] ?? "";
-    const widest = lines
-      .slice(Math.max(0, index - NEARBY), index + NEARBY + 1)
-      .reduce((wide, other) => (getWidth(other) > getWidth(wide) ? other : wide));
-    // The width of letters and digits is a guess: half a Chinese character, give or take a fifth.
-    const room = getWidth(widest) - getWidth(line) - (countNarrow(widest) + countNarrow(line)) / 5;
 
     goesOn.push(
-      getWidth(line) >= MIN_WIDTH &&
-        (/[，、]$/.test(line) || room < getWidth(FIRST_PIECE.exec(next)?.[0] ?? "") + (goesOn[index - 1] ? 1 : 1 + INDENT)) &&
-        /\p{Script=Han}/u.test(line) &&
+      /\p{Script=Han}/u.test(line) &&
         !/[.!?。！？:：;；]$/.test(line) &&
+        getWidth(line) >= MIN_WIDTH &&
+        (/[，、]$/.test(line) || (!beginAlike(line, next) && isFull(lines, index, !goesOn[index - 1]))) &&
         !GAP.test(line) &&
         !GAP.test(next) &&
         !STARTS_ITEM.test(next.normalize("NFKC")) &&
@@ -54,7 +69,8 @@ export const findHanWraps = (lines = []) => {
     );
   });
   for (let index = lines.length - 1; index >= 0; index -= 1) {
-    goesOn[index] &&= /[。！？；]/.test(lines[index + 1] ?? "") || Boolean(goesOn[index + 1]);
+    goesOn[index] &&=
+      Boolean(goesOn[index + 1]) || (/[，、。；：（）“”,;:()]/.test(lines[index]) && /[。！？；]/.test(lines[index + 1] ?? ""));
   }
 
   return goesOn;

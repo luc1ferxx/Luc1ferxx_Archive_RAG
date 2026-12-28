@@ -8,6 +8,7 @@ import { evaluateDocumentEvidence } from "../rag/agent-self-check.js";
 import {
   buildCitationSupportSentences,
   getCitationDocumentAliases,
+  joinWrappedLines,
 } from "../rag/self-check/attribution.js";
 import { splitAnswerStructure } from "../rag/self-check/claims.js";
 import { evaluateClaimSupport } from "../rag/self-check/evaluate.js";
@@ -5361,6 +5362,67 @@ test("rejoining wrapped lines never merges list items or labelled values", () =>
   // Joining the items would have put both values in one sentence; each item
   // must still be checked on its own.
   assert.equal(isSupported("The monthly fee is 500 dollars.", listed), false);
+});
+
+// pdf.js breaks a Chinese text at the end of every line of the page, also inside a word ("办" / "公用途").
+const chinesePage = `第一条 房屋概况
+甲方将位于上海市浦东新区世纪大道100号3号楼1502室的房屋出租给乙方作为办
+公用途使用，房屋建筑面积为一百二十平方米，乙方在签订本合同之前已经对房屋
+进行了实地查看并确认房屋状况符合约定的使用要求。
+第二条 押金
+押金为人民币24000元，合同终止并且乙方结清全部费用后，甲方应当在三十日
+内将押金无息退还给乙方，甲方不得以任何与房屋损坏无关的理由扣留押金。`;
+const isStated = (claim, page) =>
+  isSupported(claim, [{ ...contractCitation, evidenceText: page, excerpt: page.replace(/\s+/g, " ").slice(0, 220) }]);
+
+test("a Chinese sentence cut by the lines of a PDF supports a claim that restates it", () => {
+  const [house, deposit] = chinesePage.replaceAll("\n", "").match(/甲方将位于.*?。|押金为.*?。/g);
+
+  for (const [claim, expected] of [
+    [house, true],
+    [deposit, true],
+    ["乙方在签订本合同之前已经对房屋进行了实地查看。", true],
+    [house.replace("一百二十", "一百三十"), false],
+    [house.replace("办公用途", "居住用途"), false],
+    [deposit.replace("24000", "25000"), false],
+    [deposit.replace("三十日", "六十日"), false],
+    [deposit.replace("不得", "可以"), false],
+  ]) {
+    assert.equal(isStated(claim, chinesePage), expected, claim);
+  }
+});
+
+test("rejoining Chinese lines never merges headings, points, parties or the rows of a table", () => {
+  const lines = (page) => joinWrappedLines(page).split("\n");
+  const apart = [
+    "甲方负责提供施工所需的全部图纸和技术资料，并承担审查费用\n乙方负责按照图纸组织现场的施工作业，并承担安全生产责任\n双方均应遵守国家的规定。",
+    "采购部门负责审核供应商资质并且在每个季度结束之后更新名录\n财务部门负责核对发票金额与合同金额并在月底之前完成付款\n法务部门负责保管合同原件。",
+    "降低整体的运营成本并且提高华东地区客户的满意度和复购率\n完成新一代支付系统的上线工作以及全部旧系统的下线和归档\n上述事项由办公室负责解释，自发布之日起施行。",
+    "物业管理费由乙方承担，标准为每平方米8元，按季度支付，逾期加收\n第五条 违约责任\n乙方逾期付款的，应当支付违约金。",
+    "乙方应当提供下列材料，并对其真实性负责，材料不全的不予受理\n（一）营业执照复印件。\n（二）法定代表人身份证明。",
+    "物业管理费 按照每平方米8元的标准支付，每季度结算一次 乙方\n停车费 按照每个车位每月600元的标准支付，每月结算一次 乙方\n以上由乙方承担。",
+    "年度预算为人民币五百万元，其中设备采购费用为三百万元，合计 2024\n2025 年的预算另行通知。",
+  ];
+
+  for (const page of apart) {
+    assert.deepEqual(lines(page), page.split("\n"));
+  }
+  assert.deepEqual(lines(chinesePage), chinesePage.replace("办\n公", "办公").replace("房屋\n进", "房屋进").replace("日\n内", "日内").split("\n"));
+  // Two words of a Latin script keep the space the line break stood for.
+  assert.equal(
+    lines("本次实验采用公开的数据集进行训练，编码器为预训练的语言模型 BERT\nLarge，学习率设为0.001，其余的参数与原论文保持一致，不再调整。")[0].includes("BERT Large"),
+    true
+  );
+});
+
+// Chrome writes 方, 用 and 长 into a PDF as the radicals ⽅ (U+2F45), ⽤ (U+2F64) and ⻓ (U+2ED3).
+test("a claim is supported by a PDF that stores characters as radicals", () => {
+  const page = "⼄⽅应当在每⽉5⽇前⽀付租⾦。最⻓租期为⼗年。";
+
+  assert.equal(isStated("乙方应当在每月5日前支付租金。", page), true);
+  assert.equal(isStated("最长租期为十年。", page), true);
+  assert.equal(isStated("甲方应当在每月5日前支付租金。", page), false);
+  assert.equal(isStated("最短租期为十年。", page), false);
 });
 
 // A sentence quoted as it stands from the evidence must pass the lexical
