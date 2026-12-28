@@ -30,8 +30,8 @@ import { CUSTOM_SKILL_IDS } from "../rag/skills/registry.js";
 // `version` passed to definePrompt, or `versions` in answer-writer.js) and pin
 // the new id@version below.
 const PINNED_PROMPT_TEMPLATES = Object.freeze({
-  // v2: sources are data, not instructions (prompt-injection hardening).
-  "claim_judge@v2": "1f7dda59a211",
+  // v3: the verdict without a reason; the reply format is part of the template.
+  "claim_judge@v3": "1193c76d28fc",
   "comparison_answer@v1.1": "5cfc615314eb",
   "comparison_answer@v2.1": "2046647cec58",
   "dag_planner@v1": "9b264db384f8",

@@ -16,7 +16,6 @@ import {
 } from "../shared-state.js";
 import {
   boundedArray,
-  boundedString,
   buildJsonSchemaResponseFormat,
   parseFirstJsonValue,
   strictObject,
@@ -43,11 +42,16 @@ import { normalizeEvidenceText, normalizeNumericSyntax } from "./text.js";
 //   the lexical verdict. The judge can only turn "unsupported" into
 //   "supported", never the reverse.
 //
+// It is asked for the verdict alone. With a reason before it a 7B model could
+// confirm a claim in words and then refuse it, and at temperature 0 it let more
+// wrong claims through. Claims that say what the sources do not state are often
+// refused even so; a rule for them also let silence stand for "no"
+// (docs/evaluation.md, "评审只给判定、不写理由").
+//
 // Verdicts are cached by tenant, claim and evidence, so the document loop's
 // self-check and the finalizer do not pay for the same claim twice.
 
 const MAX_EVIDENCE_CHARS = 2000;
-const MAX_REASON_CHARS = 160;
 const CACHE_LIMIT = 500;
 const verdictCache = new Map();
 
@@ -170,16 +174,11 @@ export const eraseClaimJudgeTenantVerdicts = async (
   return { local: localKeys.length, shared: sharedKeys, sharedState: sharedRedis ? "redis" : "memory" };
 };
 
-// Redis holds the verdict alone. The model's reason is free text that can
-// quote the claim or the evidence, and a value other instances read must never
-// carry a tenant's document text, so the reason stays in the in-process cache
-// and a verdict taken from Redis comes back with an empty one. Whatever else a
-// stored value holds is dropped on the way in.
-const toSharedVerdict = (verdict) => ({ supported: verdict.supported === true });
-
+// A value other instances read must never carry a tenant's document text, so
+// anything in it but the verdict is dropped on the way in.
 const fromSharedVerdict = (value) =>
   value && typeof value === "object" && typeof value.supported === "boolean"
-    ? { reason: "", supported: value.supported }
+    ? { supported: value.supported }
     : null;
 
 const readSharedVerdicts = async (items, redis) => {
@@ -215,7 +214,7 @@ const writeSharedVerdicts = async (entries, redis) => {
     for (const [cacheKey, verdict] of entries) {
       pipeline.set(
         buildSharedVerdictKey(cacheKey),
-        JSON.stringify(toSharedVerdict(verdict)),
+        JSON.stringify(verdict),
         "PX",
         SHARED_VERDICT_TTL_MS
       );
@@ -336,9 +335,14 @@ let claimJudgePromptDescriptor = null;
 export const getClaimJudgePromptDescriptor = () =>
   (claimJudgePromptDescriptor ??= definePrompt({
     id: PROMPT_IDS.claimJudge,
-    source: buildClaimJudgePrompt({ items: [], sources: [] }),
-    // v2 added the rule that sources are data, not instructions.
-    version: "v2",
+    // With the reply format, so that a changed one never reuses an old verdict.
+    source: [
+      buildClaimJudgePrompt({ items: [], sources: [] }),
+      JSON.stringify(buildClaimJudgeResponseFormat([])),
+    ].join("\n"),
+    // v2 added the rule that sources are data, not instructions; v3 asks for
+    // the verdict without a reason.
+    version: "v3",
   }));
 
 export const buildClaimJudgeResponseFormat = (claimIndexes) =>
@@ -349,7 +353,6 @@ export const buildClaimJudgeResponseFormat = (claimIndexes) =>
         ...boundedArray(
           strictObject({
             claim: { enum: claimIndexes, type: "integer" },
-            reason: boundedString(MAX_REASON_CHARS),
             supported: { type: "boolean" },
           }),
           claimIndexes.length
@@ -365,25 +368,24 @@ const parseVerdicts = (text, claimIndexes) => {
   const verdicts = new Map();
 
   for (const verdict of Array.isArray(parsed?.verdicts) ? parsed.verdicts : []) {
-    const index = Number(verdict?.claim);
+    // Compared as text: Number(null) and Number("") are 0, the first claim.
+    const index = claimIndexes.find((known) => String(known) === String(verdict?.claim));
 
-    if (claimIndexes.includes(index) && !verdicts.has(index)) {
-      verdicts.set(index, {
-        reason: String(verdict?.reason ?? "").slice(0, MAX_REASON_CHARS),
-        supported: verdict?.supported === true,
-      });
+    if (index !== undefined && !verdicts.has(index)) {
+      // Nothing else of the reply is kept: it is free text that can quote the documents.
+      verdicts.set(index, { supported: verdict?.supported === true });
     }
   }
 
   return verdicts;
 };
 
-const upgradeClaim = ({ claim, citationByRank, verdict }) => {
+const upgradeClaim = ({ claim, citationByRank }) => {
   const supportedSourceRanks = [...claim.sourceRanks].sort((left, right) => left - right);
 
   return {
     ...claim,
-    judge: { reason: verdict.reason, supported: true },
+    judge: { supported: true },
     lexicalMissingAnchors: claim.missingAnchors ?? [],
     missingAnchors: [],
     supported: true,
@@ -570,11 +572,11 @@ export const judgeClaimSupport = async ({
     }
 
     if (!verdict.supported) {
-      return { ...claim, judge: { reason: verdict.reason, supported: false } };
+      return { ...claim, judge: { supported: false } };
     }
 
     summary.upgradedClaimCount += 1;
-    return upgradeClaim({ citationByRank, claim, verdict });
+    return upgradeClaim({ citationByRank, claim });
   });
   // Shift the counts rather than recount, so a heading-normalized input keeps
   // its own meaning of "supported".

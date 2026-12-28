@@ -8,7 +8,9 @@ import { createHash } from "node:crypto";
 //   fingerprint  first 12 hex chars of the SHA-256 of the unrendered template
 //                (or, for prompts built by a function, of that function's
 //                output for an empty input: the instructions plus the input
-//                field names, without any request data)
+//                field names, without any request data; the claim judge's
+//                covers its reply format too, since cached verdicts are
+//                looked up by it)
 //
 // The descriptor travels with the model call into the LLMOps metric event, the
 // model span, the run's prompt ledger and the planner decisions, and every

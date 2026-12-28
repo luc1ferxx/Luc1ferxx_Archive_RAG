@@ -355,7 +355,7 @@ if (!redisUrl) {
     judge.resetClaimJudgeCache();
     const reused = await judgeAs({ userId: "alice", workspaceId: "acme" });
     assert.equal(modelCalls, 1, "the same tenant on another instance reuses the verdict");
-    assert.equal(reused.claims[0].judge.reason, "");
+    assert.deepEqual(reused.claims[0].judge, { supported: true });
 
     judge.resetClaimJudgeCache();
     await judgeAs({ userId: "bob", workspaceId: "globex" });
