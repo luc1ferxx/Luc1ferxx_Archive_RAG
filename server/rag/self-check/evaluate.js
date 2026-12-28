@@ -13,7 +13,7 @@ import {
 } from "./attribution.js";
 import { splitAnswerClaims } from "./claims.js";
 import { readListsOut } from "./list-reading.js";
-import { writeClaimInputOneWay } from "./notation.js";
+import { writeClaimLikeSources } from "./notation.js";
 import {
   combineRelationSupportChecks,
   evaluateAgreementClaimSupport,
@@ -45,7 +45,7 @@ import {
 // (list-reading.js): only the claim judge can say whether it holds.
 const NOT_BY_WORDS = { anchors: [], missingAnchors: [], supported: false, tokenOverlap: 0 };
 
-/** "5 percent" for "5%", "8 a.m." for "8 AM": what the word check refuses as written is read again in one notation. */
+/** "5 percent" where the source has "5%": what the word check refuses as written is read again in the notation of the source. */
 const evaluateClaimInAnyNotation = (input) => {
   const asWritten = evaluateClaimAgainstCitations(input);
 
@@ -53,14 +53,20 @@ const evaluateClaimInAnyNotation = (input) => {
     return asWritten;
   }
 
-  const inOneNotation = evaluateClaimAgainstCitations(writeClaimInputOneWay(input));
+  const likeSources = writeClaimLikeSources(input);
 
-  return inOneNotation.supported
+  if (likeSources.claimText === input.claimText && likeSources.wholeSentence === (input.wholeSentence ?? input.claimText)) {
+    return asWritten;
+  }
+
+  const support = evaluateClaimAgainstCitations(likeSources);
+
+  return support.supported
     ? {
-        ...inOneNotation,
+        ...support,
         anchors: asWritten.anchors,
         // The whole claim says whose sentence it is: file names keep their own notation.
-        copyIntroduction: inOneNotation.copyIntroduction === null ? null : input.claimText,
+        copyIntroduction: support.copyIntroduction === null ? null : input.claimText,
       }
     : asWritten;
 };

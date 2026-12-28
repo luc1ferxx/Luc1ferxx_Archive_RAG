@@ -23,7 +23,7 @@ const GENERIC_REPORTER_PATTERN = new RegExp(
   "i"
 );
 
-const escapeRegExp = (value = "") =>
+export const escapeRegExp = (value = "") =>
   String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const stripOuterQuotes = (value = "") =>

@@ -96,8 +96,17 @@ const QUOTED_PHRASE_PATTERN = /"([^"\n]{2,})"|“([^”\n]{2,})”/g;
 
 const isCjkToken = (value) => /[\u4e00-\u9fff]/.test(value);
 
+// PDFs made by Chrome store 方 as the radical ⽅ (U+2F45) and 长 as ⻓ (U+2ED3): they look the same, and no search and no
+// comparison found them. NFKC knows the first block; the pairs are what ten common fonts give for the second.
+const HAN_BY_RADICAL = new Map(
+  Array.from("⺠民⺩王⺫目⺴网⺽臼⻁虎⻄西⻅见⻆角⻉贝⻋车⻑長⻓长⻔门⻘青⻙韦⻚页⻛风⻜飞⻝食⻢马⻣骨⻤鬼⻥鱼⻦鸟⻧卤⻨麦⻩黄⻪黾⻫斉⻬齐⻭歯⻮齿⻯竜⻰龙⻱龜⻲亀".matchAll(/(.)(.)/gu), ([, radical, han]) => [radical, han])
+);
+
+export const replaceHanRadicals = (value = "") =>
+  value.replace(/[\u2e80-\u2fdf]/g, (radical) => HAN_BY_RADICAL.get(radical) ?? radical.normalize("NFKC"));
+
 export const normalizeWhitespace = (value = "") =>
-  value
+  replaceHanRadicals(value)
     .replace(/\u0000/g, "")
     .replace(/\r/g, "")
     .replace(/[ \t]+\n/g, "\n")
@@ -124,7 +133,7 @@ export const normalizeSearchText = (value = "") =>
     .trim();
 
 export const tokenize = (value = "") =>
-  (value.match(/\p{Script=Han}|(?:(?!\p{Script=Han})[\p{L}\p{M}\p{N}])+/gu) ?? [])
+  (replaceHanRadicals(value).match(/\p{Script=Han}|(?:(?!\p{Script=Han})[\p{L}\p{M}\p{N}])+/gu) ?? [])
     .map((token) => normalizeToken(token))
     .filter(Boolean);
 

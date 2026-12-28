@@ -1,5 +1,5 @@
 import { ABBREVIATIONS, DOTTED_ACRONYM } from "../sentence-splitter.js";
-import { extractMeaningfulTokens, normalizeSearchText } from "../text-utils.js";
+import { extractMeaningfulTokens, normalizeSearchText, replaceHanRadicals } from "../text-utils.js";
 import {
   ABBREVIATION_BEFORE_CAPITALS_PATTERN,
   CHINESE_MODALITY_SURFACE_PATTERN,
@@ -68,7 +68,7 @@ const normalizeUnicodeDecimalDigits = (value = "") => {
 };
 
 export const normalizeSemanticText = (value = "") =>
-  normalizeUnicodeDecimalDigits(String(value ?? "").normalize("NFKC"))
+  normalizeUnicodeDecimalDigits(replaceHanRadicals(String(value ?? "")).normalize("NFKC"))
     .replace(/[\u2018\u2019\u02bc\uff07]/g, "'");
 
 export const normalizeEvidenceText = (value) =>
@@ -162,6 +162,11 @@ const ENGLISH_DOZEN_PATTERN = new RegExp(
   `\\b(?:a|(${ENGLISH_SIMPLE_NUMBER_SOURCE}))\\s+dozen\\b`,
   "gi"
 );
+// All that normalizeEnglishNumberWords reads as a number.
+export const ENGLISH_NUMBER_WORDS_PATTERN = new RegExp(
+  [ENGLISH_MIXED_FRACTION_PATTERN, /\b(?:one[- ]half|a\s+half|half)\b/, ENGLISH_DOZEN_PATTERN, ENGLISH_NUMBER_SEQUENCE_PATTERN].map(({ source }) => source).join("|"),
+  "gi"
+);
 const CHINESE_NUMBER_VALUES = new Map([
   ["零", 0],
   ["〇", 0],
@@ -176,7 +181,7 @@ const CHINESE_NUMBER_VALUES = new Map([
   ["八", 8],
   ["九", 9],
 ]);
-const CHINESE_NUMBER_WITH_UNIT_PATTERN =
+export const CHINESE_NUMBER_WITH_UNIT_PATTERN =
   /([零〇一二两三四五六七八九十百千万]{1,12})(?=\s*(?:%|个|人|元|天|小时|分钟|周|年|日|月|次|章|席|项|页))/g;
 
 const parseEnglishIntegerWords = (value = "") => {
@@ -282,12 +287,18 @@ export const normalizeEnglishNumberWords = (value = "") =>
         : 1;
       return Number.isFinite(count) ? String(count * 12) : match;
     })
-    .replace(ENGLISH_NUMBER_SEQUENCE_PATTERN, (match) => {
-      const parsed = parseEnglishIntegerWords(match);
-      return Number.isFinite(parsed) ? String(parsed) : match;
-    });
+    .replace(ENGLISH_NUMBER_SEQUENCE_PATTERN, readEnglishNumbers);
 
-export const normalizeChineseNumberWords = (value = "") =>
+// "between thirty and sixty" names two numbers, "one hundred and sixty" one.
+const readEnglishNumbers = (words) => {
+  const parsed = parseEnglishIntegerWords(words);
+
+  return Number.isFinite(parsed)
+    ? String(parsed)
+    : words.replace(/^(.*?)(\s+and\s+)(.*)$/is, (_match, first, and, rest) => `${readEnglishNumbers(first)}${and}${readEnglishNumbers(rest)}`);
+};
+
+const normalizeChineseNumberWords = (value = "") =>
   String(value ?? "").replace(
     CHINESE_NUMBER_WITH_UNIT_PATTERN,
     (match, numberWords) => {
@@ -572,7 +583,7 @@ const DIGIT_NUMBER_SOURCE = "\\d+(?:,\\d{3})*(?:\\.\\d+)?";
 const ENGLISH_NUMBER_WORDS_SOURCE = `(?:${ENGLISH_NUMBER_TOKEN_SOURCE})(?:(?:[ -]+and)?[ -]+(?:${ENGLISH_NUMBER_TOKEN_SOURCE}))*`;
 const CHINESE_NUMBER_WORDS_SOURCE = "[零〇一二两三四五六七八九十百千万]{1,12}";
 const NUMBER_FORM_SOURCE = `(?:${DIGIT_NUMBER_SOURCE}|${ENGLISH_NUMBER_WORDS_SOURCE}|${CHINESE_NUMBER_WORDS_SOURCE})`;
-const PARENTHESIZED_NUMBER_RESTATEMENT_PATTERN = new RegExp(
+export const PARENTHESIZED_NUMBER_RESTATEMENT_PATTERN = new RegExp(
   `(?<![\\w.,])(${NUMBER_FORM_SOURCE})\\s*\\(\\s*(${NUMBER_FORM_SOURCE})\\s*\\)`,
   "gi"
 );
@@ -1094,12 +1105,5 @@ export const isAnchorSupported = ({ anchor, rawSupportText = "" } = {}) => {
     );
   }
 
-  return (
-    includesNormalizedPhrase(rawSupportText, anchor.normalized) ||
-    // "自2024-03-05起", "型号AB-123需要": a Han character is a token of its own. Not "2024-03-05前" (before).
-    includesNormalizedPhrase(
-      String(rawSupportText ?? "").replace(/(?<=\p{Script=Han})(?=[\p{Script=Latin}\p{N}])|(?<=[\p{Script=Latin}\p{N}])(?=(?![之以]?[前后])\p{Script=Han})/gu, " "),
-      anchor.normalized
-    )
-  );
+  return includesNormalizedPhrase(rawSupportText, anchor.normalized);
 };

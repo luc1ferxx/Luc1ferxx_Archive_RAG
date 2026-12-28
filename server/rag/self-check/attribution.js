@@ -14,7 +14,7 @@ import {
 } from "./patterns.js";
 import { splitModalityClauses } from "./modality.js";
 import { filterCitationsToSourceRanks } from "../source-labels.js";
-import { isWrappedLineContinuation } from "../wrapped-lines.js";
+import { findHanWraps, getHanWrapGap, isWrappedLineContinuation } from "../wrapped-lines.js";
 import {
   copyArray,
   copyObjectArray,
@@ -394,7 +394,7 @@ const cutBehindBrackets = (text) =>
 
 // "4.2 The Seller pays 50 euros.", "(2) The Seller ...", "§ 4 ...": the number of a clause is no figure of it.
 const CLAUSE_NUMBER_PATTERN =
-  /^(?:[(（]\d{1,2}(?:\.\d{1,2})*[)）]|§+\s*\d+|\d{1,2}(?:[)）、]|(?:\.\d{1,2})+\.?(?=\s)))\s*(?=["'“‘]?(?:\p{Lu}|(?![万亿千百十倍个元])\p{Script=Han}))/u;
+  /^(?:[①-⑳]|[(（]\d{1,2}(?:\.\d{1,2})*[)）]|§+\s*\d+|\d{1,2}(?:[)）、]|\.(?=\p{Script=Han})|(?:\.\d{1,2})+\.?(?=\s)|(?:\.\d{1,2})*\.?(?=[甲乙丙丁双]方|本(?:合同|协议))))\s*(?=["'“‘]?(?:\p{Lu}|(?![万亿千百十倍个元])\p{Script=Han}))/u;
 
 // "Acme Inc. signed the contract." is read whole, and in the parts its periods
 // make, for a claim that restates one of them.
@@ -424,7 +424,7 @@ const splitSupportSentences = (text = "") =>
  * drop it, and never merges list items or labelled values ("Fee: 100" /
  * "Term: 12 months") into one sentence. A line that ends in "Acme Inc." or
  * "approx." goes on where its sentence does (protectAbbreviations).
- * Scripts without case, such as Chinese, are not rejoined.
+ * Chinese has no lowercase: there a full line shows that it goes on (findHanWraps).
  */
 export const joinWrappedLines = (text = "") =>
   memoizeInEvidenceContext("joinWrappedLines", text, () =>
@@ -436,9 +436,13 @@ const computeJoinWrappedLines = (text = "") => {
     .split(/\n+/)
     .map((line) => line.trim())
     .filter(Boolean);
+  const hanWraps = findHanWraps(lines);
   const joinedText = lines.reduce((joined, line, index) => {
     if (index === 0) {
       return line;
+    }
+    if (hanWraps[index - 1]) {
+      return joined + getHanWrapGap(lines[index - 1], line) + line;
     }
 
     const wrapped =
