@@ -8,6 +8,7 @@ import { evaluateDocumentEvidence } from "../rag/agent-self-check.js";
 import {
   buildCitationSupportSentences,
   getCitationDocumentAliases,
+  joinWrappedLines,
 } from "../rag/self-check/attribution.js";
 import { splitAnswerStructure } from "../rag/self-check/claims.js";
 import { evaluateClaimSupport } from "../rag/self-check/evaluate.js";
@@ -5361,6 +5362,122 @@ test("rejoining wrapped lines never merges list items or labelled values", () =>
   // Joining the items would have put both values in one sentence; each item
   // must still be checked on its own.
   assert.equal(isSupported("The monthly fee is 500 dollars.", listed), false);
+});
+
+// pdf.js breaks a Chinese text at the end of every line of the page, also inside a word ("办" / "公用途").
+const chinesePage = `第一条 房屋概况
+甲方将位于上海市浦东新区世纪大道100号3号楼1502室的房屋出租给乙方作为办
+公用途使用，房屋建筑面积为一百二十平方米，乙方在签订本合同之前已经对房屋
+进行了实地查看并确认房屋状况符合约定的使用要求。
+第二条 押金
+押金为人民币24000元，合同终止并且乙方结清全部费用后，甲方应当在三十日
+内将押金无息退还给乙方，甲方不得以任何与房屋损坏无关的理由扣留押金。`;
+const isStated = (claim, page) =>
+  isSupported(claim, [{ ...contractCitation, evidenceText: page, excerpt: page.replace(/\s+/g, " ").slice(0, 220) }]);
+
+test("a Chinese sentence cut by the lines of a PDF supports a claim that restates it", () => {
+  const [house, deposit] = chinesePage.replaceAll("\n", "").match(/甲方将位于.*?。|押金为.*?。/g);
+
+  for (const [claim, expected] of [
+    [house, true],
+    [deposit, true],
+    ["乙方在签订本合同之前已经对房屋进行了实地查看。", true],
+    [house.replace("一百二十", "一百三十"), false],
+    [house.replace("办公用途", "居住用途"), false],
+    [deposit.replace("24000", "25000"), false],
+    [deposit.replace("三十日", "六十日"), false],
+    [deposit.replace("不得", "可以"), false],
+  ]) {
+    assert.equal(isStated(claim, chinesePage), expected, claim);
+  }
+});
+
+test("Chinese headings, points that begin alike or differ in length, parties, footnotes and the rows of a table stay apart", () => {
+  const lines = (page) => joinWrappedLines(page).split("\n");
+  const apart = [
+    "甲方负责提供施工所需的全部图纸和技术资料，并承担审查费用\n乙方负责按照图纸组织现场的施工作业，并承担安全生产责任\n双方均应遵守国家的规定。",
+    "采购部门负责审核供应商资质并且在每个季度结束之后更新名录\n财务部门负责核对发票金额与合同金额并在月底之前完成付款\n法务部门负责保管合同原件。",
+    "降低整体的运营成本并且提高华东地区客户的满意度和复购率\n完成新一代支付系统的上线工作以及全部旧系统的下线和归档\n上述事项由办公室负责解释，自发布之日起施行。",
+    "物业管理费由乙方承担，标准为每平方米8元，按季度支付，逾期加收\n第五条 违约责任\n乙方逾期付款的，应当支付违约金。",
+    "乙方应当提供下列材料，并对其真实性负责，材料不全的不予受理\n（一）营业执照复印件。\n（二）法定代表人身份证明。",
+    "物业管理费 按照每平方米8元的标准支付，每季度结算一次 乙方\n停车费 按照每个车位每月600元的标准支付，每月结算一次 乙方\n以上由乙方承担。",
+    "年度预算为人民币五百万元，其中设备采购费用为三百万元，合计 2024\n2025 年的预算另行通知。",
+    "婚假为十个工作日，需要提前两周向部门负责人提交书面申请和证明\n病假超过三天应当提供医院证明，工资按照百分之八十发放\n事假期间不发放工资。",
+    "原告王小明，男，1980年3月5日出生，汉族，住上海市浦东新区世纪大道100号\n被告李四，男，1975年6月8日出生，汉族，无固定职业，住北京市朝阳区。",
+    "受访者中有百分之六十二的人表示支持该项政策，百分之二十的人表示反对，\n1 受访者均为城镇居民，农村居民的支持率为百分之四十五。",
+    "备用泵与主泵采用相同的安装方式，并且每月至少试运行一次，由厂方负责\n图5 备用泵的额定流量为每小时三十立方米，出水压力为零点六兆帕。",
+    "正社員は年間二十日の有給休暇を取得することができ、翌年度への繰越も認められる\nパート社員は賞与の対象外とする。",
+  ];
+
+  for (const page of apart) {
+    assert.deepEqual(lines(page), page.split("\n"));
+  }
+  for (const [heading, first, second] of [
+    ["（二）严格禁止向未成年人出售烟草制品和电子烟以及含酒精饮料", "经营者应当在店内显著位置设置警示标志，对难以判明年龄的顾客", "应当要求其出示身份证件，拒不出示的不得出售。"],
+    ["关于禁止在办公楼内使用大功率电器以及私拉电线的管理规定", "行政部负责统一采购空调和饮水机，各部门应当在每月二十五", "日前提交采购申请，逾期不予受理。"],
+  ]) {
+    assert.deepEqual(lines([heading, first, second].join("\n")), [heading, first + second]);
+  }
+  // A line that goes on with a clause number, a figure or a party is no new point.
+  for (const page of [
+    "依照本法第三十六条的规定解除劳动合同的，用人单位应当按照本法\n第四十七条规定的标准向劳动者支付经济补偿，并且在解除劳动合同时办\n结工作交接手续。",
+    "合同终止并且乙方结清全部费用以后，甲方应当在收到乙方书面申请后\n30 日内将押金退还给乙方，不计利息，乙方应当提供收款账户以及押金的\n收据。",
+    "乙方应当按照甲方提供的需求说明书完成软件系统的设计开发，甲方应\n当指定专人配合乙方开展需求调研，并在乙方提交阶段性的成果后五个工作\n日内完成确认。",
+  ]) {
+    assert.equal(lines(page).length, 1, page);
+  }
+  // The space behind the number of a clause is no gap between two cells.
+  assert.deepEqual(
+    lines("第八条 承租人应当在租赁期限届满之后十五日内将房屋内的全部物品搬离，并\n将钥匙交还给出租人，逾期搬离的，应当按照日租金的两倍支付占用费，直至实\n际搬离之日为止。"),
+    ["第八条 承租人应当在租赁期限届满之后十五日内将房屋内的全部物品搬离，并将钥匙交还给出租人，逾期搬离的，应当按照日租金的两倍支付占用费，直至实际搬离之日为止。"]
+  );
+  assert.deepEqual(lines(chinesePage), chinesePage.replace("办\n公", "办公").replace("房屋\n进", "房屋进").replace("日\n内", "日内").split("\n"));
+  // Two words of a Latin script keep the space the line break stood for.
+  assert.equal(
+    lines("本次实验采用公开的数据集进行训练，编码器为预训练的语言模型 BERT\nLarge，学习率设为0.001，其余的参数与原论文保持一致，不再调整。")[0].includes("BERT Large"),
+    true
+  );
+});
+
+// Whether two lines are one sentence is a guess, also for a point of a list that is as long as the lines are wide.
+test("a claim does not mix the two lines that a Chinese sentence was joined from", () => {
+  const rules = `年休假按照工龄计算，工龄满一年不满十年的员工每年享受五天
+婚假为十个工作日，员工应当在领取结婚证后一年内休完
+病假需要提供医院证明，病假期间按照基本工资的百分之六十发放
+加班费按照基本工资计算，工作日加班按照一点五倍支付，休息日加班
+按照两倍支付，加班应当提前经部门负责人批准。`;
+
+  assert.ok(joinWrappedLines(rules).includes("发放加班费"));
+  for (const [claim, expected] of [
+    ["加班费按照基本工资计算。", true],
+    ["病假期间按照基本工资的百分之六十发放。", true],
+    ["休息日加班按照两倍支付。", true],
+    ["加班费按照基本工资的百分之六十发放。", false],
+    ["病假期间按照基本工资的两倍支付。", false],
+  ]) {
+    assert.equal(isStated(claim, rules), expected, claim);
+  }
+  // Two lines can meet between two English words.
+  assert.equal(
+    isStated(
+      "函数可以接收 connectors、connectorRegistry 和 connectorExecutors。",
+      `${"运行日志用于排查系统问题，日志按天保存，保存期限为三十天，到期自动删除。\n".repeat(7)}创建默认登记表的函数在启动时执行一次，可以显式接收 connectors、\nconnectorRegistry 和 connectorExecutors，再和内置的能力合并到同一个登记表\n中，由管理员维护。`
+    ),
+    true
+  );
+});
+
+// Chrome writes 方, 用 and 长 into a PDF as the radicals ⽅ (U+2F45), ⽤ (U+2F64) and ⻓ (U+2ED3).
+test("a claim is supported by a PDF that stores characters as radicals", () => {
+  const page = "⼄⽅应当在每⽉5⽇前⽀付租⾦。最⻓租期为⼗年。";
+
+  assert.equal(isStated("乙方应当在每月5日前支付租金。", page), true);
+  assert.equal(isStated("最长租期为十年。", page), true);
+  assert.equal(isStated("甲方应当在每月5日前支付租金。", page), false);
+  assert.equal(isStated("最短租期为十年。", page), false);
+  // NFKC alone would write 戶 and 靑.
+  assert.equal(isStated("用户应当在三十日内支付费用。", "⽤⼾应当在三⼗⽇内⽀付费⽤。"), true);
+  assert.equal(isStated("青年员工每年享受5天年假。", "⾭年员⼯每年享受5天年假。"), true);
 });
 
 // A sentence quoted as it stands from the evidence must pass the lexical

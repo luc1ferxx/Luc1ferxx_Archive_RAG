@@ -7,6 +7,7 @@ import {
   NUMERIC_CONSTRAINT_SURFACE_TERMS,
 } from "./patterns.js";
 import {
+  dropSpacesBesideHan,
   extractFactTerms,
   extractNumericOccurrences,
   normalizeNumericSyntax,
@@ -666,7 +667,7 @@ const canMatchNumericFacts = (claimFacts = [], supportFacts = []) => {
 // Signs, operators, currencies and approximation marks all stay, so "+2" and
 // "-2", "$500" and "€500", "~2" and "2" are never the same text.
 const normalizeNumericTextIdentity = (value = "") =>
-  normalizeNumericSyntax(value)
+  dropSpacesBesideHan(normalizeNumericSyntax(value))
     .replace(/\s+/g, " ")
     .trim()
     .replace(/[,，;；.。]+$/u, "")

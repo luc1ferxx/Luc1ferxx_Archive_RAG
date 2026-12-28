@@ -13,6 +13,7 @@ import {
 } from "./attribution.js";
 import { splitAnswerClaims } from "./claims.js";
 import { readListsOut } from "./list-reading.js";
+import { writeClaimLikeSources, writeInOneNotation } from "./notation.js";
 import {
   combineRelationSupportChecks,
   evaluateAgreementClaimSupport,
@@ -43,6 +44,35 @@ import {
 // The result of the word check for a claim put together from several lines
 // (list-reading.js): only the claim judge can say whether it holds.
 const NOT_BY_WORDS = { anchors: [], missingAnchors: [], supported: false, tokenOverlap: 0 };
+
+/**
+ * "5 percent" where the source has "5%": what the word check refuses as written is read again in the notation of the source.
+ * That can hide a figure ("叁万元"), so it has to hold with both in one notation as well.
+ */
+const evaluateClaimInAnyNotation = (input) => {
+  const asWritten = evaluateClaimAgainstCitations(input);
+
+  if (asWritten.supported) {
+    return asWritten;
+  }
+
+  const likeSources = writeClaimLikeSources(input);
+
+  if (likeSources.claimText === input.claimText && likeSources.wholeSentence === (input.wholeSentence ?? input.claimText)) {
+    return asWritten;
+  }
+
+  const support = evaluateClaimAgainstCitations(likeSources);
+
+  return support.supported && evaluateClaimAgainstCitations(writeInOneNotation(input)).supported
+    ? {
+        ...support,
+        anchors: asWritten.anchors,
+        // The whole claim says whose sentence it is: file names keep their own notation.
+        copyIntroduction: support.copyIntroduction === null ? null : input.claimText,
+      }
+    : asWritten;
+};
 
 /**
  * `evidenceContext` (self-check/evidence-context.js) shares exact memos across
@@ -200,7 +230,7 @@ const computeClaimSupport = ({ citations, claims, comparisonAnalysisSummary, inp
     const checkAgainst = (evidence) =>
       isJoined
         ? NOT_BY_WORDS
-        : evaluateClaimAgainstCitations({
+        : evaluateClaimInAnyNotation({
             claimText,
             wholeSentence,
             citations: evidence,

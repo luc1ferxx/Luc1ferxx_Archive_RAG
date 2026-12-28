@@ -1,4 +1,4 @@
-import { normalizeSearchText } from "../text-utils.js";
+import { extractMatchTerms, normalizeSearchText } from "../text-utils.js";
 import { filterCitationsToSourceRanks } from "../source-labels.js";
 import {
   BARE_BOTH_AGREEMENT_PATTERN,
@@ -24,6 +24,7 @@ import {
   SUPPORT_TOKEN_OVERLAP_THRESHOLD,
 } from "./patterns.js";
 import {
+  dropSpacesBesideHan,
   extractFactTerms,
   extractDateValues,
   extractOrderedFactTerms,
@@ -57,6 +58,7 @@ import {
 } from "./numeric-facts.js";
 import {
   buildCitationCopySentences,
+  buildCitationHanSeams,
   buildCitationSupportSegments,
   buildCitationSupportSentences,
   getCitationDocIds,
@@ -84,16 +86,19 @@ import {
   getDocumentRelationCardinality,
   normalizeDocumentReportiveClaim,
 } from "./reportive-claims.js";
+import { writeOneWay } from "./notation.js";
 
 const MAX_NUMERIC_OCCURRENCES_PER_CLAIM = 128;
 
 const normalizeExactEvidenceMatchText = (value = "") =>
-  normalizeEvidenceText(value)
-    .replace(/\s+/g, " ")
-    .trim()
-    .replace(/^[-*]\s+/, "")
-    .replace(/[.!?。！？]+$/u, "")
-    .toLocaleLowerCase();
+  dropSpacesBesideHan(
+    normalizeEvidenceText(value)
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/^[-*]\s+/, "")
+      .replace(/[.!?。！？]+$/u, "")
+      .toLocaleLowerCase()
+  );
 
 // "E. coli", "J. K. Smith", "J. van den Berg".
 const NAME_PATTERN =
@@ -231,6 +236,35 @@ const hasReversedRelationTerms = (claimText = "", supportText = "") => {
 
   return hasReversedTermOrder(claimTerms, supportTerms, {
     pivotTerms: getLikelyRelationPivotTerms(claimText, claimTerms),
+  });
+};
+
+// That two Chinese lines are one sentence is a guess from the layout (findHanWraps). A claim made of both must keep
+// their order and say something of the place where they meet; else it can mix two points of a list: "...病假按照基本
+// 工资的60%发放" / "加班费按照...两倍支付", and "加班费按照基本工资的60%发放" or "病假按照基本工资的两倍支付".
+const mixesJoinedLines = (claimText, supportText, seams) => {
+  const listTerms = (text) => extractMatchTerms(writeOneWay(text));
+  const claimTerms = listTerms(claimText);
+
+  return seams.some(([end, start]) => {
+    const seam = supportText.indexOf(end + start);
+
+    if (seam < 0) {
+      return false;
+    }
+
+    const [before, behind, near] = [
+      supportText.slice(0, seam + end.length),
+      supportText.slice(seam + end.length),
+      end + start,
+    ].map((part) => new Set(listTerms(part)));
+    const sides = claimTerms.filter((term) => before.has(term) !== behind.has(term)).map((term) => before.has(term));
+
+    return (
+      sides.includes(true) &&
+      sides.includes(false) &&
+      (sides.indexOf(false) < sides.lastIndexOf(true) || !claimTerms.some((term) => near.has(term)))
+    );
   });
 };
 
@@ -706,6 +740,7 @@ export const evaluateClaimAgainstCitations = ({
           scopedCitations: citations,
         })
       : null;
+  const hanSeams = buildCitationHanSeams(citations);
   const segmentChecks = evaluationSegments.map((segment) => {
     const exactEvidenceMatch = exactEvidenceSupportKeys.has(
       normalizeExactEvidenceMatchText(segment)
@@ -778,22 +813,23 @@ export const evaluateClaimAgainstCitations = ({
         (name.isOtherElsewhere ??= hasOtherInitials(name, allCitedText) ?? false)
     );
     const tokenOverlap = getTokenOverlap({ claimTerms, supportTerms });
+    const holds =
+      missingAnchors.length === 0 &&
+      otherNames.length === 0 &&
+      !hasOtherDayHalf(claimTimes, segment) &&
+      missingModalityAnchors.length === 0 &&
+      missingMetadataFactAnchors.length === 0 &&
+      missingBindingTerms.length === 0 &&
+      missingClaimTerms.length === 0 &&
+      additiveDetailsSupported &&
+      relationOrderSupported &&
+      polaritySupported &&
+      assertionSupported &&
+      tokenOverlap >= SUPPORT_TOKEN_OVERLAP_THRESHOLD;
+    const mixesLines = holds && mixesJoinedLines(factualInputClaim, segment, hanSeams);
 
     return {
-      supported:
-        exactEvidenceMatch ||
-        (missingAnchors.length === 0 &&
-          otherNames.length === 0 &&
-          !hasOtherDayHalf(claimTimes, segment) &&
-          missingModalityAnchors.length === 0 &&
-          missingMetadataFactAnchors.length === 0 &&
-          missingBindingTerms.length === 0 &&
-          missingClaimTerms.length === 0 &&
-          additiveDetailsSupported &&
-          relationOrderSupported &&
-          polaritySupported &&
-          assertionSupported &&
-          tokenOverlap >= SUPPORT_TOKEN_OVERLAP_THRESHOLD),
+      supported: exactEvidenceMatch || (holds && !mixesLines),
       tokenOverlap: exactEvidenceMatch ? 1 : tokenOverlap,
       missingAnchors: exactEvidenceMatch
         ? []
@@ -812,6 +848,7 @@ export const evaluateClaimAgainstCitations = ({
                     ? "relation_order"
                     : "relation_frame",
                 ]),
+            ...(mixesLines ? ["relation_order"] : []),
             ...(polaritySupported ? [] : ["polarity"]),
             ...(assertionSupported ? [] : ["refuted_mention"]),
           ],
@@ -1121,19 +1158,24 @@ const buildContrastFactSignature = ({
     /^.*?\bdiffer(?:s|ed|ent)?\b\s*:?\s*/i,
     ""
   );
-  const factualClause = normalizeDocumentReportiveClaim({
-    claimText: comparisonClause,
-    documentAliases: citations.flatMap((citation) =>
-      getCitationDocumentAliases(citation)
-    ),
-  });
+  // "$5 million" and "$5,000,000" are no difference.
+  const factualClause = writeOneWay(
+    normalizeDocumentReportiveClaim({
+      claimText: comparisonClause,
+      documentAliases: citations.flatMap((citation) =>
+        getCitationDocumentAliases(citation)
+      ),
+    })
+  );
   const attributionTerms = getDocumentAttributionTerms({
     claimText: factualClause,
     citations,
     forceComparisonClaim: true,
   });
   const supportTerms = new Set(
-    buildCitationSupportSegments(citations).flatMap(extractFactTerms)
+    buildCitationSupportSegments(citations).flatMap((segment) =>
+      extractFactTerms(writeOneWay(segment))
+    )
   );
   const groundedTerms = extractFactTerms(
     stripNumericValueSurfaces(factualClause)

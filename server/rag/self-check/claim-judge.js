@@ -21,6 +21,7 @@ import {
   parseFirstJsonValue,
   strictObject,
 } from "../structured-output.js";
+import { writeOneWay } from "./notation.js";
 import { CHECKABLE_CITATION_FIELDS } from "./patterns.js";
 import { normalizeEvidenceText, normalizeNumericSyntax } from "./text.js";
 
@@ -263,14 +264,19 @@ const extractNumbers = (text = "") =>
     )
   );
 
+// "17:00" and "2024-03-05" as a whole: "17 rooms" is not in "until 5 p.m.".
+const extractFigures = (text = "") => new Set(normalizeNumericSyntax(writeOneWay(text)).match(/\d+(?:[.:-]\d+)*/g) ?? []);
+
 /**
  * Whether the numbers in a claim all occur in its evidence, after the same
- * normalization the lexical check uses ("twelve (12)" -> 12, "thirty" -> 30).
+ * normalization the lexical check uses ("twelve (12)" -> 12, "thirty" -> 30),
+ * or in one notation ("5 p.m." for "17:00").
  */
-export const claimNumbersAppearInEvidence = (claimText, evidenceText) => {
-  const evidenceNumbers = extractNumbers(evidenceText);
-  return [...extractNumbers(claimText)].every((number) => evidenceNumbers.has(number));
-};
+export const claimNumbersAppearInEvidence = (claimText, evidenceText) =>
+  [extractNumbers, extractFigures].some((extract) => {
+    const evidenceNumbers = extract(evidenceText);
+    return [...extract(claimText)].every((number) => evidenceNumbers.has(number));
+  });
 
 const isJudgeEligible = (claim) =>
   !claim.supported &&

@@ -1,5 +1,5 @@
 import { ABBREVIATIONS, DOTTED_ACRONYM } from "../sentence-splitter.js";
-import { extractMeaningfulTokens, normalizeSearchText } from "../text-utils.js";
+import { extractMeaningfulTokens, normalizeSearchText, replaceHanRadicals } from "../text-utils.js";
 import {
   ABBREVIATION_BEFORE_CAPITALS_PATTERN,
   CHINESE_MODALITY_SURFACE_PATTERN,
@@ -68,8 +68,11 @@ const normalizeUnicodeDecimalDigits = (value = "") => {
 };
 
 export const normalizeSemanticText = (value = "") =>
-  normalizeUnicodeDecimalDigits(String(value ?? "").normalize("NFKC"))
+  normalizeUnicodeDecimalDigits(replaceHanRadicals(String(value ?? "")).normalize("NFKC"))
     .replace(/[\u2018\u2019\u02bc\uff07]/g, "'");
+
+/** "3 月 5 日" and "3月5日" are the same text. */
+export const dropSpacesBesideHan = (text) => text.replace(/(?<=\p{Script=Han})\s+|\s+(?=\p{Script=Han})/gu, "");
 
 export const normalizeEvidenceText = (value) =>
   normalizeSemanticText(value).trim();
@@ -151,7 +154,7 @@ const ENGLISH_NUMBER_SEQUENCE_PATTERN = new RegExp(
   `\\b(?:${ENGLISH_NUMBER_TOKEN_SOURCE})(?:(?:[ -]+and)?[ -]+(?:${ENGLISH_NUMBER_TOKEN_SOURCE}))*\\b`,
   "gi"
 );
-const ENGLISH_SIMPLE_NUMBER_SOURCE = [
+export const ENGLISH_SIMPLE_NUMBER_SOURCE = [
   ...ENGLISH_NUMBER_VALUES.keys(),
 ].join("|");
 const ENGLISH_MIXED_FRACTION_PATTERN = new RegExp(
@@ -160,6 +163,11 @@ const ENGLISH_MIXED_FRACTION_PATTERN = new RegExp(
 );
 const ENGLISH_DOZEN_PATTERN = new RegExp(
   `\\b(?:a|(${ENGLISH_SIMPLE_NUMBER_SOURCE}))\\s+dozen\\b`,
+  "gi"
+);
+// All that normalizeEnglishNumberWords reads as a number.
+export const ENGLISH_NUMBER_WORDS_PATTERN = new RegExp(
+  [ENGLISH_MIXED_FRACTION_PATTERN, /\b(?:one[- ]half|a\s+half|half)\b/, ENGLISH_DOZEN_PATTERN, ENGLISH_NUMBER_SEQUENCE_PATTERN].map(({ source }) => source).join("|"),
   "gi"
 );
 const CHINESE_NUMBER_VALUES = new Map([
@@ -198,6 +206,7 @@ const parseEnglishIntegerWords = (value = "") => {
 
   let total = 0;
   let current = 0;
+  let lastScale = Infinity;
 
   for (const word of words) {
     if (word === "and") {
@@ -207,24 +216,29 @@ const parseEnglishIntegerWords = (value = "") => {
       current += ENGLISH_NUMBER_VALUES.get(word);
       continue;
     }
+    // "one hundred and two hundred", "two thousand and five thousand": two numbers
     if (word === "hundred") {
+      if (current >= 100) {
+        return null;
+      }
       current = (current || 1) * 100;
       continue;
     }
     const scale = ENGLISH_NUMBER_SCALE_VALUES.get(word);
 
-    if (!scale) {
+    if (!scale || scale >= lastScale) {
       return null;
     }
 
     total += (current || 1) * scale;
     current = 0;
+    lastScale = scale;
   }
 
   return total + current;
 };
 
-const parseChineseIntegerWords = (value = "") => {
+export const parseChineseIntegerWords = (value = "") => {
   if (!/[十百千万]/.test(value)) {
     const digits = [...value].map((character) =>
       CHINESE_NUMBER_VALUES.get(character)
@@ -269,7 +283,7 @@ const parseChineseIntegerWords = (value = "") => {
   return total + section + pendingDigit;
 };
 
-const normalizeEnglishNumberWords = (value = "") =>
+export const normalizeEnglishNumberWords = (value = "") =>
   String(value ?? "")
     .replace(ENGLISH_MIXED_FRACTION_PATTERN, (match, wholeWord) => {
       const whole = ENGLISH_NUMBER_VALUES.get(String(wholeWord).toLowerCase());
@@ -282,10 +296,28 @@ const normalizeEnglishNumberWords = (value = "") =>
         : 1;
       return Number.isFinite(count) ? String(count * 12) : match;
     })
-    .replace(ENGLISH_NUMBER_SEQUENCE_PATTERN, (match) => {
-      const parsed = parseEnglishIntegerWords(match);
-      return Number.isFinite(parsed) ? String(parsed) : match;
-    });
+    .replace(ENGLISH_NUMBER_SEQUENCE_PATTERN, readEnglishNumbers);
+
+// "between thirty and sixty" names two numbers, "one hundred and sixty" one.
+const readEnglishNumbers = (words) => {
+  const parsed = parseEnglishIntegerWords(words);
+
+  if (Number.isFinite(parsed)) {
+    return String(parsed);
+  }
+  for (const { 0: and, index } of words.matchAll(/\s+and\s+/gi)) {
+    const [first, second] = [words.slice(0, index), words.slice(index + and.length)];
+    const numbers = [first, second].map(parseEnglishIntegerWords);
+    // The first figure of "fifty and one hundred thousand" can be 50,000.
+    const saysScaleOnce = /(?:thousand|million)$/i.test(second) && !/thousand|million/i.test(first);
+
+    if (numbers.every(Number.isFinite) && !saysScaleOnce) {
+      return numbers.join(and);
+    }
+  }
+
+  return words;
+};
 
 const normalizeChineseNumberWords = (value = "") =>
   String(value ?? "").replace(
@@ -323,6 +355,10 @@ const TAKES_FIRST_LETTERS_PATTERN =
 // "Company X", "Tower B", but "the company X. Huang founded".
 const NAMED_BY_LETTER_PATTERN =
   /(?<![\p{LC}\p{N}])(?:Bank|Client|Company|Customer|Firm|Hospital|Loan|Person|School|Supplier|Tower|Vendor)\s+$/u;
+// "signed by the Customer Y. Tanaka in 2019", not "... by the Customer Y. Rooms are cleaned daily."
+const isNamedParty = ({ after, before, next }) =>
+  /(?<![\p{LC}\p{N}])[Tt]he\s+(?:Borrower|Buyer|Client|Customer|Lender|Seller|Supplier|User|Vendor)\s+$/u.test(before) &&
+  /^\p{Lu}\p{Ll}+(?<!s)(?:[.;)]?$|\s+(?:and|at|by|for|from|in|on|to|who|with)$)/u.test(next + after);
 // "in the U.S.", "holds a B.A.", "Acme S.A.": no initials of the word behind them, which can
 // start a sentence ("in the U.S. Customers pay ..."). FOLLOWS_COUNTRY_PATTERN: what follows
 // "the U.S." where the sentence goes on, 35 of 35 times in QASPER papers.
@@ -403,7 +439,7 @@ const isInitial = (period) => {
   const isNoun = isAcronym
     ? (ACRONYM_NOUN_PATTERN.test(before) || (COMPANY_FORM_PATTERN.test(word) && /(?:\p{Lu}\S*|de)\s+$/u.test(before))) &&
       !SENTENCE_START_PATTERN.test(before.replace(ARTICLE_AND_NAMES_PATTERN, ""))
-    : !COMMON_SURNAME_PATTERN.test(next) && (TAKES_LETTER_PATTERN.test(before) ||
+    : !COMMON_SURNAME_PATTERN.test(next) && !isNamedParty(period) && (TAKES_LETTER_PATTERN.test(before) ||
       (/[A-D]/.test(word) && TAKES_FIRST_LETTERS_PATTERN.test(before)) ||
       (/[A-DX-Z]/.test(word) && NAMED_BY_LETTER_PATTERN.test(before)));
 
@@ -460,7 +496,7 @@ const isNoTitle = ({ before, next, word }) =>
   (/^(?:Dr|St)$/.test(word) && STREET_PATTERN.test(before));
 
 const isInsideSentence = (period) => {
-  const { after, before, next, word } = period;
+  const { after, before, next, rest, word } = period;
 
   return (
     (((NEVER_LAST_ABBREVIATION_PATTERN.test(word) && !isNoTitle(period)) || goesOn(period)) &&
@@ -469,6 +505,9 @@ const isInsideSentence = (period) => {
     (/^(?:Approx|Avg|Dept|Est|Exp|Max|Min)$/.test(word) &&
       (SENTENCE_START_PATTERN.test(before) || /^\p{Lu}\S*[:：]$/u.test(next))) ||
     (/^[-–—]$/.test(next) && [word, after.replace(/[\s.,:]+/g, "")].every((day) => DATE_ABBREVIATION_PATTERN.test(day))) ||
+    // "open 9 a.m. - 5 p.m.", "open from 8 a.m. Monday to Friday"
+    (/^[ap]\.m$/i.test(word) &&
+      /^\s*(?:[-–—]\s*\d{1,2}(?:[:.]\d\d)?\s?[ap]\.?m|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)days?\s*(?:to|through|[-–—])\s)/i.test(rest)) ||
     (/^nos?$/i.test(word) && /^(?:(?:[A-Za-z]+[-/]?)?\d|of$)/.test(next)) ||
     // "p. 5", not "for 24 h. 10 ml of ..."
     (/^\p{Ll}$/u.test(word) && /^\d/.test(next) && !/\d\s*[dghlmst]$/.test(before + word)) ||
@@ -565,7 +604,7 @@ const DIGIT_NUMBER_SOURCE = "\\d+(?:,\\d{3})*(?:\\.\\d+)?";
 const ENGLISH_NUMBER_WORDS_SOURCE = `(?:${ENGLISH_NUMBER_TOKEN_SOURCE})(?:(?:[ -]+and)?[ -]+(?:${ENGLISH_NUMBER_TOKEN_SOURCE}))*`;
 const CHINESE_NUMBER_WORDS_SOURCE = "[零〇一二两三四五六七八九十百千万]{1,12}";
 const NUMBER_FORM_SOURCE = `(?:${DIGIT_NUMBER_SOURCE}|${ENGLISH_NUMBER_WORDS_SOURCE}|${CHINESE_NUMBER_WORDS_SOURCE})`;
-const PARENTHESIZED_NUMBER_RESTATEMENT_PATTERN = new RegExp(
+export const PARENTHESIZED_NUMBER_RESTATEMENT_PATTERN = new RegExp(
   `(?<![\\w.,])(${NUMBER_FORM_SOURCE})\\s*\\(\\s*(${NUMBER_FORM_SOURCE})\\s*\\)`,
   "gi"
 );
