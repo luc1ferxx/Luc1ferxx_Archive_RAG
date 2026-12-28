@@ -241,15 +241,14 @@ test("a thing is the same in every notation, and nothing else is that looks like
   for (const [sentence, same, others] of NOTATIONS) {
     // "at 8 a.m." ends the sentence with its own period.
     const say = (thing) => sentence.replace("_", () => thing).replace(/\.\.$/, ".");
-    const [first, ...rest] = same.map(say);
+    const texts = same.map(say);
 
-    for (const text of rest) {
-      check(text, first, true);
-      check(first, text, true);
+    for (const text of texts) {
+      texts.forEach((source) => check(text, source, true));
     }
     for (const text of others.map(say)) {
-      check(text, first, false);
-      check(first, text, false);
+      check(text, texts[0], false);
+      check(texts[0], text, false);
     }
   }
 });
@@ -298,7 +297,7 @@ test("what is no other notation stays as it is", () => {
     "The resource of the discourse, the analysis and the emphasis, the science of the sentence.",
     "The rolled and called forms totally changed, the league of colleagues.",
     "Mme Dupont programmed the greyhound agreement and the data settings of the chequered web sitemap.",
-    "The rules of non-EU members, the e-bike and the co-owner, and a \"~5\".",
+    "The rules of non-EU members, the e-bike and the co-owner.",
     "合同于2024年3月5日前终止，报名3月5日-见通知。",
     "救援队伍撤离大陆，收拾3间房，大陆份额和队伍元气，每人5圆桌，三圆模型。",
     "图3-2和表5-10见第3-502室，编号为9001-1-2，编号05和1005号，座位一至三百号，租赁3-5号楼。",
@@ -308,7 +307,7 @@ test("what is no other notation stays as it is", () => {
     "下午三方会谈，公司提出五点建议，评分为3.5点。",
     "第3名以上，住户在3楼以上，人数最多为宜，每月5日内付款，当月的10日内发放。",
     "相应的供应商响应了回应，反应和对应关系适应了效应。",
-    "乙方须知，甲方不可抗力条款，乙方不可分割的权利，若干文件。",
+    "乙方须知，甲方不可抗力条款，乙方不可分割的权利，租户不可见的数据，若干文件。",
     "饮料例如果汁共5元，每个房间3人，每周天数为5天，周一到公司，周五-休息，放假到周五。",
     "Ms. Grey bought Part 10-12 and a 5G phone in the 90's.",
   ]) {

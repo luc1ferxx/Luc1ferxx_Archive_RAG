@@ -431,11 +431,14 @@ export const joinWrappedLines = (text = "") =>
     computeJoinWrappedLines(text)
   );
 
-const computeJoinWrappedLines = (text = "") => {
-  const lines = protectAbbreviations(text)
+const listLines = (text) =>
+  protectAbbreviations(text)
     .split(/\n+/)
     .map((line) => line.trim())
     .filter(Boolean);
+
+const computeJoinWrappedLines = (text = "") => {
+  const lines = listLines(text);
   const hanWraps = findHanWraps(lines);
   const joinedText = lines.reduce((joined, line, index) => {
     if (index === 0) {
@@ -454,6 +457,32 @@ const computeJoinWrappedLines = (text = "") => {
 
   return restoreProtectedPeriods(joinedText);
 };
+
+/** Where Chinese lines were joined: the last characters of the one and the first of the next. */
+const listHanSeams = (text) =>
+  memoizeInEvidenceContext(
+    "hanSeams",
+    text,
+    () => {
+      const lines = listLines(text);
+
+      return findHanWraps(lines).flatMap((goesOn, index) =>
+        goesOn
+          ? [
+              [/[^。！？；]{0,4}$/u.exec(lines[index])[0] + getHanWrapGap(lines[index], lines[index + 1]), /^[^。！？；]{0,4}/u.exec(lines[index + 1])[0]].map(
+                restoreProtectedPeriods
+              ),
+            ]
+          : []
+      );
+    },
+    copyArray
+  );
+
+export const buildCitationHanSeams = (citations = []) =>
+  citations.flatMap((citation) =>
+    CHECKABLE_CITATION_FIELDS.flatMap((field) => (citation?.[field] ? listHanSeams(String(citation[field])) : []))
+  );
 
 // Line-level sentences stay; the rejoined ones are added beside them, never in
 // their place, so a claim is checked against both readings of the layout.

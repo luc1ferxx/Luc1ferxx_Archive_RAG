@@ -191,7 +191,7 @@ const CURRENCIES = [
     [new RegExp(`(?<![\\w$€£¥.,])(${NUMBER})[ -]?(?:${behind})(?!\\p{Script=Latin}| (?!plus|less|unless|gross|this|across)\\p{L}{3,}s(?!\\p{L})|\\d)`, "giu"), (_match, number) => sign + number],
   ]),
   // "5 to 7 euros" (now "5 to €7") and "€5-7", but not "€5 - 7 days"
-  [new RegExp(`(?<![\\w$€£¥.,-])(${NUMBER}) ?(?:to|[-–—~]) ?((?:US)?[$€£])`, "g"), "$2$1 to $2"],
+  [new RegExp(`(?<![\\w$€£¥.,-])(${NUMBER}) ?(?:to|[-–—~]) ?((?:US)?[$€£])(?=\\d)`, "g"), "$2$1 to $2"],
   [new RegExp(`((?:US)?[$€£])(${NUMBER}) ?(?:to|[-–—~]) ?(?:\\1)?(${NUMBER})(?= ?(?:$|[;:!?)/\\n${PERIOD}]|[.,](?!\\d)|(?:per|an?|each|every|and|or|for|in|on|if|when|depending|plus)\\b))`, "g"), "$1$2 to $1$3"],
 ];
 const YUAN = [
@@ -282,6 +282,8 @@ const QUANTITIES = [
   [new RegExp(`\\b(?:(?:no|not) more than|not (?:to exceed|exceeding)|up to|a maximum of|max(?:imum|${PERIOD})?)${BEFORE_NUMBER}`, "gi"), "at most"],
   [/(\d[\d.]*%?) or (?:more\b(?! than)|(less|fewer)\b(?! than))/gi, (_match, number, less) => `at ${less ? "most" : "least"} ${number}`],
   [new RegExp(`\\b(?:about|roughly|approx${PERIOD}?)${BEFORE_NUMBER}`, "gi"), "approximately"],
+  // Not the range "5%~10%"
+  [/(?<!\d ?(?:[%°]|\p{L}{1,3})? ?)~ ?(?=(?:US)?[$€£¥]?\d)/gu, "approximately "],
   [new RegExp(`不得?(?:少于|低于|小于)${BEFORE_NUMBER}`, "g"), "至少"],
   [new RegExp(`(?:不得?(?:超过|多于|高于|大于)|至多)${BEFORE_NUMBER}`, "g"), "最多"],
   [/(?:为 ?)?(?<![\w.,第]|至少 ?)(\d[\d.]* ?(?:%|(?![层楼])\p{Script=Han}{1,2}))以上/gu, "至少$1"],
@@ -294,8 +296,11 @@ const QUANTITIES = [
   [/(?<=(?:[$€£¥]\d[\d.]{0,20}|\d[%元]|\d ?(?:hours?|hrs?|h|(?:vacation |working )?days?|times|mg|g|kg|GB|MB|km)(?: of \p{L}{1,14})?|\b(?:once|twice)))(?: for (?:each|every)| an?| each| every) (hour|day|night|week|month|quarter|year|person)(?!\p{L}| (?:after|before|later?|ago|earl(?:y|ier)|ahead|beforehand|following|into|off|from|apart|in advance)\b)/giu, " per $1"],
 ];
 
-const NO = "(?:no|not|nobody|none|never|neither|nor|nothing|without)";
-const PARTY = "(?<=(?:[方人员工户商者]|公司|企业|单位|机构|部门|学生|房东|股东|学校|医院|银行)(?:每[日天周月年])?)";
+// Not the "no" of "clause no. 5"
+const NO = `\\b(?:no(?!${PERIOD})|not|nobody|none|never|neither|nor|nothing|hardly|without)\\b`;
+// Any character of a sentence: the periods of "3.5" and "the U.S. Embassy" do not end it.
+const INSIDE = "(?:[^.!?\\n]|[.!?](?!\\s)|(?<=\\b\\p{L})\\.)";
+const PARTY = "(?<=(?:[方人员工户商者客生师]|公司|企业|单位|机构|部门|业主|房东|股东|董事|学校|医院|银行)(?:每[日天周月年])?)";
 const WORDS = [
   [new RegExp(`(?<=\\d%) ?(?:per annum\\b|p\\.a\\b${PERIOD}?)`, "gi"), " per year"],
   // "within a month"
@@ -310,13 +315,14 @@ const WORDS = [
   [/\b(?:need not|(?:do|does) not (?:have|need) to|(?:is|are) not (?:required|obliged|obligated) to)\b/gi, "is not required to"],
   [/\b(?:is|are) (?:allowed|permitted) to\b/gi, "may"],
   // "Nobody has to pay" is not "nobody must pay", but "If the rent is not paid, the tenant has to pay" is "must pay".
-  [new RegExp(`(?:(?<!\\b${NO}\\b[^.!?\\n]{0,200})|(?<=(?:^|[.!?;\\n] ?)(?:if|where|when|unless|once|(?:no|not) later than)\\b[^.!?\\n]{0,200},(?:(?!\\b${NO}\\b)[^.!?,\\n]){0,100}))\\b(?:shall|(?:has|have|(?:is|are) (?:required|obliged|obligated)) to)\\b`, "gi"), "must"],
+  [new RegExp(`\\b(?:shall|(?:has|have|(?:is|are) (?:required|obliged|obligated)) to)\\b(?:(?<!${NO}${INSIDE}{0,200})|(?<=(?:^|[.!?;\\n] ?)(?:if|where|when|unless|once|in (?:the event|case)|(?:no|not) later than)\\b(?:(?!,)${INSIDE}){0,200},(?:(?!${NO})${INSIDE}){0,200}))`, "giu"), "must"],
   [/\bnot later than\b/gi, "no later than"],
   [/\bsuch as\b/gi, "like"],
   // Not "应收账款", "应用系统" and "相应", but "应付清"
   [/(?<![相反供适对响感效答回顺呼因报照接])应(?:(?=付清|付给|收取|收回)|(?![当该收付届用急变聘诉得激力邀运征允有]))/g, "应当"],
-  [new RegExp(`${PARTY}(?:必须|须(?!知))`, "g"), "应当"],
-  [new RegExp(`${PARTY}不可(?:以|(?![抗避能或分]))`, "g"), "不得"],
+  [/必须/g, "须"],
+  [new RegExp(`${PARTY}须(?!知)`, "g"), "应当"],
+  [new RegExp(`${PARTY}不可(?:以|(?![抗避能或分见靠]))`, "g"), "不得"],
   [/(?<=^|[，,。；;：:\n] ?)(?:如果|假如|倘若|若(?!干))/g, "如"],
   [new RegExp(`${PARTY}可(?![以能用靠见观行持变支乐])`, "g"), "可以"],
   [/每个(?=月)/g, "每"],
@@ -401,9 +407,13 @@ const OPENING_PATTERN = new RegExp(
 const SPEAKS_OF_AUTHORS =
   /(?:^\W*[Tt]he|^(?!In (?!(?:Section|Table|Figure|Appendix)\b)[^,]*\p{Lu}).*, the) authors\b(?! (?:of (?!(?:this|the) (?:paper|study|work|article)\b)|(?:from|at|behind)\b))/u;
 const QUOTED = "[\"“„«][^\"“”„«»]*[\"“”»]";
-const OF_OTHERS = new RegExp(`${QUOTED}|:\\s(?:['‘][^\\n]*|[^.!?\\n\"“„«]*)`, "g");
+// Behind "Nurse:" at the start of a line, somebody else speaks to the end.
+const OF_OTHERS = new RegExp(`${QUOTED}|(?<=^|\\n)[^:.!?\\n]{1,40}:\\s[^]*|:\\s(?:['‘][^\\n]*|[^.!?\\n\"“„«]*)`, "g");
 // A text with the "we" of someone else, or with a quote that is cut off, is left as it is.
-const isWrittenByAuthors = (text) => !/["“”„«»]/.test(text.replace(new RegExp(QUOTED, "g"), "")) && !text.match(OF_OTHERS)?.some((part) => /\b(?:we|our)\b/i.test(part));
+const isWrittenByAuthors = (text) =>
+  !/["“”„«»]/.test(text.replace(new RegExp(QUOTED, "g"), "")) &&
+  !/\b(?:P|(?:Participant|Interviewee|Respondent|Informant|Nurse) )\d+\b/.test(text) &&
+  !text.match(OF_OTHERS)?.some((part) => /\b(?:we|our)\b/i.test(part));
 // A sentence keeps its capital letter: in small letters it would go on with the one before.
 const AS_AUTHORS = [[/\b(W|w)e\b/g, (_match, letter) => `${letter === "W" ? "T" : "t"}he authors`]];
 

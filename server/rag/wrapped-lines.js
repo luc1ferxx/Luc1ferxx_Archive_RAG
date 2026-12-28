@@ -15,10 +15,11 @@ const WIDE_CHARACTER = new RegExp(WIDE, "gu");
 // The cells of a table row and "第一条 租金", but not "使用 BERT 模型"
 const GAP = new RegExp(`${WIDE}\\s+\\p{Script=Han}|\\d\\s+\\d`, "u");
 const STARTS_ITEM =
-  /^(?:第[零〇一二两三四五六七八九十百\d]+[编章节条款项部]|[(（]?(?:[一二三四五六七八九十]{1,3}|\d{1,3}|[a-z])(?:[)）、．]|\.(?!\d))|[①-⑳•●○■□▪◆◇※·*–—-]|(?:[图表] ?)?(?:\d{1,3}(?:[-–.]\d{1,3})*|[a-z]) +(?=\p{Script=Han})|附[件录]|[^，。；,;]{1,14}[:：])/iu;
+  /^(?:第[零〇一二两三四五六七八九十百\d]+[编章节条款项部](?!规定|[的所第、和或及至与])|[(（]?(?:[一二三四五六七八九十]{1,3}|\d{1,3}|[a-z])(?:[)）、．]|\.(?!\d))|[①-⑳•●○■□▪◆◇※·*–—-]|(?:[图表] ?)?(?:\d{1,3}(?:[-–.]\d{1,3})*|[a-z]) +(?=\p{Script=Han})|附[件录]|[^，。；,;]{1,14}[:：])/iu;
 // What cannot be cut at the end of a line: a word, a number, a character with the mark behind it.
 const FIRST_PIECE = new RegExp(`^(?:${WIDE}|(?:(?!${WIDE})\\S)+)[，。、；：！？）》」』”’]*`, "u");
-const STARTS_WITH_PARTY = /^(?:\p{Script=Han}{1,3}方|[原被]告|\p{Script=Han}{2,4}人)/u;
+const STARTS_WITH_PARTY =
+  /^(?:[甲乙丙丁买卖供需双]方|[原被]告|被?(?:出租|承租|委托|受托|代理|保险|投保|受益|借款|贷款|出借|保证|担保|抵押|发包|承包|转让|受让|出卖|买受|定作|承揽|托运|承运|许可|申请|上诉|招标|投标|采购|供应|服务)[方人])/;
 const HAS_MARK = /[，、。；：（）“”,;:()]/;
 // "关于…的管理规定": a heading without a number
 const TITLE = /^关于|(?:规定|通知|办法|细则|条例|方案|意见|决定|报告|公告|说明|制度|范围|标准|要求|指南|计划|措施|情况|问题)$/u;
@@ -29,8 +30,8 @@ const countNarrow = (text) => text.replace(WIDE_CHARACTER, "").length;
 const getWidth = (text) => text.length - countNarrow(text) / 2;
 
 /** "采购部门负责..." and "财务部门负责...", "甲方负责..." and "乙方负责...": two points of a list. */
-const beginAlike = (line, next) =>
-  (STARTS_WITH_PARTY.test(line) && STARTS_WITH_PARTY.test(next)) ||
+const beginAlike = (line, next, startsParagraph) =>
+  (startsParagraph && STARTS_WITH_PARTY.test(line) && STARTS_WITH_PARTY.test(next)) ||
   [...line.slice(0, 8)].filter((character, index) => character === next[index]).length > 1;
 
 /** Whether the next word would not have fitted on the line. The lines nearby show how much fits: the longest point of a list is not full. */
@@ -43,7 +44,10 @@ const isFull = (lines, index, startsParagraph) => {
   // The width of letters and digits is a guess: half a Chinese character, give or take a fifth.
   const error = Math.min(INDENT, (countNarrow(widest) + countNarrow(line)) / 5);
 
-  return room + error >= -INDENT && (room - error < word || (startsParagraph && room + error > INDENT - 1 && room - error < word + INDENT));
+  return (
+    room + error >= (startsParagraph ? -INDENT : -INDENT - 1) &&
+    (room - error < word || (startsParagraph && room + error > INDENT - 1 && room - error < word + INDENT))
+  );
 };
 
 /**
@@ -68,7 +72,7 @@ export const findHanWraps = (lines = []) => {
         !/[ぁ-ヿ]/.test(line + next) &&
         !/[.!?。！？:：;；]$/.test(line) &&
         getWidth(line) >= MIN_WIDTH &&
-        (/[，、]$/.test(line) || (!beginAlike(line, next) && isFull(lines, index, !goesOn[index - 1]))) &&
+        (/[，、]$/.test(line) || (!beginAlike(line, next, !goesOn[index - 1]) && isFull(lines, index, !goesOn[index - 1]))) &&
         !GAP.test(content) &&
         !GAP.test(next) &&
         (goesOn[index - 1] || HAS_MARK.test(content) || (content === line && !TITLE.test(line))) &&
