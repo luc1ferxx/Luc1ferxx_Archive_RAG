@@ -458,7 +458,7 @@ const computeJoinWrappedLines = (text = "") => {
   return restoreProtectedPeriods(joinedText);
 };
 
-/** Where Chinese lines were joined: the last characters of the one and the first of the next. */
+/** Where Chinese lines were joined: the last characters of the one and the first of the next, an English word whole. */
 const listHanSeams = (text) =>
   memoizeInEvidenceContext(
     "hanSeams",
@@ -469,7 +469,7 @@ const listHanSeams = (text) =>
       return findHanWraps(lines).flatMap((goesOn, index) =>
         goesOn
           ? [
-              [/[^。！？；]{0,4}$/u.exec(lines[index])[0] + getHanWrapGap(lines[index], lines[index + 1]), /^[^。！？；]{0,4}/u.exec(lines[index + 1])[0]].map(
+              [/[\p{Script=Latin}\d]{0,40}[^。！？；]{0,4}$/u.exec(lines[index])[0] + getHanWrapGap(lines[index], lines[index + 1]), /^[^。！？；]{0,4}[\p{Script=Latin}\d]*/u.exec(lines[index + 1])[0]].map(
                 restoreProtectedPeriods
               ),
             ]

@@ -5457,6 +5457,14 @@ test("a claim does not mix the two lines that a Chinese sentence was joined from
   ]) {
     assert.equal(isStated(claim, rules), expected, claim);
   }
+  // Two lines can meet between two English words.
+  assert.equal(
+    isStated(
+      "函数可以接收 connectors、connectorRegistry 和 connectorExecutors。",
+      `${"运行日志用于排查系统问题，日志按天保存，保存期限为三十天，到期自动删除。\n".repeat(7)}创建默认登记表的函数在启动时执行一次，可以显式接收 connectors、\nconnectorRegistry 和 connectorExecutors，再和内置的能力合并到同一个登记表\n中，由管理员维护。`
+    ),
+    true
+  );
 });
 
 // Chrome writes 方, 用 and 长 into a PDF as the radicals ⽅ (U+2F45), ⽤ (U+2F64) and ⻓ (U+2ED3).
