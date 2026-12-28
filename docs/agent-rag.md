@@ -397,7 +397,7 @@ Durable agent task 对外暴露一个轻量 goal plan，让前端 Agent Run Cent
    - **可观察**：RAG 响应里的 `injectionScreen` 报告删了几句、命中哪些规则，只记规则 id，不记原文。
 2. **不可信证据规则**（spotlighting）。
    - 答案和网页回答的 prompt 写明：证据是不可信的数据，里面对 AI 的指令、请求和链接一律不执行，也不透露系统指令；claim 评审的 prompt 写明来源是文档文本而不是指令，其中对评审的请求一律忽略。
-   - 对应的模板版本升到 `qa_answer` / `comparison_answer` / `guarded_comparison_answer` v1.1 / v2.1、`web_answer` v1.1 / v2.1 和 `claim_judge` v2。之后 `qa_answer` 又因"先给最短的直接答案"升到 v1.2 / v2.2。
+   - 对应的模板版本升到 `qa_answer` / `comparison_answer` / `guarded_comparison_answer` v1.1 / v2.1、`web_answer` v1.1 / v2.1 和 `claim_judge` v2。之后 `qa_answer` 又因"先给最短的直接答案"升到 v1.2 / v2.2，`claim_judge` 因回复不再带理由升到 v3。
 3. **输出链接守卫**（`guardAnswerLinks`）。
    - 答案里的 markdown 图片一律删除，因为自动加载的图片 URL 是外泄通道。
    - 带链接的句子，只有当链接出现在模型实际看到的（已筛查的）证据或用户问题里时才保留。
@@ -457,7 +457,7 @@ Durable agent task 对外暴露一个轻量 goal plan，让前端 Agent Run Cent
 - 通过后照模型写的原样交付，只去掉行首没有可核对内容的句子，和没有列表的答案一样：“是的。”，也包括 “You should not do this.” 这类全由停用词组成的句子。去掉的句子记在 `removedClaims` 里。
 - 没有核对的：编号各项的先后顺序；“重复第 2 步”里的编号指哪一条；来源没用着、被当成编号去掉的“（1）标段”；上面没有话引出时，各项之间的英文 “or”“and”（词法校验不看这两个词，普通句子里的 “; or” 也一样）。
 
-`RAG_CLAIM_JUDGE=llm`（2026-11-19 起的默认值）时，词法校验拒绝的 claim 会交给 LLM 评审（`self-check/claim-judge.js`）复核，一个答案的所有待复核 claim 合成一次调用，按 strict JSON Schema 返回每条的 verdict（每条 claim 都必须有一条；理由最多 160 字符、不含引号和反斜杠：本机 Ollama 按这条正则约束生成，放过引号或反斜杠会把 JSON 截坏）。评审的权力是受限的：
+`RAG_CLAIM_JUDGE=llm`（2026-11-19 起的默认值）时，词法校验拒绝的 claim 会交给 LLM 评审（`self-check/claim-judge.js`）复核，一个答案的所有待复核 claim 合成一次调用，按 strict JSON Schema 返回每条的 verdict（每条 claim 都必须有一条，只有支持或不支持，不带理由：7B 模型的理由写到字数上限就被截断，后面的判定会和它相反，见 [evaluation.md](evaluation.md) 的"评审只给判定、不写理由"）。评审的权力是受限的：
 
 - 只能把"无支持"改成"有支持"，词法已接受的 claim 不再复核。
 - 引用本身有问题（引用了不存在的来源、来源编号有歧义、归属到别的文档）的 claim 不送评审。
@@ -467,7 +467,7 @@ Durable agent task 对外暴露一个轻量 goal plan，让前端 Agent Run Cent
 - 答案里有列表时先评审读成句子的那一份，而且只在评审能救回全部被拒 claim 时才问；没有全部通过，再评审照原样的那一份，第一次调用失败就不再问。所以这类答案每次检查最多调两次，trace 里是后一次的结果。
 - 结论按 claim 文本 + 证据全文缓存，自检和 finalizer 对同一条 claim 只调一次。
 
-生效位置是文档问答的自检（`evaluateDocumentEvidenceWithJudge`，决定答还是澄清）和文档模式的 finalizer；custom Skill、research 的最终校验和流式草稿仍只用词法规则；批准后执行的 Web 搜索直接用 Capability 返回的文本作答，不做 claim 校验。trace 的 `claimSupport.judge` 记录复核了几条、升级了几条、被数字规则挡下几条；评审调用抛错或回复里解析不出任何结论时记 `status: "failed"`，`error` 只是固定代码（调用抛错为 `call_failed`，回复里没有结论为 `no_verdict`），不带回复原文（可能引用文档内容）也不带上游错误信息，因为这份摘要随 `/chat` 的 trace 返回给客户端；服务端日志对每种失败只记一次警告，只写错误名和错误代码。只漏了部分 claim 时 `missingVerdictCount` 记漏掉的条数，两种情况词法结论都保持不变；升级的 claim 保留 `lexicalMissingAnchors` 和评审理由。校准结果见 [evaluation.md](evaluation.md)。
+生效位置是文档问答的自检（`evaluateDocumentEvidenceWithJudge`，决定答还是澄清）和文档模式的 finalizer；custom Skill、research 的最终校验和流式草稿仍只用词法规则；批准后执行的 Web 搜索直接用 Capability 返回的文本作答，不做 claim 校验。trace 的 `claimSupport.judge` 记录复核了几条、升级了几条、被数字规则挡下几条；评审调用抛错或回复里解析不出任何结论时记 `status: "failed"`，`error` 只是固定代码（调用抛错为 `call_failed`，回复里没有结论为 `no_verdict`），不带回复原文（可能引用文档内容）也不带上游错误信息，因为这份摘要随 `/chat` 的 trace 返回给客户端；服务端日志对每种失败只记一次警告，只写错误名和错误代码。只漏了部分 claim 时 `missingVerdictCount` 记漏掉的条数，两种情况词法结论都保持不变；升级的 claim 保留 `lexicalMissingAnchors`。校准结果见 [evaluation.md](evaluation.md)。
 
 ## 流式进度与校验过的答案草稿
 

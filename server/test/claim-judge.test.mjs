@@ -46,7 +46,8 @@ const lexical = (claims, citations = [CITATION]) =>
     citations,
   });
 
-// A judge stand-in that answers every claim it is asked about.
+// A judge stand-in that answers every claim it is asked about. It writes a
+// reason nobody asked for, as an endpoint without strict schemas may.
 const judgeSaying = (supported, calls = []) => async (prompt, options) => {
   calls.push({ options, prompt });
   const claims = [...prompt.matchAll(/^Claim (\d+) /gm)].map((match) => Number(match[1]));
@@ -347,11 +348,11 @@ test("shared verdicts hold the verdict alone and stay within their tenant", asyn
     });
 
   const first = await judgeOnce(ALICE);
-  assert.equal(first.claims[0].judge.reason, "stated in source 1", "the local copy keeps the reason");
+  assert.deepEqual(first.claims[0].judge, { supported: true }, "the trace holds the verdict alone");
   assert.equal(sharedRedis.values.size, 1);
 
   const [[key, value]] = [...sharedRedis.values.entries()];
-  assert.equal(value, JSON.stringify({ supported: true }), "no reason, claim or evidence text");
+  assert.equal(value, JSON.stringify({ supported: true }), "no claim, evidence or other model text");
   for (const secret of ["alice", "acme", "Vendor A", "liability", "stated in source 1"]) {
     assert.ok(!key.includes(secret), `the key does not carry "${secret}"`);
     assert.ok(!value.includes(secret), `the value does not carry "${secret}"`);
@@ -363,7 +364,6 @@ test("shared verdicts hold the verdict alone and stay within their tenant", asyn
   assert.equal(calls.length, 1, "the shared verdict was reused");
   assert.equal(reused.judge.cachedClaimCount, 1);
   assert.equal(reused.claims[0].supported, true);
-  assert.equal(reused.claims[0].judge.reason, "", "a shared verdict has no reason");
 
   // Another tenant on that instance asks the model and writes its own key.
   resetClaimJudgeCache();
@@ -384,7 +384,7 @@ test("shared verdicts hold the verdict alone and stay within their tenant", asyn
   resetClaimJudgeCache();
   const sanitized = await judgeOnce(ALICE);
   assert.equal(calls.length, 2);
-  assert.equal(sanitized.claims[0].judge.reason, "");
+  assert.deepEqual(sanitized.claims[0].judge, { supported: true });
 
   sharedRedis.values.set(key, JSON.stringify({ supported: "yes" }));
   resetClaimJudgeCache();
@@ -401,16 +401,8 @@ test("the judge output is constrained to the claims it was asked about", () => {
   assert.equal(verdict.maxItems, 2);
   // Every claim asked about needs a verdict: an empty or partial array is not a reply.
   assert.equal(verdict.minItems, 2);
-  assert.match(verdict.items.properties.reason.pattern, /\{0,160\}/);
-
-  // A local model's grammar applies the pattern to the raw JSON text, so the
-  // reason may hold no quote, backslash (LaTeX) or raw line break that would break it.
-  const reason = new RegExp(verdict.items.properties.reason.pattern);
-  assert.equal(reason.test("Source 2 states it in other words."), true);
-  assert.equal(reason.test('Source 2 says "soft version".'), false);
-  assert.equal(reason.test("the form $\\langle s, r \\rangle$"), false);
-  assert.equal(reason.test("Source 2 states\nit."), false);
-  assert.equal(reason.test("x".repeat(161)), false);
+  // The verdict alone: a reason next to it could say the opposite, and did.
+  assert.deepEqual(Object.keys(verdict.items.properties), ["claim", "supported"]);
 });
 
 test("comparison answers keep their own checks", async (t) => {

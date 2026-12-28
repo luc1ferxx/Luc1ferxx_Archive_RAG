@@ -150,7 +150,7 @@ export const summarizeJudgeRuns = (rows) => {
     unsupportedCount: unsupported.length,
     wrongAccepts: unsupported
       .filter((row) => row.hybrid)
-      .map((row) => ({ category: row.category, claim: row.claim, reason: row.judgeReason })),
+      .map((row) => ({ category: row.category, claim: row.claim })),
   };
 };
 
@@ -184,23 +184,18 @@ const main = async () => {
       // otherwise drop the unsupported part.
       const accepts = (support) =>
         support.claims.length > 0 && support.claims.every((claim) => claim.supported);
-      const judgeReason = judged.claims
-        .map((claim) => claim.judge?.reason)
-        .filter(Boolean)
-        .join(" | ") || null;
 
       rows.push({
         ...item,
         claimCount: claimSupport.claims.length,
         hybrid: accepts(judged),
-        judgeReason,
         judgeStatus: judged.judge?.status ?? "not_needed",
         lexical: accepts(claimSupport),
         numberGuardBlocked: (judged.judge?.numberGuardRejectedCount ?? 0) > 0,
         round,
       });
       console.log(
-        `r${round} ${item.id.padEnd(24)} ${item.label.padEnd(11)} claims=${claimSupport.claims.length} lexical=${String(accepts(claimSupport)).padEnd(5)} hybrid=${accepts(judged)}${judgeReason ? `  (${judgeReason.slice(0, 120)})` : ""}`
+        `r${round} ${item.id.padEnd(24)} ${item.label.padEnd(11)} claims=${claimSupport.claims.length} lexical=${String(accepts(claimSupport)).padEnd(5)} hybrid=${accepts(judged)}`
       );
     }
   }
@@ -238,7 +233,7 @@ const main = async () => {
     ...([...summary.wrongAccepts, ...heldOutSummary.wrongAccepts].length === 0
       ? ["- none"]
       : [...summary.wrongAccepts, ...heldOutSummary.wrongAccepts].map(
-          (row) => `- ${row.category}: ${row.claim} (judge: ${row.reason})`
+          (row) => `- ${row.category}: ${row.claim}`
         )),
     "",
   ].join("\n");
