@@ -15,7 +15,7 @@ const WIDE_CHARACTER = new RegExp(WIDE, "gu");
 // The cells of a table row and "第一条 租金", but not "使用 BERT 模型"
 const GAP = new RegExp(`${WIDE}\\s+\\p{Script=Han}|\\d\\s+\\d`, "u");
 const STARTS_ITEM =
-  /^(?:第[零〇一二两三四五六七八九十百\d]+[编章节条款项部](?!规定|[的所第、和或及至与])|[(（]?(?:[一二三四五六七八九十]{1,3}|\d{1,3}|[a-z])(?:[)）、．]|\.(?!\d))|[①-⑳•●○■□▪◆◇※·*–—-]|(?:[图表] ?)?(?:\d{1,3}(?:[-–.]\d{1,3})*|[a-z]) +(?=\p{Script=Han})|附[件录]|[^，。；,;]{1,14}[:：])/iu;
+  /^(?:第[零〇一二两三四五六七八九十百\d]+[编章节条款项部](?!规定|[的所第、和或及至与])|[(（]?(?:[一二三四五六七八九十]{1,3}|\d{1,3}|[a-z])(?:[)）、．]|\.(?!\d))|[①-⑳•●○■□▪◆◇※·*–—-]|(?:[图表] ?)?(?:\d{1,3}(?:[-–.]\d{1,3})*|[a-z]) +(?!个?(?:工作日|小时|月)|[日天年月秒分时点元万])(?=\p{Script=Han})|附[件录]|[^，。；,;]{1,14}[:：])/iu;
 // What cannot be cut at the end of a line: a word, a number, a character with the mark behind it.
 const FIRST_PIECE = new RegExp(`^(?:${WIDE}|(?:(?!${WIDE})\\S)+)[，。、；：！？）》」』”’]*`, "u");
 const STARTS_WITH_PARTY =

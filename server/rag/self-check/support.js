@@ -24,6 +24,7 @@ import {
   SUPPORT_TOKEN_OVERLAP_THRESHOLD,
 } from "./patterns.js";
 import {
+  dropSpacesBesideHan,
   extractFactTerms,
   extractDateValues,
   extractOrderedFactTerms,
@@ -90,12 +91,14 @@ import { writeOneWay } from "./notation.js";
 const MAX_NUMERIC_OCCURRENCES_PER_CLAIM = 128;
 
 const normalizeExactEvidenceMatchText = (value = "") =>
-  normalizeEvidenceText(value)
-    .replace(/\s+/g, " ")
-    .trim()
-    .replace(/^[-*]\s+/, "")
-    .replace(/[.!?。！？]+$/u, "")
-    .toLocaleLowerCase();
+  dropSpacesBesideHan(
+    normalizeEvidenceText(value)
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/^[-*]\s+/, "")
+      .replace(/[.!?。！？]+$/u, "")
+      .toLocaleLowerCase()
+  );
 
 // "E. coli", "J. K. Smith", "J. van den Berg".
 const NAME_PATTERN =
@@ -240,7 +243,8 @@ const hasReversedRelationTerms = (claimText = "", supportText = "") => {
 // their order and say something of the place where they meet; else it can mix two points of a list: "...病假按照基本
 // 工资的60%发放" / "加班费按照...两倍支付", and "加班费按照基本工资的60%发放" or "病假按照基本工资的两倍支付".
 const mixesJoinedLines = (claimText, supportText, seams) => {
-  const claimTerms = extractMatchTerms(normalizeSemanticText(claimText));
+  const listTerms = (text) => extractMatchTerms(writeOneWay(text));
+  const claimTerms = listTerms(claimText);
 
   return seams.some(([end, start]) => {
     const seam = supportText.indexOf(end + start);
@@ -253,7 +257,7 @@ const mixesJoinedLines = (claimText, supportText, seams) => {
       supportText.slice(0, seam + end.length),
       supportText.slice(seam + end.length),
       end + start,
-    ].map((part) => new Set(extractMatchTerms(normalizeSemanticText(part))));
+    ].map((part) => new Set(listTerms(part)));
     const sides = claimTerms.filter((term) => before.has(term) !== behind.has(term)).map((term) => before.has(term));
 
     return (

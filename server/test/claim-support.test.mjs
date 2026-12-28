@@ -5418,6 +5418,14 @@ test("Chinese headings, points that begin alike or differ in length, parties, fo
   ]) {
     assert.deepEqual(lines([heading, first, second].join("\n")), [heading, first + second]);
   }
+  // A line that goes on with a clause number, a figure or a party is no new point.
+  for (const page of [
+    "依照本法第三十六条的规定解除劳动合同的，用人单位应当按照本法\n第四十七条规定的标准向劳动者支付经济补偿，并且在解除劳动合同时办\n结工作交接手续。",
+    "合同终止并且乙方结清全部费用以后，甲方应当在收到乙方书面申请后\n30 日内将押金退还给乙方，不计利息，乙方应当提供收款账户以及押金的\n收据。",
+    "乙方应当按照甲方提供的需求说明书完成软件系统的设计开发，甲方应\n当指定专人配合乙方开展需求调研，并在乙方提交阶段性的成果后五个工作\n日内完成确认。",
+  ]) {
+    assert.equal(lines(page).length, 1, page);
+  }
   // The space behind the number of a clause is no gap between two cells.
   assert.deepEqual(
     lines("第八条 承租人应当在租赁期限届满之后十五日内将房屋内的全部物品搬离，并\n将钥匙交还给出租人，逾期搬离的，应当按照日租金的两倍支付占用费，直至实\n际搬离之日为止。"),
@@ -5429,6 +5437,26 @@ test("Chinese headings, points that begin alike or differ in length, parties, fo
     lines("本次实验采用公开的数据集进行训练，编码器为预训练的语言模型 BERT\nLarge，学习率设为0.001，其余的参数与原论文保持一致，不再调整。")[0].includes("BERT Large"),
     true
   );
+});
+
+// Whether two lines are one sentence is a guess, also for a point of a list that is as long as the lines are wide.
+test("a claim does not mix the two lines that a Chinese sentence was joined from", () => {
+  const rules = `年休假按照工龄计算，工龄满一年不满十年的员工每年享受五天
+婚假为十个工作日，员工应当在领取结婚证后一年内休完
+病假需要提供医院证明，病假期间按照基本工资的百分之六十发放
+加班费按照基本工资计算，工作日加班按照一点五倍支付，休息日加班
+按照两倍支付，加班应当提前经部门负责人批准。`;
+
+  assert.ok(joinWrappedLines(rules).includes("发放加班费"));
+  for (const [claim, expected] of [
+    ["加班费按照基本工资计算。", true],
+    ["病假期间按照基本工资的百分之六十发放。", true],
+    ["休息日加班按照两倍支付。", true],
+    ["加班费按照基本工资的百分之六十发放。", false],
+    ["病假期间按照基本工资的两倍支付。", false],
+  ]) {
+    assert.equal(isStated(claim, rules), expected, claim);
+  }
 });
 
 // Chrome writes 方, 用 and 长 into a PDF as the radicals ⽅ (U+2F45), ⽤ (U+2F64) and ⻓ (U+2ED3).

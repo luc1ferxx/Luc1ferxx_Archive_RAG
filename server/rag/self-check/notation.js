@@ -54,7 +54,7 @@ const NUMBER = "\\d+(?:\\.\\d+)?";
 const HAN_DIGITS = "零〇一二两三四五六七八九十百";
 const FORMAL_HAN_DIGITS = new Map([..."壹贰叁肆伍陆柒捌玖拾佰仟萬圆"].map((digit, index) => [digit, "一二三四五六七八九十百千万元"[index]]));
 // Not behind the rest of a number ("几十", "3千", "三十多万"), nor in "上百家", "统一条款" and "唯一种类".
-const NOT_IN_NUMBER = `(?<![\\d几数上统唯${HAN_DIGITS}千万亿] ?|[\\d${HAN_DIGITS}千万亿][多余来] ?)`;
+const NOT_IN_NUMBER = `(?<![\\d几数统唯${HAN_DIGITS}千万亿] ?|(?<!以)上 ?|[\\d${HAN_DIGITS}千万亿][多余来] ?)`;
 // "两三" is two or three, "五六" five or six, "两千五" is 2,500, and "二十千" of "二十千米" no number.
 const readHanNumber = (value) =>
   /(?:^|[十百千万])[一二两三四五六七八九]{2}(?:$|[十百千万])|[百千万][一二两三四五六七八九]$|十[^万]*[百千]|百[^万]*千/.test(value) ? null : parseChineseIntegerWords(value);
@@ -84,11 +84,12 @@ const scaleRange = (match, first, gap, second, scale, read) => {
 
   return from < to ? `${scaleUp(from, scale)}${gap}${scaleUp(to, scale)}` : match;
 };
+// Markdown, and the space of "3 条"
+const LAYOUT = [[/\*\*|`/g, ""], [/(\d) (?=\p{Script=Han})/gu, "$1"]];
 const FIGURES = [
   // "人民币(大写)伍万元整(小写:¥50,000.00)"
   [/([币\d元整]) ?\([大小]写\) ?/g, "$1"],
   [/(\() ?[大小]写[:：] ?/g, "$1"],
-  [/\*\*|`/g, ""],
   // The "one" of it is no figure: "No. 1 is closed".
   [/\bno one\b/gi, "nobody"],
   [/\bhalf a (?=(?:thousand|million|billion)\b)/gi, "0.5 "],
@@ -103,11 +104,16 @@ const FIGURES = [
   [/(?<![\w.,])\d{1,3}(?:(?:,\d{3})+(?![\d,])|(?: \d{3})* 000(?!\d))/g, (match) => match.replace(/[ ,]/g, "")],
   [/(?<![\w.,])\.(?=\d)/g, "0."],
   // Not "队伍", "大陆份额" and "收拾"
-  [/[壹贰叁肆伍陆柒捌玖拾佰仟萬圆]{2,}|[壹贰叁柒捌玖佰仟萬]|(?<![队大])[肆伍陆拾](?=[万亿元份])|(?<=\d ?)圆(?![桌形心柱圈])/g, (match) => [...match].map((digit) => FORMAL_HAN_DIGITS.get(digit)).join("")],
+  [/[壹贰叁肆伍陆柒捌玖拾佰仟萬圆]{2,}|[壹贰叁柒捌玖佰仟萬]|(?<![队大])[肆伍陆拾](?=[万亿元份])|(?<=[\d万亿] ?)圆(?![桌形心柱圈])/g, (match) => [...match].map((digit) => FORMAL_HAN_DIGITS.get(digit)).join("")],
   [/元整/g, "元"],
+  [new RegExp(`${NOT_IN_NUMBER}([${HAN_DIGITS}]+)点([零〇一二三四五六七八九]+)(?=[万亿])`, "g"),
+    (_match, whole, decimals) => `${readHanNumber(whole)}.${[...decimals].map(parseChineseIntegerWords).join("")}`],
   // "三至五万元", "三百至五百万", "三到五百万", but not "3至5千米", "一至三百号" and "周一至五"
   [new RegExp(`${NOT_IN_NUMBER}(?<![\\w.,周期-]|第 ?)(${NUMBER}|[一二两三四五六七八九十]+)([百千]?)( ?[-–—~至到] ?)(${NUMBER}|[一二两三四五六七八九十]+)([百千]?(?:万亿|[万亿])|[百千](?![克米瓦卡帕伏焦赫安牛分]))(?![\\d${HAN_DIGITS}千万亿]| ?[号楼层室栋页条])`, "g"),
     (match, first, own, gap, second, scale) => (scale.startsWith(own) ? scaleRange(match, first, gap, second, scale, readHanNumber) : match)],
+  // "五十至二百万元", "三百至五千万"
+  [new RegExp(`${NOT_IN_NUMBER}(?<![周期]|第 ?)([${HAN_DIGITS}千]+)( ?[-–—~至到] ?)([${HAN_DIGITS}千]+)(万亿|[万亿])(?![\\d${HAN_DIGITS}千万亿]| ?[号楼层室栋页条])`, "g"),
+    (match, first, gap, second, scale) => scaleRange(match, first, gap, second, scale, readHanNumber)],
   // "3千万元" and "5百人", but not "5千克" or "5千瓦"
   [new RegExp(`(?<![\\w.,百千])(${NUMBER})([百千])(?![克米瓦卡帕伏焦赫安牛分\\d${HAN_DIGITS}])`, "g"), (_match, number, scale) => scaleUp(number, scale)],
   [new RegExp(`(?<![${HAN_DIGITS}千万亿\\d])([百千万])分之(?:([${HAN_DIGITS}]+)(?:点([零〇一二三四五六七八九]+))?|(${NUMBER}))`, "g"), (match, base, whole, decimals, digits) => {
@@ -127,7 +133,8 @@ const getFullName = (names, name) => names.find((full) => full.slice(0, 3).toLow
 const MONTH =
   `(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)(?!\\p{Script=Latin})${PERIOD}?`;
 const MONTH_NAME = MONTH.replace("(", "(?:");
-const DAY = "(\\d{1,2})(?:st|nd|rd|th)?(?![\\d.,]*\\d)";
+// Not the hour of "March 5 – 8 p.m."
+const DAY = `(\\d{1,2})(?:st|nd|rd|th)?(?![\\d.,]*\\d|(?::\\d\\d)? ?[ap][.${PERIOD}]? ?m(?!\\p{L}))`;
 const DAY_BEFORE_MONTH = `(?<![\\d.,–-])${DAY}(?:(?: of)? |-)${MONTH}`;
 const YEAR = "(?:,? |-)((?:1[6-9]|2[01])\\d\\d)(?!\\d)";
 const WEEKDAY = "(Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:r?s?|(?:s|nes|rs|ur)?days?)(?!\\p{Script=Latin})";
@@ -140,7 +147,7 @@ const DATES = [
   // "5-7 March 2024" and "March 5-7, 2024" say the month once, "May 5 to 7 June" says two.
   [new RegExp(`(?<![\\d.,–-]|${MONTH_NAME} )(\\d{1,2}) ?(?:[-–—]|to) ?(?=${DAY} ${MONTH}(?:${YEAR})?)`, "giu"),
     (match, first, _day, name, year) => (isMonth(name, year) ? `${first} ${name}${year ? ` ${year}` : ""} to ` : match)],
-  [new RegExp(`(?<!\\p{Script=Latin})${MONTH} (\\d{1,2}) ?(?:[-–—]|to) ?(?=${DAY}(?! ${MONTH_NAME})(?:${YEAR})?)`, "giu"),
+  [new RegExp(`(?<!\\p{Script=Latin}|\\b\\d{1,2} )${MONTH} (\\d{1,2}) ?(?:[-–—]|to) ?(?=${DAY}(?! ${MONTH_NAME})(?:${YEAR})?)`, "giu"),
     (match, name, first, _day, year) => (isMonth(name, year) ? `${name} ${first}${year ? ` ${year}` : ""} to ${name} ` : match)],
   [/(?<!\d)0([1-9])(?= ?[月日号])/g, "$1"],
   [/([零〇一二三四五六七八九]{4})年([一二三四五六七八九十]{1,3})月([一二三四五六七八九十]{1,3})[日号](?! ?[之以]?[前后])/g,
@@ -154,13 +161,14 @@ const DATES = [
   [/(?<!\d)((?:1[6-9]|2[01])\d\d)(?: ?年 ?(\d{1,2}) ?月 ?(\d{1,2}) ?[日号]|([-/.])(0?[1-9]|1[0-2])\4(0?[1-9]|[12]\d|3[01])(?!\d|\.\d))(?! ?[之以]?[前后])/gu,
     (_match, year, month, day, _mark, otherMonth, otherDay) => writeDate(year, month ?? otherMonth, day ?? otherDay)],
   // "2024年3月5日17时"
-  [/(\d{4}-\d\d-\d\d)(?=\d{1,2} ?[:点时]|[上下]午|[早晚]上)/g, "$1 "],
+  [/(\d{4}-\d\d-\d\d)(?=\d{1,2} ?[:点时]|[上中下]午|[早晚]|凌晨)/g, "$1 "],
   [new RegExp(`(?<!\\p{Script=Latin})${MONTH} ${DAY}${YEAR}`, "giu"), (match, name, day, year) => (isMonth(name, year) ? writeNamedDate(year, name, day) : match)],
   [new RegExp(`${DAY_BEFORE_MONTH}${YEAR}`, "giu"), (match, day, name, year) => (isMonth(name, year) ? writeNamedDate(year, name, day) : match)],
   [new RegExp(`(?<!\\p{Script=Latin})${MONTH} ${DAY}`, "giu"), (match, name, day) => (isMonth(name) ? `${getFullName(MONTHS, name)} ${Number(day)}` : match)],
   [new RegExp(DAY_BEFORE_MONTH, "giu"), (match, day, name) => (isMonth(name) ? `${getFullName(MONTHS, name)} ${Number(day)}` : match)],
   [new RegExp(`(?<!\\p{Script=Latin})${MONTH}${YEAR}`, "giu"), (match, name, year) => (isMonth(name) ? `${getFullName(MONTHS, name)} ${year}` : match)],
   [/(?<=\d{4}-\d\d-\d\d) ?(?:[-–—~至到]|to) ?(?=\d{4}-\d\d-\d\d)/g, " to "],
+  [new RegExp(`((?:${MONTHS.join("|")}) \\d{1,2}) ?[-–—~] ?((?:${MONTHS.join("|")}) \\d)`, "g"), "$1 to $2"],
   // In one word: "Monday and Friday" is not "Monday to Friday".
   [new RegExp(`(?<!\\p{Script=Latin})${WEEKDAY}[.${PERIOD}]? ?(?:[-–—]|to|through|until) ?${WEEKDAY}${PERIOD}?`, "giu"),
     (_match, from, to) => `${getFullName(WEEKDAYS, from)}to${getFullName(WEEKDAYS, to)}`],
@@ -170,10 +178,18 @@ const DATES = [
 // "20 thousand", "$5m", "20k", "50万". Not "$5 or 7 million", where the first figure can have the scale as well, not
 // "HK$5 million", nor "3M masks", "a 10K report", "4K monitors" and "5 m", which are no amounts.
 const COUNT = `${NUMBER}|(?:${ENGLISH_SIMPLE_NUMBER_SOURCE})(?:-(?:${ENGLISH_SIMPLE_NUMBER_SOURCE}))?`;
+const COUNT_IN_WORDS = `(?:${COUNT})(?: hundred)?(?:(?: and)? (?:${ENGLISH_SIMPLE_NUMBER_SOURCE})(?:-(?:${ENGLISH_SIMPLE_NUMBER_SOURCE}))?)?`;
 const writeScale = (_match, sign, number, scale) => `${sign}${scaleUp(number, scale)}`;
 const AMOUNTS = [
   [new RegExp(`(?<![\\w.,-])(${COUNT})( ?(?:[-–—~]|to|(?<=\\bbetween (?:US)?[$€£¥]?(?:${COUNT}) )and) ?(?:US)?[$€£¥]?)(${COUNT})[ -]?(hundred|thousand|million|billion|trillion)(?!\\p{Script=Latin})`, "giu"),
     (match, first, gap, second, scale) => scaleRange(match, first, gap, second, scale, normalizeEnglishNumberWords)],
+  // "between fifty and one hundred thousand"
+  [new RegExp(`(?<![\\w.,-])(${COUNT_IN_WORDS})( (?:to|(?<=\\bbetween (?:${COUNT_IN_WORDS}) )and) )(${COUNT_IN_WORDS}) (thousand|million|billion)(?!\\p{Script=Latin})`, "giu"),
+    (match, first, gap, second, scale) => scaleRange(match, first, gap, second, scale, normalizeEnglishNumberWords)],
+  // "€40-50k", "$30k-40k"
+  [new RegExp(`(?<=(?<![A-RT-Z]|(?<!U)S)[$€£¥] ?)(${NUMBER})(k|m|b|mn|bn)?( ?(?:[-–—~]|to) ?(?:US)?[$€£¥]?)(${NUMBER})(k|m|b| ?mn| ?bn)(?![\\p{Script=Latin}\\p{N}])`, "giu"),
+    (match, first, own, gap, second, scale) =>
+      own && own.toLowerCase() !== scale.trim().toLowerCase() ? match : scaleRange(match, first, gap, second, scale.trim())],
   [new RegExp(`(?<![\\w.,-]|\\d ?(?:[-–—~至到]|to|and|or) ?|(?:[A-RT-Z]|(?<!U)S)\\$ ?)()(${NUMBER})[ -]?(thousand|million|billion|trillion|bn)(?!\\p{Script=Latin})`, "giu"), writeScale],
   [new RegExp(`(?<![A-RT-Z]|(?<!U)S)([$€£¥] ?)(${NUMBER})(k|m|b| ?mn| ?bn)(?![\\p{Script=Latin}\\p{N}])`, "giu"), (match, sign, number, scale) => writeScale(match, sign, number, scale.trim())],
   [new RegExp(`(?<![\\w.,-])()(${NUMBER})(k)(?![\\p{Script=Latin}\\p{N}])`, "gu"), writeScale],
@@ -192,6 +208,7 @@ const CURRENCIES = [
   ]),
   // "5 to 7 euros" (now "5 to €7") and "€5-7", but not "€5 - 7 days"
   [new RegExp(`(?<![\\w$€£¥.,-])(${NUMBER}) ?(?:to|[-–—~]) ?((?:US)?[$€£])(?=\\d)`, "g"), "$2$1 to $2"],
+  [new RegExp(`\\bbetween ((?:US)?[$€£])?(${NUMBER}) and ((?:US)?[$€£])(?=\\d)`, "g"), (match, sign, number, other) => (sign && sign !== other ? match : `${other}${number} to ${other}`)],
   [new RegExp(`((?:US)?[$€£])(${NUMBER}) ?(?:to|[-–—~]) ?(?:\\1)?(${NUMBER})(?= ?(?:$|[;:!?)/\\n${PERIOD}]|[.,](?!\\d)|(?:per|an?|each|every|and|or|for|in|on|if|when|depending|plus)\\b))`, "g"), "$1$2 to $1$3"],
 ];
 const YUAN = [
@@ -199,7 +216,7 @@ const YUAN = [
   [new RegExp(`(?<![\\w$€£¥.,-])(${NUMBER}) ?(?:RMB|CNY|yuan|renminbi)(?!\\p{Script=Latin})`, "giu"), "$1元"],
 ];
 // Where a document names another currency too, "人民币" and "¥" (which is the yen as well) say something.
-const OTHER_CURRENCY = /港[币幣元]|台[币幣]|日[元币圆]|円|美[元金]|欧元|英镑|澳门[元币]|[澳加新韩坡大亚]元|HK\$|[$€£]|\b(?:HKD|TWD|NT|JPY|USD|EUR|GBP|yen|dollars?|euros?|pounds?)\b/i;
+const OTHER_CURRENCY = /日本|东京|大阪|港[币幣元]|台[币幣]|日[元币圆]|円|美[元金]|欧元|英镑|澳门[元币]|[澳加新韩坡大亚]元|HK\$|[$€£]|\b(?:HKD|TWD|NT|JPY|USD|EUR|GBP|yen|dollars?|euros?|pounds?)\b/i;
 // Next to Chinese text "¥" is the yuan.
 const getYuanSign = (text) => (/\p{Script=Han}/u.test(text) && !/[ぁ-ヿ]/.test(text) ? [[new RegExp(`¥ ?(${NUMBER})(?: ?元)?`, "g"), "$1元"]] : []);
 
@@ -210,12 +227,15 @@ const TIMES = [
   [/(\d:[0-5]\d) ?(?:hrs?|hours?|h)(?!\p{Script=Latin})/giu, "$1"],
   // "下午三时", "晚9点", but not "最晚9点"
   [new RegExp(`(?<=(?:[上中下]午|[早晚]上?|凌晨) ?)([${HAN_DIGITS}]{1,3})(?= ?[点时])`, "g"), (match) => readHanNumber(match) ?? match],
+  // "九时三十分", "三点一刻"
+  [new RegExp(`(?<=\\d ?[点时] ?)([${HAN_DIGITS}]{1,3})(?=分(?!钟))`, "g"), (match) => readHanNumber(match) ?? match],
+  [/(?<=\d ?[点时] ?)([一三])刻钟?/g, (_match, quarters) => (quarters === "一" ? "15分" : "45分")],
   [/(?<![最不更较提太过])([早晚])(?= ?\d{1,2}(?::\d\d|[点时]))/g, "$1上"],
   // "下午2:00至5:00"
   [/([上下]午|[早晚]上)( ?(\d{1,2})(?::[0-5]\d|[点时](?:半|\d{1,2}分)?整?) ?[-–—~至到] ?)(?=(\d{1,2})(?::[0-5]\d|[点时]))/g,
     (match, half, first, from, to) => (Number(from) < Number(to) && Number(to) < 12 ? `${match}${half}` : match)],
-  // "from 5 to 8 p.m."
-  [new RegExp(`(?<![\\d:.])(\\d{1,2}(?:[:.][0-5]\\d)?)( ?(?:[-–—~]|to|until|(?<=\\bbetween \\d{1,2}(?:[:.][0-5]\\d)? )and) ?)(?=(\\d{1,2})(?:[:.][0-5]\\d)? ?([ap])[.${PERIOD}]? ?m(?![\\p{L}\\p{N}]))`, "giu"),
+  // "from 5 to 8 p.m.", not "March 5 – 8 p.m."
+  [new RegExp(`(?<![\\d:.-]|(?:${MONTHS.join("|")}) )(\\d{1,2}(?:[:.][0-5]\\d)?)( ?(?:[-–—~]|to|until|(?<=\\bbetween \\d{1,2}(?:[:.][0-5]\\d)? )and) ?)(?=(\\d{1,2})(?:[:.][0-5]\\d)? ?([ap])[.${PERIOD}]? ?m(?![\\p{L}\\p{N}]))`, "giu"),
     (match, first, gap, hour, half) => (Number.parseInt(first, 10) < hour && hour < 12 ? `${first} ${half.toLowerCase()}m${gap}` : match)],
   // "8 AM", not "50 pM" or "74 pm" (picometres)
   [new RegExp(`(?<![\\d:.])(0?[1-9]|1[0-2])(?:[:.]([0-5]\\d))? ?(?:([ap])[.${PERIOD}]? ?m|([AP])[.${PERIOD}]? ?M)(?![\\p{L}\\p{N}])${PERIOD}?`, "gu"),
@@ -230,10 +250,10 @@ const TIMES = [
           : `${match.startsWith(" ") ? " " : ""}${hour}:${minutes}`;
     }],
 ];
-// "17:30" says that a "9:00" next to it is in the morning, but not in "02:00 to 05:00 PM and 17:30", nor where a time of the
+// "17:30" and "17时" say that a "9:00" next to it is in the morning, but not in "02:00 to 05:00 PM and 17:30", nor where a time of the
 // day is named: "The dinner on Friday evening starts at 8:00".
 const is24HourClock = (text) =>
-  /(?<![\d:.])(?:1[3-9]|2[0-3]):[0-5]\d(?![\d:])/.test(text) &&
+  /(?<![\d:.])(?:1[3-9]|2[0-3])(?::[0-5]\d(?![\d:])|时|点(?=[\d半整至到前后起]| ?[-–—~]|[，。、；]|$))/.test(text) &&
   !/\d ?[ap]\.? ?m(?!\p{L})|[下中]午|午后|凌晨|[晚夜]|\b(?:noon|afternoon|evenings?|night|tonight|midnight)\b/iu.test(text);
 const BARE_TIME = [new RegExp(`(?<![\\d:.])([01]?\\d|2[0-3]):([0-5]\\d)(?![\\d:]| [ap]${PERIOD}m)`, "g"), (_match, hour, minutes) => writeTime(Number(hour), minutes)];
 const UNTIL_TIME = [new RegExp(`(?<=:\\d\\d(?: [ap]${PERIOD}m${PERIOD})?) ?[-–—~至到] ?(?=\\d)`, "g"), " to "];
@@ -242,11 +262,11 @@ const getTimes = (text) => [...TIMES, ...(is24HourClock(text) ? [BARE_TIME] : []
 const UNIT_NAMES = [
   ["kg", "kgs?|kilos?|kilograms?|公斤|千克"], ["mg", "mg|milligrams?|毫克"], ["g", "grams?|克"], ["km", "kms?|kilomet(?:er|re)s?|公里|千米"],
   ["cm", "cm|centimet(?:er|re)s?|厘米"], ["mm", "mm|millimet(?:er|re)s?|毫米"], ["m2", `m2|sq[.${PERIOD}]? ?m|square met(?:er|re)s?|平方米|平米`],
-  ["m", "met(?:er|re)s?|米"], ["ml", "ml|millilit(?:er|re)s?|毫升"], ["GB", "GB|gigabytes?"], ["MB", "MB|megabytes?"], ["TB", "TB|terabytes?"],
+  ["m", "met(?:er|re)s?|米"], ["ml", "ml|millilit(?:er|re)s?|毫升"], ["L", "lit(?:er|re)s?|升(?![至到高级为])"], ["GB", "GB|gigabytes?"], ["MB", "MB|megabytes?"], ["TB", "TB|terabytes?"],
   ["hours", "hrs?|hours?"], ["minutes", "mins?|minutes?"], ["seconds", "secs?|seconds?"], ["ms", "ms|milliseconds?"], ["°C", "°C|degrees Celsius|摄氏度"],
   ["kWh", "kWh|kilowatt[ -]hours?|千瓦时"], ["kW", "kW|kilowatts?|千瓦"], ["GHz", "GHz|gigahertz"], ["mAh", "mAh"], ["V", "volts?"], ["W", "watts?"],
   // One letter in its own case only: "3M" is a company, "5H" a plug, "5G" a network.
-  ["m", "m", "gu"], ["g", "g", "gu"], ["hours", "h", "gu"], ["seconds", "s", "gu"], ["V", "V", "gu"], ["W", "W", "gu"],
+  ["m", "m", "gu"], ["L", "[lL]", "gu"], ["g", "g", "gu"], ["hours", "h", "gu"], ["seconds", "s", "gu"], ["V", "V", "gu"], ["W", "W", "gu"],
 ];
 const UNITS = UNIT_NAMES.map(([unit, names, flags = "giu"]) => [
   new RegExp(`(?:(?<=(?:\\d|\\bper) )|(?<=\\d)(-?))(?:${names})(?!\\p{Script=Latin}|\\d)${PERIOD}?`, flags), (_match, glued) => (glued === undefined ? unit : ` ${unit}`),
@@ -289,7 +309,8 @@ const QUANTITIES = [
   [/(?:为 ?)?(?<![\w.,第]|至少 ?)(\d[\d.]* ?(?:%|(?![层楼])\p{Script=Han}{1,2}))以上/gu, "至少$1"],
   [/(至少|最多)为 ?(?=\d)/g, "$1"],
   // Within so many days, not until a day of the month
-  [/(?<=(?<!月的? ?)(?<!\d)\d{1,9}) ?日(?=[以之]?内)|(?<=(?:提前|逾期|超过|之日起) ?\d{1,3}) ?日|(?<=3[2-9]|[4-9]\d|\d{3}) ?日/g, "天"],
+  [/(?<=(?<!月的? ?)(?<!\d)\d{1,9}) ?日(?=[以之]?内)|(?<=(?:提前|逾期|超过|之日起|最多|至少) ?\d{1,3}) ?日|(?<=3[2-9]|[4-9]\d|\d{3}) ?日/g, "天"],
+  [/(?<=\d ?(?:km|公里|千米)) ?\/ ?小时/g, " per hours"],
   // "€5/kg", "50 km/h" and "100 requests/minute". A word follows: "5/12" is no rate.
   [/ ?\/(?<=\d[\d.]{0,20}(?:[ /]?[\p{L}%°]{1,14}\d?){0,2} ?\/) ?(?=(?:hours?|hrs?|h|minutes?|min|seconds?|s|days?|nights?|weeks?|months?|quarters?|years?|persons?|users?|units?|pieces?|kg|kilograms?|g|ml|m2|km|kWh)(?!\p{L}))/gu, " per "],
   // "5 euros a month", but not "5 euros a month after the delivery"
@@ -326,6 +347,7 @@ const WORDS = [
   [/(?<=^|[，,。；;：:\n] ?)(?:如果|假如|倘若|若(?!干))/g, "如"],
   [new RegExp(`${PARTY}可(?![以能用靠见观行持变支乐])`, "g"), "可以"],
   [/每个(?=月)/g, "每"],
+  [/每日/g, "每天"],
   [/星期(?=[一二三四五六日天])/g, "周"],
   [/(?<=周)天(?![\d天数气])|(?<=周[一二三四五六日天])(?:到|[-–—~])(?=周)/g, (match) => (match === "天" ? "日" : "至")],
 ];
@@ -379,10 +401,10 @@ const rewrite = (value, namesOtherCurrency = false) =>
   memoizeInEvidenceContext(`writeOneWay ${namesOtherCurrency}`, value, () => {
     const was = normalizeSemanticText(value).replace(/[^\S\n]+/g, " ");
     const starts = Array.from({ length: was.length }, (_character, place) => place);
-    // The dates before the number words: "five June 2024 deliveries" are not of June 5. The amounts before them for
-    // "$5 million", and behind them for "two billion".
+    // The dates before the figures: the "2,000" of "On March 5, 2,000 people came" is no year. And before the number words:
+    // "five June 2024 deliveries" are not of June 5. The amounts before them for "$5 million", and behind them for "two billion".
     const amounts = applyAll({ ends: starts.map((place) => place + 1), starts, text: protectAbbreviations(was), was }, [
-      RESTATED, ...FIGURES, ...DATES, ...AMOUNTS, ...NUMBER_WORDS, SAID_TWICE, ...AMOUNTS, ...CURRENCIES,
+      RESTATED, ...LAYOUT, ...DATES, ...FIGURES, ...AMOUNTS, ...NUMBER_WORDS, SAID_TWICE, ...AMOUNTS, ...CURRENCIES,
     ]);
     const yuan = namesOtherCurrency ? amounts : applyAll(amounts, [...YUAN, ...getYuanSign(amounts.text)]);
 
@@ -407,12 +429,18 @@ const OPENING_PATTERN = new RegExp(
 const SPEAKS_OF_AUTHORS =
   /(?:^\W*[Tt]he|^(?!In (?!(?:Section|Table|Figure|Appendix)\b)[^,]*\p{Lu}).*, the) authors\b(?! (?:of (?!(?:this|the) (?:paper|study|work|article)\b)|(?:from|at|behind)\b))/u;
 const QUOTED = "[\"“„«][^\"“”„«»]*[\"“”»]";
-// Behind "Nurse:" at the start of a line, somebody else speaks to the end.
-const OF_OTHERS = new RegExp(`${QUOTED}|(?<=^|\\n)[^:.!?\\n]{1,40}:\\s[^]*|:\\s(?:['‘][^\\n]*|[^.!?\\n\"“„«]*)`, "g");
+const PERSON =
+  "(?:Participant|Interviewe[er]|Respondent|Informant|Nurse|Doctor|Patient|Parent|Student|Teacher|Manager|Employee|Worker|Customer|User|Speaker|Moderator|Expert|Person|C[EFOT]O)";
+// Behind "Nurse 2:" at the start of a line, somebody else speaks to the end, not behind "Table 2:" and "Model:".
+const OF_OTHERS = new RegExp(
+  `${QUOTED}|(?<=^|\\n)(?:[A-Z]\\d*|${PERSON}(?:(?: ?\\d| [A-Z]\\b|,| \\()[^:.!?\\n]{0,40})?):\\s[^]*|:\\s(?:['‘][^\\n]*|[^.!?\\n\"“„«]*)`,
+  "g"
+);
+const NUMBERED_PERSON = new RegExp(`\\b(?:P|${PERSON} )\\d+\\b`);
 // A text with the "we" of someone else, or with a quote that is cut off, is left as it is.
 const isWrittenByAuthors = (text) =>
   !/["“”„«»]/.test(text.replace(new RegExp(QUOTED, "g"), "")) &&
-  !/\b(?:P|(?:Participant|Interviewee|Respondent|Informant|Nurse) )\d+\b/.test(text) &&
+  !NUMBERED_PERSON.test(text) &&
   !text.match(OF_OTHERS)?.some((part) => /\b(?:we|our)\b/i.test(part));
 // A sentence keeps its capital letter: in small letters it would go on with the one before.
 const AS_AUTHORS = [[/\b(W|w)e\b/g, (_match, letter) => `${letter === "W" ? "T" : "t"}he authors`]];

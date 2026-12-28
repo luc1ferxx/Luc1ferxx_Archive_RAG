@@ -71,6 +71,9 @@ export const normalizeSemanticText = (value = "") =>
   normalizeUnicodeDecimalDigits(replaceHanRadicals(String(value ?? "")).normalize("NFKC"))
     .replace(/[\u2018\u2019\u02bc\uff07]/g, "'");
 
+/** "3 月 5 日" and "3月5日" are the same text. */
+export const dropSpacesBesideHan = (text) => text.replace(/(?<=\p{Script=Han})\s+|\s+(?=\p{Script=Han})/gu, "");
+
 export const normalizeEvidenceText = (value) =>
   normalizeSemanticText(value).trim();
 
@@ -203,6 +206,7 @@ const parseEnglishIntegerWords = (value = "") => {
 
   let total = 0;
   let current = 0;
+  let lastScale = Infinity;
 
   for (const word of words) {
     if (word === "and") {
@@ -212,18 +216,23 @@ const parseEnglishIntegerWords = (value = "") => {
       current += ENGLISH_NUMBER_VALUES.get(word);
       continue;
     }
+    // "one hundred and two hundred", "two thousand and five thousand": two numbers
     if (word === "hundred") {
+      if (current >= 100) {
+        return null;
+      }
       current = (current || 1) * 100;
       continue;
     }
     const scale = ENGLISH_NUMBER_SCALE_VALUES.get(word);
 
-    if (!scale) {
+    if (!scale || scale >= lastScale) {
       return null;
     }
 
     total += (current || 1) * scale;
     current = 0;
+    lastScale = scale;
   }
 
   return total + current;
@@ -293,9 +302,21 @@ export const normalizeEnglishNumberWords = (value = "") =>
 const readEnglishNumbers = (words) => {
   const parsed = parseEnglishIntegerWords(words);
 
-  return Number.isFinite(parsed)
-    ? String(parsed)
-    : words.replace(/^(.*?)(\s+and\s+)(.*)$/is, (_match, first, and, rest) => `${readEnglishNumbers(first)}${and}${readEnglishNumbers(rest)}`);
+  if (Number.isFinite(parsed)) {
+    return String(parsed);
+  }
+  for (const { 0: and, index } of words.matchAll(/\s+and\s+/gi)) {
+    const [first, second] = [words.slice(0, index), words.slice(index + and.length)];
+    const numbers = [first, second].map(parseEnglishIntegerWords);
+    // The first figure of "fifty and one hundred thousand" can be 50,000.
+    const saysScaleOnce = /(?:thousand|million)$/i.test(second) && !/thousand|million/i.test(first);
+
+    if (numbers.every(Number.isFinite) && !saysScaleOnce) {
+      return numbers.join(and);
+    }
+  }
+
+  return words;
 };
 
 const normalizeChineseNumberWords = (value = "") =>
