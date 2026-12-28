@@ -347,9 +347,9 @@ Route resolution 会消费 workspace policy，例如 blocked/allowed model ids�
 
 每个发给聊天模型的 prompt 都有一个身份：`id`（这个 prompt 做什么）、`version`（使用的模板版本）和 `fingerprint`（模板原文 SHA-256 的前 12 位）。
 
-- **定义位置**：`server/rag/prompt-registry.js` 提供 `definePrompt` 和 11 个 prompt id；各模块在自己的模板旁边定义描述符，`server/rag/prompt-catalog.js` 把它们汇总起来。
-- **fingerprint 怎么算**：模板类 prompt 对未渲染的模板原文算；函数拼出来的 prompt（意图/执行/DAG 规划器、重规划器、claim 评审）对函数在空输入下的输出算，即指令文本加输入字段名，不含请求数据。
-- **版本**：`RAG_PROMPT_VERSION` 选择答案、改写和 Web 回答的模板变体，其余 prompt 只有一个版本。目前共 17 个模板变体，当前配置下生效 10 个（两个对比 prompt 按 `RAG_NEAR_DUPLICATE_GUARD_ENABLED` 二选一）。
+- **定义位置**：`server/rag/prompt-registry.js` 提供 `definePrompt` 和 13 个 prompt id；各模块在自己的模板旁边定义描述符，`server/rag/prompt-catalog.js` 把它们汇总起来。
+- **fingerprint 怎么算**：模板类 prompt 对未渲染的模板原文算；函数拼出来的 prompt（意图/执行/DAG 规划器、重规划器、claim 评审）对函数在空输入下的输出算，即指令文本加输入字段名，不含请求数据；claim 评审还算上回复格式（JSON Schema），因为缓存的结论按 fingerprint 取用。
+- **版本**：`RAG_PROMPT_VERSION` 选择答案、改写和 Web 回答的模板变体，其余 prompt 只有一个版本。目前共 19 个模板变体，当前配置下生效 12 个（两个对比 prompt 按 `RAG_NEAR_DUPLICATE_GUARD_ENABLED` 二选一）。
 - **记录位置**：
   - 模型调用把描述符作为 `promptTemplate` 传给 `completeTextWithMetadata`，它进入 LLMOps 事件和模型 span（`llmops.prompt_template.id` / `.version` / `.fingerprint`），不进入请求。
   - 每次运行在 `agentObservability.promptTemplates` 里列出用过的模板和调用次数、token 数。
@@ -457,7 +457,7 @@ Durable agent task 对外暴露一个轻量 goal plan，让前端 Agent Run Cent
 - 通过后照模型写的原样交付，只去掉行首没有可核对内容的句子，和没有列表的答案一样：“是的。”，也包括 “You should not do this.” 这类全由停用词组成的句子。去掉的句子记在 `removedClaims` 里。
 - 没有核对的：编号各项的先后顺序；“重复第 2 步”里的编号指哪一条；来源没用着、被当成编号去掉的“（1）标段”；上面没有话引出时，各项之间的英文 “or”“and”（词法校验不看这两个词，普通句子里的 “; or” 也一样）。
 
-`RAG_CLAIM_JUDGE=llm`（2026-11-19 起的默认值）时，词法校验拒绝的 claim 会交给 LLM 评审（`self-check/claim-judge.js`）复核，一个答案的所有待复核 claim 合成一次调用，按 strict JSON Schema 返回每条的 verdict（每条 claim 都必须有一条，只有支持或不支持，不带理由：7B 模型的理由写到字数上限就被截断，后面的判定会和它相反，见 [evaluation.md](evaluation.md) 的"评审只给判定、不写理由"）。评审的权力是受限的：
+`RAG_CLAIM_JUDGE=llm`（2026-11-19 起的默认值）时，词法校验拒绝的 claim 会交给 LLM 评审（`self-check/claim-judge.js`）复核，一个答案的所有待复核 claim 合成一次调用，按 strict JSON Schema 返回每条的 verdict（每条 claim 都必须有一条，只有支持或不支持，不带理由：7B 模型的理由写到字数上限就被截断，后面的判定可能和它相反，见 [evaluation.md](evaluation.md) 的"评审只给判定、不写理由"）。评审的权力是受限的：
 
 - 只能把"无支持"改成"有支持"，词法已接受的 claim 不再复核。
 - 引用本身有问题（引用了不存在的来源、来源编号有歧义、归属到别的文档）的 claim 不送评审。

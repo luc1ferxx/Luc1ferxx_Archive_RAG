@@ -44,7 +44,7 @@ import { normalizeEvidenceText, normalizeNumericSyntax } from "./text.js";
 //
 // It is asked for the verdict alone. With a bounded reason before it, a 7B model
 // was cut off mid-sentence and could contradict itself ("directly supported by
-// the source", then false), and the reason made no verdict better
+// the source", then false), and its verdicts were no better than without one
 // (docs/evaluation.md, "评审只给判定、不写理由").
 //
 // Verdicts are cached by tenant, claim and evidence, so the document loop's
