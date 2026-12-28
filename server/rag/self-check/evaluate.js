@@ -13,7 +13,7 @@ import {
 } from "./attribution.js";
 import { splitAnswerClaims } from "./claims.js";
 import { readListsOut } from "./list-reading.js";
-import { writeClaimLikeSources } from "./notation.js";
+import { writeClaimLikeSources, writeInOneNotation } from "./notation.js";
 import {
   combineRelationSupportChecks,
   evaluateAgreementClaimSupport,
@@ -61,7 +61,7 @@ const evaluateClaimInAnyNotation = (input) => {
 
   const support = evaluateClaimAgainstCitations(likeSources);
 
-  return support.supported
+  return support.supported && evaluateClaimAgainstCitations(writeInOneNotation(input)).supported
     ? {
         ...support,
         anchors: asWritten.anchors,

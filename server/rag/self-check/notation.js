@@ -208,7 +208,7 @@ const SAID_TWICE = [new RegExp(`(?<![\\w.])((?:US)?[$€£¥]?${NUMBER}[%元]?)(
 const BEFORE_NUMBER = `(?= ?(?:US)?[$€£¥]?\\d)`;
 const QUANTITIES = [
   [/(?<=\d)[ -]?(?:%|(?:percent|per cent|pct)(?!\p{L}))/giu, "%"],
-  [/(?<=\d)\.0+(?= ?[%元])|(?<=[$€£¥]\d{1,20})\.00(?!\d)/g, ""],
+  [/(\d)\.0+(?= ?[%元])|(?<=[$€£¥]\d{0,20})(\d)\.00(?!\d)/g, "$1$2"],
   SAID_TWICE,
   // "80% to 85%", "80 to 85%", "80-85%", and "5-7天"
   [/\bbetween (\d[\d.]*)%? and (?=\d[\d.]*%)/g, "$1% to "],
@@ -228,6 +228,8 @@ const QUANTITIES = [
   [/(至少|最多)为 ?(?=\d)/g, "$1"],
   // Within so many days, not until a day of the month
   [/(?<=(?<!月 ?)(?<!\d)\d{1,9}) ?日(?=[以之]?内)/g, "天"],
+  // "3 条" and "第 3 条"
+  [/(?<=\d) (?=\p{Script=Han})|(?<=\p{Script=Han}) (?=\d)/gu, ""],
 ];
 
 const WORDS = [
@@ -363,8 +365,6 @@ const findPhrase = (phrase, { ends, starts, text }) =>
       .filter(([from, to]) => (from === 0 || ends[from - 1] <= starts[from]) && (to === text.length || ends[to - 1] <= starts[to]))
     : [];
 
-// "The owner has to leave and the tenant can" does not say that the tenant must: only a sentence with one kind of these lends it.
-const getModals = (text) => new Set(text.toLowerCase().match(/\b(?:must not|cannot|is not required to|must|may|can|could|might|should)\b|不得|应当|可以/g));
 const getWords = (text) => new Set(text.toLowerCase().match(/\p{Script=Han}|[\p{L}\p{N}]{3,}/gu));
 const splitSentences = ({ ends, starts, text, was }) =>
   [...text.matchAll(/(?:[^.!?。！？\n]|[.!?](?!\s))+/g)].map(({ 0: sentence, index }) => ({
@@ -375,27 +375,36 @@ const splitSentences = ({ ends, starts, text, was }) =>
     words: getWords(sentence),
   }));
 
+const rewriteClaim = (claimText, sources) =>
+  applyAll(rewrite(
+    claimText.replace(OPENING_PATTERN, (opening, bullet) => (sources.some(({ was }) => was.toLowerCase().includes(opening.trim().toLowerCase())) ? opening : bullet))
+  ), CONVERSIONS);
+const rewriteSource = (text, wholeSentence) => {
+  const source = applyAll(rewrite(text), CONVERSIONS);
+
+  // Not "They asked the authors to rate it".
+  return /(?:^\W*|, )the authors\b/i.test(wholeSentence) && !/\bauthors?\b/i.test(source.text) ? applyAll(source, AS_AUTHORS) : source;
+};
+const getSources = (citations, wholeSentence, read = (text) => text) =>
+  citations.flatMap((citation) => CHECKABLE_CITATION_FIELDS.map((field) => citation?.[field]).filter(Boolean)).map((text) => rewriteSource(read(text), wholeSentence));
+
 /** The claim as its sources would write it: "five euros" becomes "€5" where the sentence it is about has "€5". */
 const writeLike = (claimText, wholeSentence, sentences) => {
-  const claim = applyAll(rewrite(
-    claimText.replace(OPENING_PATTERN, (opening, bullet) => (sentences.some(({ was }) => was.toLowerCase().includes(opening.trim().toLowerCase())) ? opening : bullet))
-  ), CONVERSIONS);
+  const claim = rewriteClaim(claimText, sentences);
   const phrases = [...new Set([claim, ...sentences].flatMap(getPhrases))]
     .sort((left, right) => right.length - left.length)
     .map((phrase) => [phrase, findPhrase(phrase, claim)])
     .filter(([, places]) => places.length > 0);
-  // The sentence most like the claim, whatever has the phrase: "The owner has to leave. The tenant can leave by noon." does
-  // not say "The tenant has to leave by noon.". A part of a sentence ("and must pay") is about what the whole is about.
+  // The sentence most like the claim comes first. A part of a sentence ("and must pay") is about what the whole is about.
   const phraseWords = getWords(phrases.map(([phrase]) => phrase).join(" "));
   const [words, wholeWords] = [claim.text, wholeSentence].map((text) => [...getWords(text)].filter((word) => !phraseWords.has(word)));
-  const likeness = sentences.map((sentence) => [words, wholeWords].reduce((sum, list) => sum * 1000 + list.filter((word) => sentence.words.has(word)).length, 0));
-  const most = Math.max(...likeness);
-  const mostAlike = sentences.filter((_sentence, index) => likeness[index] === most);
+  const getLikeness = (sentence) => [words, wholeWords].reduce((sum, list) => sum * 1000 + list.filter((word) => sentence.words.has(word)).length, 0);
+  const mostAlikeFirst = sentences.map((sentence) => [getLikeness(sentence), sentence]).sort(([left], [right]) => right - left).map(([, sentence]) => sentence);
   const parts = [];
 
   for (const [phrase, found] of phrases) {
     const places = found.filter(([from, to]) => !parts.some((part) => from < part.to && part.from < to));
-    const source = mostAlike.find((sentence) => findPhrase(phrase, sentence).length > 0 && (getModals(phrase).size === 0 || getModals(sentence.text).size === 1));
+    const source = places.length > 0 && mostAlikeFirst.find((sentence) => findPhrase(phrase, sentence).length > 0);
 
     if (source) {
       const like = findPhrase(phrase, source);
@@ -426,13 +435,23 @@ const writeLike = (claimText, wholeSentence, sentences) => {
 
 /** What evaluateClaimAgainstCitations reads, with the claim in the notation of its sources. The sources stay as they are. */
 export const writeClaimLikeSources = ({ claimText, wholeSentence = claimText, citations, ...input }) => {
-  // Not "They asked the authors to rate it".
-  const isOfAuthors = /(?:^\W*|, )the authors\b/i.test(wholeSentence);
-  const sentences = citations.flatMap((citation) => CHECKABLE_CITATION_FIELDS.map((field) => citation?.[field]).filter(Boolean)).flatMap((text) => {
-    const source = applyAll(rewrite(joinWrappedLines(text)), CONVERSIONS);
-
-    return splitSentences(isOfAuthors && !/\bauthors?\b/i.test(source.text) ? applyAll(source, AS_AUTHORS) : source);
-  });
+  const sentences = getSources(citations, wholeSentence, joinWrappedLines).flatMap(splitSentences);
 
   return { ...input, citations, claimText: writeLike(claimText, wholeSentence, sentences), wholeSentence: writeLike(wholeSentence, wholeSentence, sentences) };
+};
+
+/** The same with the claim and its sources in one notation: that check sees the figures in "叁万元", and that "has to" is "must". */
+export const writeInOneNotation = ({ claimText, wholeSentence = claimText, citations, ...input }) => {
+  const sources = getSources(citations, wholeSentence);
+  // "8:00" is two figures to the check, "8h00" is one, like the "8" of "8 a.m.".
+  const read = ({ text }) => restoreProtectedPeriods(text.replace(/(?<=\d):(?=\d\d(?!\d))/g, "h"));
+  const write = (citation) =>
+    Object.fromEntries(CHECKABLE_CITATION_FIELDS.filter((field) => citation?.[field]).map((field) => [field, read(rewriteSource(citation[field], wholeSentence))]));
+
+  return {
+    ...input,
+    citations: citations.map((citation) => ({ ...citation, ...write(citation) })),
+    claimText: read(rewriteClaim(claimText, sources)),
+    wholeSentence: read(rewriteClaim(wholeSentence, sources)),
+  };
 };
