@@ -84,6 +84,7 @@ import {
   getDocumentRelationCardinality,
   normalizeDocumentReportiveClaim,
 } from "./reportive-claims.js";
+import { writeOneWay } from "./notation.js";
 
 const MAX_NUMERIC_OCCURRENCES_PER_CLAIM = 128;
 
@@ -1121,19 +1122,24 @@ const buildContrastFactSignature = ({
     /^.*?\bdiffer(?:s|ed|ent)?\b\s*:?\s*/i,
     ""
   );
-  const factualClause = normalizeDocumentReportiveClaim({
-    claimText: comparisonClause,
-    documentAliases: citations.flatMap((citation) =>
-      getCitationDocumentAliases(citation)
-    ),
-  });
+  // "$5 million" and "$5,000,000" are no difference.
+  const factualClause = writeOneWay(
+    normalizeDocumentReportiveClaim({
+      claimText: comparisonClause,
+      documentAliases: citations.flatMap((citation) =>
+        getCitationDocumentAliases(citation)
+      ),
+    })
+  );
   const attributionTerms = getDocumentAttributionTerms({
     claimText: factualClause,
     citations,
     forceComparisonClaim: true,
   });
   const supportTerms = new Set(
-    buildCitationSupportSegments(citations).flatMap(extractFactTerms)
+    buildCitationSupportSegments(citations).flatMap((segment) =>
+      extractFactTerms(writeOneWay(segment))
+    )
   );
   const groundedTerms = extractFactTerms(
     stripNumericValueSurfaces(factualClause)

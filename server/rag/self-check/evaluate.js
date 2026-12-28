@@ -13,7 +13,7 @@ import {
 } from "./attribution.js";
 import { splitAnswerClaims } from "./claims.js";
 import { readListsOut } from "./list-reading.js";
-import { evaluateClaimInAnyWording } from "./rewording.js";
+import { writeClaimInputOneWay } from "./notation.js";
 import {
   combineRelationSupportChecks,
   evaluateAgreementClaimSupport,
@@ -44,6 +44,26 @@ import {
 // The result of the word check for a claim put together from several lines
 // (list-reading.js): only the claim judge can say whether it holds.
 const NOT_BY_WORDS = { anchors: [], missingAnchors: [], supported: false, tokenOverlap: 0 };
+
+/** "5 percent" for "5%", "8 a.m." for "8 AM": what the word check refuses as written is read again in one notation. */
+const evaluateClaimInAnyNotation = (input) => {
+  const asWritten = evaluateClaimAgainstCitations(input);
+
+  if (asWritten.supported) {
+    return asWritten;
+  }
+
+  const inOneNotation = evaluateClaimAgainstCitations(writeClaimInputOneWay(input));
+
+  return inOneNotation.supported
+    ? {
+        ...inOneNotation,
+        anchors: asWritten.anchors,
+        // The whole claim says whose sentence it is: file names keep their own notation.
+        copyIntroduction: inOneNotation.copyIntroduction === null ? null : input.claimText,
+      }
+    : asWritten;
+};
 
 /**
  * `evidenceContext` (self-check/evidence-context.js) shares exact memos across
@@ -201,8 +221,7 @@ const computeClaimSupport = ({ citations, claims, comparisonAnalysisSummary, inp
     const checkAgainst = (evidence) =>
       isJoined
         ? NOT_BY_WORDS
-        : // Without a source it cannot hold, however it is worded.
-          (sourceRanks.length > 0 ? evaluateClaimInAnyWording : evaluateClaimAgainstCitations)({
+        : evaluateClaimInAnyNotation({
             claimText,
             wholeSentence,
             citations: evidence,

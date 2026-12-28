@@ -287,7 +287,7 @@ export const normalizeEnglishNumberWords = (value = "") =>
       return Number.isFinite(parsed) ? String(parsed) : match;
     });
 
-const normalizeChineseNumberWords = (value = "") =>
+export const normalizeChineseNumberWords = (value = "") =>
   String(value ?? "").replace(
     CHINESE_NUMBER_WITH_UNIT_PATTERN,
     (match, numberWords) => {
@@ -323,9 +323,10 @@ const TAKES_FIRST_LETTERS_PATTERN =
 // "Company X", "Tower B", but "the company X. Huang founded".
 const NAMED_BY_LETTER_PATTERN =
   /(?<![\p{LC}\p{N}])(?:Bank|Client|Company|Customer|Firm|Hospital|Loan|Person|School|Supplier|Tower|Vendor)\s+$/u;
-// "signed by the Customer Y. Tanaka": a party that a letter names has no article ("Customer Y").
-const PARTY_BEFORE_NAME_PATTERN =
-  /(?<![\p{LC}\p{N}])[Tt]he\s+(?:Borrower|Buyer|Client|Customer|Lender|Seller|Supplier|User|Vendor)\s+$/u;
+// "signed by the Customer Y. Tanaka in 2019", not "... by the Customer Y. Rooms are cleaned daily."
+const isNamedParty = ({ after, before, next }) =>
+  /(?<![\p{LC}\p{N}])[Tt]he\s+(?:Borrower|Buyer|Client|Customer|Lender|Seller|Supplier|User|Vendor)\s+$/u.test(before) &&
+  /^\p{Lu}\p{Ll}+(?<!s)(?:[.;)]?$|\s+(?:and|at|by|for|from|in|on|to|who|with)$)/u.test(next + after);
 // "in the U.S.", "holds a B.A.", "Acme S.A.": no initials of the word behind them, which can
 // start a sentence ("in the U.S. Customers pay ..."). FOLLOWS_COUNTRY_PATTERN: what follows
 // "the U.S." where the sentence goes on, 35 of 35 times in QASPER papers.
@@ -406,7 +407,7 @@ const isInitial = (period) => {
   const isNoun = isAcronym
     ? (ACRONYM_NOUN_PATTERN.test(before) || (COMPANY_FORM_PATTERN.test(word) && /(?:\p{Lu}\S*|de)\s+$/u.test(before))) &&
       !SENTENCE_START_PATTERN.test(before.replace(ARTICLE_AND_NAMES_PATTERN, ""))
-    : !COMMON_SURNAME_PATTERN.test(next) && !PARTY_BEFORE_NAME_PATTERN.test(before) && (TAKES_LETTER_PATTERN.test(before) ||
+    : !COMMON_SURNAME_PATTERN.test(next) && !isNamedParty(period) && (TAKES_LETTER_PATTERN.test(before) ||
       (/[A-D]/.test(word) && TAKES_FIRST_LETTERS_PATTERN.test(before)) ||
       (/[A-DX-Z]/.test(word) && NAMED_BY_LETTER_PATTERN.test(before)));
 
@@ -463,7 +464,7 @@ const isNoTitle = ({ before, next, word }) =>
   (/^(?:Dr|St)$/.test(word) && STREET_PATTERN.test(before));
 
 const isInsideSentence = (period) => {
-  const { after, before, next, word } = period;
+  const { after, before, next, rest, word } = period;
 
   return (
     (((NEVER_LAST_ABBREVIATION_PATTERN.test(word) && !isNoTitle(period)) || goesOn(period)) &&
@@ -472,6 +473,9 @@ const isInsideSentence = (period) => {
     (/^(?:Approx|Avg|Dept|Est|Exp|Max|Min)$/.test(word) &&
       (SENTENCE_START_PATTERN.test(before) || /^\p{Lu}\S*[:：]$/u.test(next))) ||
     (/^[-–—]$/.test(next) && [word, after.replace(/[\s.,:]+/g, "")].every((day) => DATE_ABBREVIATION_PATTERN.test(day))) ||
+    // "open 9 a.m. - 5 p.m.", "open from 8 a.m. Monday to Friday"
+    (/^[ap]\.m$/i.test(word) &&
+      /^\s*(?:[-–—]\s*\d{1,2}(?:[:.]\d\d)?\s?[ap]\.?m|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)days?\s*(?:to|through|[-–—])\s)/i.test(rest)) ||
     (/^nos?$/i.test(word) && /^(?:(?:[A-Za-z]+[-/]?)?\d|of$)/.test(next)) ||
     // "p. 5", not "for 24 h. 10 ml of ..."
     (/^\p{Ll}$/u.test(word) && /^\d/.test(next) && !/\d\s*[dghlmst]$/.test(before + word)) ||
@@ -1092,9 +1096,9 @@ export const isAnchorSupported = ({ anchor, rawSupportText = "" } = {}) => {
 
   return (
     includesNormalizedPhrase(rawSupportText, anchor.normalized) ||
-    // "自2024-03-05起", "型号AB-123需要": a Han character is a token of its own.
+    // "自2024-03-05起", "型号AB-123需要": a Han character is a token of its own. Not "2024-03-05前" (before).
     includesNormalizedPhrase(
-      String(rawSupportText ?? "").replace(/(?<=\p{Script=Han})(?=[\p{Script=Latin}\p{N}])|(?<=[\p{Script=Latin}\p{N}])(?=\p{Script=Han})/gu, " "),
+      String(rawSupportText ?? "").replace(/(?<=\p{Script=Han})(?=[\p{Script=Latin}\p{N}])|(?<=[\p{Script=Latin}\p{N}])(?=(?![之以]?[前后])\p{Script=Han})/gu, " "),
       anchor.normalized
     )
   );

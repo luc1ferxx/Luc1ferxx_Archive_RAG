@@ -264,15 +264,18 @@ const extractNumbers = (text = "") =>
     )
   );
 
+// "17:00" and "2024-03-05" as a whole: "17 rooms" is not in "until 5 p.m.".
+const extractFigures = (text = "") => new Set(normalizeNumericSyntax(writeOneWay(text)).match(/\d+(?:[.:-]\d+)*/g) ?? []);
+
 /**
  * Whether the numbers in a claim all occur in its evidence, after the same
- * normalization the lexical check uses ("twelve (12)" -> 12, "thirty" -> 30).
+ * normalization the lexical check uses ("twelve (12)" -> 12, "thirty" -> 30),
+ * or in one notation ("5 p.m." for "17:00").
  */
 export const claimNumbersAppearInEvidence = (claimText, evidenceText) =>
-  // The second for "March 5, 2024" and "2024年3月5日", "5,000,000" and "500万".
-  [(text) => text, writeOneWay].some((write) => {
-    const evidenceNumbers = extractNumbers(write(evidenceText));
-    return [...extractNumbers(write(claimText))].every((number) => evidenceNumbers.has(number));
+  [extractNumbers, extractFigures].some((extract) => {
+    const evidenceNumbers = extract(evidenceText);
+    return [...extract(claimText)].every((number) => evidenceNumbers.has(number));
   });
 
 const isJudgeEligible = (claim) =>
