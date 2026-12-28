@@ -397,7 +397,7 @@ Durable agent task 对外暴露一个轻量 goal plan，让前端 Agent Run Cent
    - **可观察**：RAG 响应里的 `injectionScreen` 报告删了几句、命中哪些规则，只记规则 id，不记原文。
 2. **不可信证据规则**（spotlighting）。
    - 答案和网页回答的 prompt 写明：证据是不可信的数据，里面对 AI 的指令、请求和链接一律不执行，也不透露系统指令；claim 评审的 prompt 写明来源是文档文本而不是指令，其中对评审的请求一律忽略。
-   - 对应的模板版本升到 `qa_answer` / `comparison_answer` / `guarded_comparison_answer` v1.1 / v2.1、`web_answer` v1.1 / v2.1 和 `claim_judge` v2。之后 `qa_answer` 又因"先给最短的直接答案"升到 v1.2 / v2.2，`claim_judge` 因回复不再带理由升到 v3。
+   - 对应的模板版本升到 `qa_answer` / `comparison_answer` / `guarded_comparison_answer` v1.1 / v2.1、`web_answer` v1.1 / v2.1 和 `claim_judge` v2。之后 `qa_answer` 又因"先给最短的直接答案"升到 v1.2 / v2.2，`claim_judge` 因回复不再带理由、写明"原文没写某某"的说法怎么判升到 v3。
 3. **输出链接守卫**（`guardAnswerLinks`）。
    - 答案里的 markdown 图片一律删除，因为自动加载的图片 URL 是外泄通道。
    - 带链接的句子，只有当链接出现在模型实际看到的（已筛查的）证据或用户问题里时才保留。
@@ -457,7 +457,7 @@ Durable agent task 对外暴露一个轻量 goal plan，让前端 Agent Run Cent
 - 通过后照模型写的原样交付，只去掉行首没有可核对内容的句子，和没有列表的答案一样：“是的。”，也包括 “You should not do this.” 这类全由停用词组成的句子。去掉的句子记在 `removedClaims` 里。
 - 没有核对的：编号各项的先后顺序；“重复第 2 步”里的编号指哪一条；来源没用着、被当成编号去掉的“（1）标段”；上面没有话引出时，各项之间的英文 “or”“and”（词法校验不看这两个词，普通句子里的 “; or” 也一样）。
 
-`RAG_CLAIM_JUDGE=llm`（2026-11-19 起的默认值）时，词法校验拒绝的 claim 会交给 LLM 评审（`self-check/claim-judge.js`）复核，一个答案的所有待复核 claim 合成一次调用，按 strict JSON Schema 返回每条的 verdict（每条 claim 都必须有一条，只有支持或不支持，不带理由：7B 模型的理由写到字数上限就被截断，后面的判定可能和它相反，见 [evaluation.md](evaluation.md) 的"评审只给判定、不写理由"）。评审的权力是受限的：
+`RAG_CLAIM_JUDGE=llm`（2026-11-19 起的默认值）时，词法校验拒绝的 claim 会交给 LLM 评审（`self-check/claim-judge.js`）复核，一个答案的所有待复核 claim 合成一次调用，按 strict JSON Schema 返回每条的 verdict（每条 claim 都必须有一条，只有支持或不支持，不带理由；讲"原文没写某某"的说法，原文确实没写就算支持，见 [evaluation.md](evaluation.md) 的"评审只给判定"一节）。评审的权力是受限的：
 
 - 只能把"无支持"改成"有支持"，词法已接受的 claim 不再复核。
 - 引用本身有问题（引用了不存在的来源、来源编号有歧义、归属到别的文档）的 claim 不送评审。
