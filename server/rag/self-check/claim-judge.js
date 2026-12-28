@@ -21,6 +21,7 @@ import {
   parseFirstJsonValue,
   strictObject,
 } from "../structured-output.js";
+import { writeOneWay } from "./notation.js";
 import { CHECKABLE_CITATION_FIELDS } from "./patterns.js";
 import { normalizeEvidenceText, normalizeNumericSyntax } from "./text.js";
 
@@ -267,10 +268,12 @@ const extractNumbers = (text = "") =>
  * Whether the numbers in a claim all occur in its evidence, after the same
  * normalization the lexical check uses ("twelve (12)" -> 12, "thirty" -> 30).
  */
-export const claimNumbersAppearInEvidence = (claimText, evidenceText) => {
-  const evidenceNumbers = extractNumbers(evidenceText);
-  return [...extractNumbers(claimText)].every((number) => evidenceNumbers.has(number));
-};
+export const claimNumbersAppearInEvidence = (claimText, evidenceText) =>
+  // The second for "March 5, 2024" and "2024年3月5日", "5,000,000" and "500万".
+  [(text) => text, writeOneWay].some((write) => {
+    const evidenceNumbers = extractNumbers(write(evidenceText));
+    return [...extractNumbers(write(claimText))].every((number) => evidenceNumbers.has(number));
+  });
 
 const isJudgeEligible = (claim) =>
   !claim.supported &&

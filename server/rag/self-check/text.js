@@ -224,7 +224,7 @@ const parseEnglishIntegerWords = (value = "") => {
   return total + current;
 };
 
-const parseChineseIntegerWords = (value = "") => {
+export const parseChineseIntegerWords = (value = "") => {
   if (!/[十百千万]/.test(value)) {
     const digits = [...value].map((character) =>
       CHINESE_NUMBER_VALUES.get(character)
@@ -269,7 +269,7 @@ const parseChineseIntegerWords = (value = "") => {
   return total + section + pendingDigit;
 };
 
-const normalizeEnglishNumberWords = (value = "") =>
+export const normalizeEnglishNumberWords = (value = "") =>
   String(value ?? "")
     .replace(ENGLISH_MIXED_FRACTION_PATTERN, (match, wholeWord) => {
       const whole = ENGLISH_NUMBER_VALUES.get(String(wholeWord).toLowerCase());
@@ -323,6 +323,9 @@ const TAKES_FIRST_LETTERS_PATTERN =
 // "Company X", "Tower B", but "the company X. Huang founded".
 const NAMED_BY_LETTER_PATTERN =
   /(?<![\p{LC}\p{N}])(?:Bank|Client|Company|Customer|Firm|Hospital|Loan|Person|School|Supplier|Tower|Vendor)\s+$/u;
+// "signed by the Customer Y. Tanaka": a party that a letter names has no article ("Customer Y").
+const PARTY_BEFORE_NAME_PATTERN =
+  /(?<![\p{LC}\p{N}])[Tt]he\s+(?:Borrower|Buyer|Client|Customer|Lender|Seller|Supplier|User|Vendor)\s+$/u;
 // "in the U.S.", "holds a B.A.", "Acme S.A.": no initials of the word behind them, which can
 // start a sentence ("in the U.S. Customers pay ..."). FOLLOWS_COUNTRY_PATTERN: what follows
 // "the U.S." where the sentence goes on, 35 of 35 times in QASPER papers.
@@ -403,7 +406,7 @@ const isInitial = (period) => {
   const isNoun = isAcronym
     ? (ACRONYM_NOUN_PATTERN.test(before) || (COMPANY_FORM_PATTERN.test(word) && /(?:\p{Lu}\S*|de)\s+$/u.test(before))) &&
       !SENTENCE_START_PATTERN.test(before.replace(ARTICLE_AND_NAMES_PATTERN, ""))
-    : !COMMON_SURNAME_PATTERN.test(next) && (TAKES_LETTER_PATTERN.test(before) ||
+    : !COMMON_SURNAME_PATTERN.test(next) && !PARTY_BEFORE_NAME_PATTERN.test(before) && (TAKES_LETTER_PATTERN.test(before) ||
       (/[A-D]/.test(word) && TAKES_FIRST_LETTERS_PATTERN.test(before)) ||
       (/[A-DX-Z]/.test(word) && NAMED_BY_LETTER_PATTERN.test(before)));
 
@@ -1087,5 +1090,12 @@ export const isAnchorSupported = ({ anchor, rawSupportText = "" } = {}) => {
     );
   }
 
-  return includesNormalizedPhrase(rawSupportText, anchor.normalized);
+  return (
+    includesNormalizedPhrase(rawSupportText, anchor.normalized) ||
+    // "自2024-03-05起", "型号AB-123需要": a Han character is a token of its own.
+    includesNormalizedPhrase(
+      String(rawSupportText ?? "").replace(/(?<=\p{Script=Han})(?=[\p{Script=Latin}\p{N}])|(?<=[\p{Script=Latin}\p{N}])(?=\p{Script=Han})/gu, " "),
+      anchor.normalized
+    )
+  );
 };

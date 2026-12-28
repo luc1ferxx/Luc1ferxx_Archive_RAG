@@ -13,6 +13,7 @@ import {
 } from "./attribution.js";
 import { splitAnswerClaims } from "./claims.js";
 import { readListsOut } from "./list-reading.js";
+import { evaluateClaimInAnyWording } from "./rewording.js";
 import {
   combineRelationSupportChecks,
   evaluateAgreementClaimSupport,
@@ -200,7 +201,8 @@ const computeClaimSupport = ({ citations, claims, comparisonAnalysisSummary, inp
     const checkAgainst = (evidence) =>
       isJoined
         ? NOT_BY_WORDS
-        : evaluateClaimAgainstCitations({
+        : // Without a source it cannot hold, however it is worded.
+          (sourceRanks.length > 0 ? evaluateClaimInAnyWording : evaluateClaimAgainstCitations)({
             claimText,
             wholeSentence,
             citations: evidence,
