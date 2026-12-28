@@ -198,12 +198,13 @@ test("claims a reply leaves without a verdict keep the lexical verdict and are c
     citations: [CITATION],
     claimSupport,
     complete: async () => ({
-      text: JSON.stringify({ verdicts: [{ claim: 0, reason: "stated in source 1", supported: true }] }),
+      // A verdict that names no claim counts for none, not for the first one.
+      text: JSON.stringify({ verdicts: [{ claim: null, supported: true }, { claim: 1, supported: true }] }),
     }),
   });
 
-  assert.deepEqual(judged.claims.map((claim) => claim.supported), [true, false]);
-  assert.equal(judged.claims[1].judge, undefined);
+  assert.deepEqual(judged.claims.map((claim) => claim.supported), [false, true]);
+  assert.equal(judged.claims[0].judge, undefined);
   assert.equal(judged.judge.status, "judged");
   assert.equal(judged.judge.missingVerdictCount, 1);
 });
@@ -426,7 +427,7 @@ test("with the judge on, a correct paraphrase is answered instead of sent back f
   configureOpenAIProvider({
     completeText: async (input) =>
       input.startsWith("You check claims")
-        ? JSON.stringify({ verdicts: [{ claim: 0, reason: "restates source 1", supported: true }] })
+        ? JSON.stringify({ verdicts: [{ claim: 0, supported: true }] })
         : answer,
   });
   t.after(() => resetOpenAIProvider());

@@ -43,10 +43,10 @@ import { normalizeEvidenceText, normalizeNumericSyntax } from "./text.js";
 //   "supported", never the reverse.
 //
 // It is asked for the verdict alone. With a reason before it a 7B model could
-// confirm a claim in words and then refuse it, and let more wrong claims
-// through. Claims that say what the sources do not state are often refused even
-// so; a rule for them also let silence stand for "no" (docs/evaluation.md,
-// "评审只给判定、不写理由").
+// confirm a claim in words and then refuse it, and at temperature 0 it let more
+// wrong claims through. Claims that say what the sources do not state are often
+// refused even so; a rule for them also let silence stand for "no"
+// (docs/evaluation.md, "评审只给判定、不写理由").
 //
 // Verdicts are cached by tenant, claim and evidence, so the document loop's
 // self-check and the finalizer do not pay for the same claim twice.
@@ -368,9 +368,10 @@ const parseVerdicts = (text, claimIndexes) => {
   const verdicts = new Map();
 
   for (const verdict of Array.isArray(parsed?.verdicts) ? parsed.verdicts : []) {
-    const index = Number(verdict?.claim);
+    // Compared as text: Number(null) and Number("") are 0, the first claim.
+    const index = claimIndexes.find((known) => String(known) === String(verdict?.claim));
 
-    if (claimIndexes.includes(index) && !verdicts.has(index)) {
+    if (index !== undefined && !verdicts.has(index)) {
       // Nothing else of the reply is kept: it is free text that can quote the documents.
       verdicts.set(index, { supported: verdict?.supported === true });
     }

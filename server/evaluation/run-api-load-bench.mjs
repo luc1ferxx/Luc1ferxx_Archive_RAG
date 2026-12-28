@@ -67,7 +67,7 @@
 // --planner llm keeps that production setting; the fake's replies are not
 // valid plans, so the planners fall back to the deterministic plan after
 // paying for the call -- the call count and model wait are realistic, the plan
-// is not. The claim judge stays off (its default). The query embedding cache
+// is not. The claim judge is switched off (its default is llm). The query embedding cache
 // stays on (its default) and every instance's cache is warmed before the first
 // measured /chat level (every question of the pool once on every instance);
 // the harness raises the cache's TTL above the run and its size above the pool
