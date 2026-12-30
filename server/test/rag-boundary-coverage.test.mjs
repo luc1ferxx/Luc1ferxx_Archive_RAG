@@ -686,7 +686,7 @@ test("comparison confidence explains zero and partial document coverage", async 
       });
 
       assert.equal(partialCoverage.confident, false);
-      assert.match(partialCoverage.reason, /1 of the 2 selected documents/);
+      assert.match(partialCoverage.reason, /1 of the 2 selected documents, so the comparison would be unreliable\.$/);
 
       const genericPartialCoverage = assessComparisonConfidence({
         docIds: ["a", "b"],
@@ -708,6 +708,22 @@ test("comparison confidence explains zero and partial document coverage", async 
 
       assert.equal(genericPartialCoverage.confident, false);
       assert.match(genericPartialCoverage.reason, /1 of the 2 selected documents/);
+
+      // The review of a request that compares: the comparison above it can be right.
+      const review = (perDocumentResults, queryText = "Review the risks of ABC-123.") =>
+        assessComparisonConfidence({ docIds: ["a", "b"], isComparison: false, perDocumentResults, queryText }).reason;
+      const risk = makeResult({ id: "a-risk", text: "The risks of ABC-123 are late approvals.", score: 0.95 });
+
+      assert.equal(
+        review(new Map()),
+        "I couldn't find enough grounded evidence that specifically addresses ABC-123 in the selected documents."
+      );
+      assert.equal(
+        review(new Map([["a", [risk]]])),
+        "I only found strong evidence that specifically addresses ABC-123 in 1 of the 2 selected documents."
+      );
+      assert.equal(review(new Map(), "Review the risks."), "I couldn't find enough grounded evidence in the selected documents.");
+      assert.equal(review(new Map([["a", [risk]]]), "Review the risks."), "I only found strong evidence in 1 of the 2 selected documents.");
     }
   );
 });

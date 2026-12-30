@@ -444,20 +444,20 @@ const buildQaAnchorReason = (anchorGroups) =>
     anchorGroups
   )} in the uploaded documents.`;
 
-const buildComparisonAnchorReason = ({
+const buildComparisonReason = ({
   anchorGroups,
   coveredDocumentCount,
   docCount,
+  isComparison,
 }) => {
-  if (coveredDocumentCount === 0) {
-    return `I couldn't find enough grounded evidence that specifically addresses ${formatAnchorLabels(
-      anchorGroups
-    )} in the selected documents to compare them.`;
-  }
+  const topic =
+    anchorGroups.length > 0
+      ? ` that specifically addresses ${formatAnchorLabels(anchorGroups)}`
+      : "";
 
-  return `I only found strong evidence that specifically addresses ${formatAnchorLabels(
-    anchorGroups
-  )} in ${coveredDocumentCount} of the ${docCount} selected documents, so the comparison would be unreliable.`;
+  return coveredDocumentCount === 0
+    ? `I couldn't find enough grounded evidence${topic} in the selected documents${isComparison ? " to compare them" : ""}.`
+    : `I only found strong evidence${topic} in ${coveredDocumentCount} of the ${docCount} selected documents${isComparison ? ", so the comparison would be unreliable" : ""}.`;
 };
 
 /** A cross-encoder score as a relevance probability. */
@@ -612,8 +612,11 @@ const listComparedAnchors = ({ perDocumentResults, queryText }) => {
   );
 };
 
+// isComparison: false for the review of a request that compares. It needs evidence from each document too, but its
+// refusal says nothing of the comparison, which can stand right below it.
 export const assessComparisonConfidence = ({
   docIds,
+  isComparison = true,
   perDocumentResults,
   queryText = "",
 }) => {
@@ -642,36 +645,16 @@ export const assessComparisonConfidence = ({
     }
   }
 
-  const firstSelection = selectionsByDoc.get(docIds[0]) ?? {
-    anchorGroups: [],
-  };
-  const hasAnchorSensitiveQuery = firstSelection.anchorGroups.length > 0;
-
-  if (coveredDocumentCount === 0) {
+  if (coveredDocumentCount === 0 || coveredDocumentCount < Math.min(2, docIds.length)) {
     return {
       confident: false,
       usableResultsByDoc,
-      reason: hasAnchorSensitiveQuery
-        ? buildComparisonAnchorReason({
-            anchorGroups: firstSelection.anchorGroups,
-            coveredDocumentCount,
-            docCount: docIds.length,
-          })
-        : "I couldn't find enough grounded evidence in the selected documents to compare them.",
-    };
-  }
-
-  if (coveredDocumentCount < Math.min(2, docIds.length)) {
-    return {
-      confident: false,
-      usableResultsByDoc,
-      reason: hasAnchorSensitiveQuery
-        ? buildComparisonAnchorReason({
-            anchorGroups: firstSelection.anchorGroups,
-            coveredDocumentCount,
-            docCount: docIds.length,
-          })
-        : `I only found strong evidence in ${coveredDocumentCount} of the ${docIds.length} selected documents, so the comparison would be unreliable.`,
+      reason: buildComparisonReason({
+        anchorGroups: selectionsByDoc.get(docIds[0])?.anchorGroups ?? [],
+        coveredDocumentCount,
+        docCount: docIds.length,
+        isComparison,
+      }),
     };
   }
 

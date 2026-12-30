@@ -155,21 +155,27 @@ test("internal evidence reads preserve document scope and bypass both answer wri
 
 test("a step that is no comparison reads each document and writes an ordinary answer", async () => {
   await addDocumentsToIndex({ documents: splitDocuments });
-  const { response, routeMode } = await executeDocumentRag({
+  const review = (query) => executeDocumentRag({
     docIds: ["a", "b"],
     forceComparison: true,
     isComparison: false,
-    query: "Review the risks of the notice period.",
-    resolvedQuery: "Review the risks of the notice period.",
+    query,
+    resolvedQuery: query,
     selectedDocuments: [{ docId: "a" }, { docId: "b" }],
     skillPrompt: "Review the risks.",
   });
+  const { response, routeMode } = await review("Review the risks of the notice period.");
 
   assert.equal(routeMode, "compare");
   assert.deepEqual(new Set(response.citations.map(({ docId }) => docId)), new Set(["a", "b"]));
   // With it the answer would be checked as a comparison.
   assert.equal("comparisonAnalysisSummary" in response, false);
   assert.equal(response.text, "Compare the supplied evidence [Source 1].");
+  // Its refusal says nothing of the comparison that stands beside it.
+  assert.equal(
+    (await review('Review the risks of the "parking permit".')).response.abstainReason,
+    "I couldn't find enough grounded evidence that specifically addresses parking permit in the selected documents."
+  );
 });
 
 test("only a missing document/requirement pair is searched, preserving the first comparison evidence", async () => {

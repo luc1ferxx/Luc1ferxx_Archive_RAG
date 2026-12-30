@@ -868,6 +868,22 @@ test("an answer says which part of the request it does not have, and why", async
     await finalize([comparison, { ok: false, skillId: "risk_review" }]),
     `The risk review is missing: this step could not be completed.\n\n${kept}`
   );
+  // A comparison that ends on its differences keeps them when the review is refused.
+  const rules = ["three", "two"].map((count) => `Remote work is allowed on ${count} days per week.`);
+  const differences = rules.map((text, index) => `handbook-${index + 1}.pdf: ${text} [Source ${index + 1}]`);
+  assert.equal(
+    await finalize([
+      {
+        ...comparison,
+        text: ["Differences", ...differences.map((line) => `- ${line}`)].join("\n"),
+        citations: rules.map((excerpt, index) => ({
+          rank: index + 1, docId: `doc-${index + 1}`, fileName: `handbook-${index + 1}.pdf`, excerpt,
+        })),
+      },
+      refused("risk_review"),
+    ]),
+    ["The risk review is missing: Select fewer documents.", "", "Differences", ...differences].join("\n")
+  );
   // Nothing is left of the answer: its refusal says it all.
   assert.equal(await finalize([refused("compare_documents"), refused("risk_review")]), "Select fewer documents.");
   // A step that only the planner asked for.

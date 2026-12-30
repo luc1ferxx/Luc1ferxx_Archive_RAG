@@ -82,6 +82,14 @@ export const shouldFinalizeAgentAnswer = ({
         (primaryCustomResult && agentMode === primaryCustomResult.skillId))
   );
 
+// A refusal goes first. Below the differences of a comparison it would be read as one more of them, and the check keeps
+// all of them or none.
+const listResultTexts = (customSkillResults) =>
+  customSkillResults
+    .filter((result) => result.ok && normalizeText(result.text))
+    .sort((left, right) => Boolean(right.abstained) - Boolean(left.abstained))
+    .map((result) => normalizeText(result.text));
+
 export const buildSynthesisAnswer = ({
   plan,
   customSkillGraphExecuted = false,
@@ -96,9 +104,7 @@ export const buildSynthesisAnswer = ({
   // The DAG may select additional authorized atomic Skills beyond the single
   // V1 intent. Compose what actually ran, not just the intent's one Skill id.
   if (customSkillGraphExecuted) {
-    const completedResults = customSkillResults
-      .filter((result) => result.ok && normalizeText(result.text))
-      .map((result) => normalizeText(result.text));
+    const completedResults = listResultTexts(customSkillResults);
 
     if (completedResults.length > 0) {
       const researchFindings = (researchBrief?.findings ?? [])
@@ -122,9 +128,7 @@ export const buildSynthesisAnswer = ({
   }
 
   if (plan.mode === SKILL_CHAIN_MODE) {
-    const completedResults = customSkillResults
-      .filter((result) => result.ok && normalizeText(result.text))
-      .map((result) => normalizeText(result.text));
+    const completedResults = listResultTexts(customSkillResults);
 
     return completedResults.length > 0
       ? completedResults.join("\n\n")
