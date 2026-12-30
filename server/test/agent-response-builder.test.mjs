@@ -112,6 +112,30 @@ test("agent response builder uses finalizer text for finalized document answer",
   );
 });
 
+test("a finding of a research brief goes with an item of its list that was removed", () => {
+  // Has the words of the line and of the item, but not one below the other.
+  const right = ["The policy covers screens.", "The policy covers screens, and hinges are sold apart."];
+  const wrong = [
+    "The policy covers:\n- screens [Source 1]\n- hinges [Source 1]",
+    "**The policy covers**:\n1. screens [Source 1]\n2. **hinges** [Source 1]",
+    "The policy covers hinges. [Source 1]",
+  ];
+  const { body } = buildAgentResponse({
+    agentMode: "research_brief",
+    agentObservability: {},
+    agentSkills: [],
+    directAnswerModes: new Set(["inventory"]),
+    finalizer: { abstained: false, removedClaims: ["The policy covers: hinges", "The policy covers hinges"], text: "The policy covers: screens. [Source 1]" },
+    plan: { mode: "research_brief" },
+    ragSources: [{ docId: "doc-1", rank: 1 }],
+    researchBrief: { citations: [{ docId: "doc-1", rank: 1 }], findings: [...wrong, ...right].map((text) => ({ text })), text: "" },
+    trace: [],
+    workingMemory: {},
+  });
+
+  assert.deepEqual(body.researchBrief.findings.map(({ text }) => text.trim()), right);
+});
+
 test("the web line says the document evidence was sufficient only over a complete document answer", () => {
   const webLine = (overrides) =>
     buildAgentResponse({

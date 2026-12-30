@@ -416,7 +416,7 @@ test("answer drafts streamed through the gateway are reset when the gateway retr
   withEnv(t, { ...BASE_ENV, RAG_LLM_REQUEST_TIMEOUT_MS: "300" });
   const citation = {
     docId: "contract-1",
-    excerpt: "The agreement renews every 12 months unless either party gives 30 days notice.",
+    excerpt: "The agreement renews every 12 months. Either party can end it with 30 days notice.",
     fileName: "services-agreement.pdf",
     pageNumber: 3,
   };

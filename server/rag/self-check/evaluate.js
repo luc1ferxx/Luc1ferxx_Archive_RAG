@@ -29,6 +29,7 @@ import {
   uniqueValues,
 } from "./text.js";
 import { buildEvidenceGaps, getBlockingClaims } from "./gaps.js";
+import { getName, isSaidInSameWords } from "./wording.js";
 import {
   buildClaimSupportContentKey,
   copyStructured,
@@ -75,6 +76,18 @@ const evaluateClaimInAnyNotation = (input) => {
 };
 
 /**
+ * The words of a claim can all be in its source and the claim be wrong. With a judge to ask (`isLeftToJudge`), it holds
+ * for its words only where a source says it in the same words (wording.js).
+ */
+const evaluateClaimWords = ({ isLeftToJudge, ...input }) => {
+  const support = evaluateClaimInAnyNotation(input);
+
+  return !support.supported || !isLeftToJudge || isSaidInSameWords(input)
+    ? support
+    : { ...support, missingAnchors: ["wording"], supported: false };
+};
+
+/**
  * `evidenceContext` (self-check/evidence-context.js) shares exact memos across
  * calls that belong to one /chat, or to one streamed answer's drafts; without
  * one, each call gets its own. With the same content key (answer text,
@@ -86,7 +99,8 @@ const evaluateClaimInAnyNotation = (input) => {
  * The answer is checked as it is written, line by line. When a claim in it
  * blocks, it is checked once more with its lists read out as sentences
  * (list-reading.js). That result counts only if no claim in it blocks, and
- * brings the text to deliver: `listText`.
+ * brings the text to deliver: `listText`. `nodes`: where its claims stand
+ * between the headings, for what is left of it when it does not hold.
  */
 export const evaluateClaimSupport = ({ evidenceContext = null, ...answer } = {}) => {
   const input = { ...answer, evidenceContext: getEvidenceContext(evidenceContext) };
@@ -109,23 +123,26 @@ const inheritsSourceLabels = (comparisonAnalysisSummary) =>
   !comparisonAnalysisSummary && isClaimSourceInheritanceEnabled();
 
 /** The check of an answer whose lists are read out; null for one that has no such reading. */
-const evaluateReadOutClaims = ({ answerText, citations, comparisonAnalysisSummary, evidenceContext }) => {
+const evaluateReadOutClaims = ({ answerText, citations, comparisonAnalysisSummary, evidenceContext, isJudged }) => {
   // Comparisons have checks of their own.
   const reading = comparisonAnalysisSummary
     ? null
-    : readListsOut({ answerText, citations, shareLabels: inheritsSourceLabels(comparisonAnalysisSummary) });
+    : readListsOut({ answerText, citations, isJudged, shareLabels: inheritsSourceLabels(comparisonAnalysisSummary) });
 
   return (
     reading && {
-      ...evaluateWrittenClaims({ citations, claims: reading.claims, evidenceContext }),
+      ...evaluateWrittenClaims({ citations, claims: reading.claims, evidenceContext, isJudged }),
       listText: reading.text,
+      nodes: reading.nodes,
     }
   );
 };
 
 /**
  * evaluateClaimSupport without the second reading, for an answer that is still
- * being written. `claims`: check these, not the ones of a text.
+ * being written. `claims`: check these, not the ones of a text. `isJudged`: the
+ * claim judge reads what is refused here, so a claim in other words than its
+ * source is left to it.
  */
 export const evaluateWrittenClaims = ({
   answerText = "",
@@ -133,6 +150,7 @@ export const evaluateWrittenClaims = ({
   claims = null,
   comparisonAnalysisSummary = null,
   evidenceContext = null,
+  isJudged = false,
 } = {}) => {
   const context = getEvidenceContext(evidenceContext);
   const result = runWithSelfCheckEvidenceContext(context, () => {
@@ -140,7 +158,7 @@ export const evaluateWrittenClaims = ({
     const inputId = getClaimSupportInputId({
       citations,
       comparisonAnalysisSummary,
-      flags: [inheritSourceLabels],
+      flags: [inheritSourceLabels, isJudged],
     });
 
     return memoizeInEvidenceContext(
@@ -149,23 +167,24 @@ export const evaluateWrittenClaims = ({
       () =>
         computeClaimSupport({
           citations,
-          claims: claims ?? splitAnswerClaims(answerText, citations, { inheritSourceLabels }),
+          claims: claims ?? splitAnswerClaims(answerText, citations, { inheritSourceLabels, isJudged }),
           comparisonAnalysisSummary,
           inputId,
+          isJudged,
         }),
       copyStructured
     );
   });
 
   notifyClaimSupportObserver(
-    { answerText, citations, claims, comparisonAnalysisSummary, evidenceContext },
+    { answerText, citations, claims, comparisonAnalysisSummary, evidenceContext, isJudged },
     result
   );
 
   return result;
 };
 
-const computeClaimSupport = ({ citations, claims, comparisonAnalysisSummary, inputId }) => {
+const computeClaimSupport = ({ citations, claims, comparisonAnalysisSummary, inputId, isJudged }) => {
   const citationRankEntries = citations.map((citation, index) => {
     const explicitRank = Number(citation?.rank);
     const rank =
@@ -203,6 +222,9 @@ const computeClaimSupport = ({ citations, claims, comparisonAnalysisSummary, inp
     const {
       text: claimText,
       isJoined = false,
+      isOnly = false,
+      itemCounts,
+      opener,
       section,
       sectionId,
       sectionLabel,
@@ -210,6 +232,8 @@ const computeClaimSupport = ({ citations, claims, comparisonAnalysisSummary, inp
       sourceRanksInherited,
       wholeSentence,
     } = claim;
+    // The judge takes no claim of a Differences section, and can say nothing of "1". But "2:1" is not "1:2".
+    const isLeftToJudge = isJudged && section !== "differences" && /\p{L}|\d\s*[:/]\s*\d|\d\.\d+\.\d/u.test(claimText);
     const missingSourceRanks = sourceRanks.filter(
       (rank) => !citationByRank.has(rank)
     );
@@ -230,7 +254,7 @@ const computeClaimSupport = ({ citations, claims, comparisonAnalysisSummary, inp
     const checkAgainst = (evidence) =>
       isJoined
         ? NOT_BY_WORDS
-        : evaluateClaimInAnyNotation({
+        : evaluateClaimWords({
             claimText,
             wholeSentence,
             citations: evidence,
@@ -240,6 +264,8 @@ const computeClaimSupport = ({ citations, claims, comparisonAnalysisSummary, inp
             // without the words that open the list. Check the parts of one sentence
             // together if comparison answers turn out to leave those words out.
             allowCopiedParts: Boolean(comparisonAnalysisSummary),
+            isLeftToJudge,
+            isOnly,
           });
     const defaultSupport = checkAgainst(scopedCitations);
     const supportByRank = new Map(
@@ -276,9 +302,10 @@ const computeClaimSupport = ({ citations, claims, comparisonAnalysisSummary, inp
       scopedCitations,
       sourceRanks,
     });
+    // What relates several documents is in the words of none of them.
     const relationSupport = combineRelationSupportChecks([
       noDifferenceSupport,
-      ...(isCopy || isJoined
+      ...(isCopy || isJoined || isLeftToJudge
         ? []
         : [
             evaluateContrastClaimSupport({ claimText, scopedCitations, sourceRanks }),
@@ -331,6 +358,7 @@ const computeClaimSupport = ({ citations, claims, comparisonAnalysisSummary, inp
 
     const checkedClaim = {
       text: claimText,
+      ...(itemCounts ? { itemCounts, opener } : {}),
       section,
       sectionId,
       sectionLabel,
@@ -357,7 +385,9 @@ const computeClaimSupport = ({ citations, claims, comparisonAnalysisSummary, inp
   const supportedNoDifferenceClaimIndexes = new Set();
   // So a context keeps a claim's check for a later one that splits the same
   // claim from the same input, such as the next prefix of a streamed answer.
-  let checkedClaims = claims.map((claim, claimIndex) => {
+  let checkedClaims = claims.map((splitClaim, claimIndex) => {
+    const isOnly = claims.length === 1 && !splitClaim.sectionLabel && getName(splitClaim.text);
+    const claim = isOnly ? { ...splitClaim, isOnly: true } : splitClaim;
     const { checkedClaim, noDifferenceSupported } = memoizeInEvidenceContext(
       "claimCheck",
       buildClaimSupportContentKey(inputId, claim),
@@ -460,7 +490,7 @@ export const evaluateAnswerEvidence = ({
     ? Math.min(Math.max(safeDocIds.length, 1), maxRequiredDocCoverage)
     : 0;
   // The text is for the finalizer; this result goes into traces.
-  const { listText: _listText, ...claimSupport } = normalizeClaimSupport(
+  const { listText: _listText, nodes: _nodes, ...claimSupport } = normalizeClaimSupport(
     precomputedClaimSupport ??
       evaluateClaimSupport({
         answerText,
@@ -577,40 +607,62 @@ export const evaluateDocumentEvidence = ({
 };
 
 /**
- * evaluateClaimSupport with the claim judge. No verdict can save a list number,
- * so the judge is asked about the reading of an answer with lists first, when
- * its verdicts can save all of it, and about the answer as written after that,
- * unless the first call failed.
+ * evaluateClaimSupport with the claim judge. An answer with lists is judged as it is read out: an item can stand in the
+ * source and still not belong below its line, so what holds as written need not hold. When the reading does not hold
+ * either, the statements of it that do are what is left, and there is no text to deliver.
  */
 export const judgeAnswerClaims = async (answer = {}) => {
   const { citations, comparisonAnalysisSummary } = answer;
-  const input = { ...answer, evidenceContext: getEvidenceContext(answer.evidenceContext) };
-  const judge = (claimSupport, neededCount) =>
-    judgeClaimSupport({ citations, claimSupport, comparisonAnalysisSummary, neededCount });
-  const claimSupport = evaluateClaimSupport(input);
-  const readOut = holds(claimSupport) ? null : evaluateReadOutClaims(input, claimSupport);
-  // "Yes." is not for the judge, and blocks nothing once an item holds.
-  const needed = getBlockingClaims(readOut?.claims ?? []).filter(
-    ({ missingAnchors = [] }) => !missingAnchors.includes("substantive_claim")
-  );
-  const judged = readOut && (await judge(readOut, needed.length));
 
-  if (judged && holds(judged)) {
-    return judged;
+  // Comparisons have checks of their own.
+  if (getClaimJudgeMode() !== "llm" || comparisonAnalysisSummary) {
+    return evaluateClaimSupport(answer);
   }
 
-  const written = judged?.judge?.status === "failed" ? claimSupport : await judge(claimSupport);
+  const input = { ...answer, evidenceContext: getEvidenceContext(answer.evidenceContext), isJudged: true };
+  const asWritten = evaluateWrittenClaims(input);
+  const readOut = evaluateReadOutClaims(input);
+  const { listText, nodes, ...judged } = await judgeClaimSupport({
+    citations,
+    // Where both hold, the claims as written stay: the trace shows the section of each.
+    claimSupport: readOut && !(holds(asWritten) && holds(readOut)) ? readOut : asWritten,
+  });
 
-  // The trace tells of the call that was made. What it upgraded is not in this result.
-  return judged?.judge?.judgedClaimCount && (written.judge?.status ?? "not_needed") === "not_needed"
-    ? { ...written, judge: { ...judged.judge, upgradedClaimCount: 0 } }
-    : written;
+  if (holds(judged)) {
+    return listText === undefined ? judged : { ...judged, listText, nodes };
+  }
+
+  // The claim that is the whole answer, the last one and the only one of several lines, says nothing more once a part of
+  // it falls. Where only it falls, a line above a list is what is wrong: "Both are old:", "There are two conditions:".
+  const claims = judged.claims.filter(({ text }) => !text.includes("\n"));
+  const isWholeWrong = getBlockingClaims(claims).length === 0;
+  const placed = nodes?.map((node) => {
+    const claim = claims[node.claimIndex];
+
+    if (!claim?.itemCounts || (claim.supported && !claim.isCounted && !isWholeWrong)) {
+      return node;
+    }
+
+    // An item that a source has by itself stays, whatever the line above it says.
+    const item = asWritten.claims.find(({ supported, text }) => supported && claim.text.endsWith(`: ${text.replace(/^[-*]\s+/, "")}`));
+
+    claims[node.claimIndex] = { ...claim, supported: false };
+    return item ? { ...node, claimIndex: claims.push(item) - 1 } : node;
+  });
+  const supportedClaimCount = claims.filter(({ supported }) => supported).length;
+
+  return {
+    ...judged,
+    ...(placed && { nodes: placed }),
+    claims,
+    supportedClaimCount,
+    unsupportedClaimCount: claims.length - supportedClaimCount,
+  };
 };
 
 /**
- * evaluateDocumentEvidence with the claim judge: claims the lexical check
- * rejects get a second opinion (self-check/claim-judge.js). With the judge off
- * this is exactly evaluateDocumentEvidence.
+ * evaluateDocumentEvidence with the claim judge. With the judge off this is
+ * exactly evaluateDocumentEvidence.
  */
 export const evaluateDocumentEvidenceWithJudge = async ({
   ragResult,

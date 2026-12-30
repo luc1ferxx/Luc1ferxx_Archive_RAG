@@ -528,8 +528,10 @@ export const getPromptInjectionScreenMode = () =>
 // On by default since 2026-11-19: on QASPER (qwen2.5:7b) the lexical check
 // alone let the agent answer 2/176 answerable questions, the judge with source
 // inheritance 39/176 (docs/evaluation.md "语义核对"). "off" restores lexical only.
+// Off as well without structured output: a reply in no format holds no verdict,
+// and everything left to the judge would be refused.
 export const getClaimJudgeMode = () =>
-  toChoice(process.env.RAG_CLAIM_JUDGE, "llm", ["llm", "off"]);
+  isStructuredOutputEnabled() ? toChoice(process.env.RAG_CLAIM_JUDGE, "llm", ["llm", "off"]) : "off";
 
 // Planner calls send a JSON Schema response_format. Turn it off only for an
 // OpenAI-compatible endpoint that rejects the parameter; the planners then fall

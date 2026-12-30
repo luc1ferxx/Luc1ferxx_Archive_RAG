@@ -591,6 +591,8 @@ const writeLike = (claim, wholeSentence, sentences) => {
 
   let place = 0;
   const written = parts
+    // "10 GB" stays as it is where the source has "10 Gb".
+    .filter(({ from, to, written: text }) => claim.was.slice(claim.starts[from], claim.ends[to - 1]).toLowerCase() !== text.toLowerCase())
     .sort((left, right) => left.from - right.from)
     .map(({ from, to, written: [initial, ...rest] }) => {
       const before = claim.was.slice(place, claim.starts[from]);

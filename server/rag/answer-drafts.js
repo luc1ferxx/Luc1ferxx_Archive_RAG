@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { getClaimJudgeMode } from "./config.js";
 import {
   AGENT_EVENT_TYPES,
   emitAgentEvent,
@@ -9,6 +10,7 @@ import {
   normalizeGroundedClaimSupportForHeadings,
 } from "./grounded-answer-finalizer.js";
 import { evaluateWrittenClaims } from "./self-check/evaluate.js";
+import { getName } from "./self-check/wording.js";
 import {
   clearSelfCheckEvidenceContextTable,
   createSelfCheckEvidenceContext,
@@ -113,11 +115,14 @@ export const createAnswerDraftReleaser = ({ allowedText = null, citations = [] }
     }
 
     try {
+      // What the final check leaves to the claim judge is not verified yet.
+      const isJudged = getClaimJudgeMode() === "llm";
       const claimSupport = normalizeGroundedClaimSupportForHeadings(
         evaluateWrittenClaims({
           answerText: normalizeGroupedSourceLabels(answerText),
           citations,
           evidenceContext,
+          isJudged,
         })
       );
 
@@ -129,7 +134,8 @@ export const createAnswerDraftReleaser = ({ allowedText = null, citations = [] }
       }
 
       for (const claim of claimSupport.claims.slice(decidedClaimCount)) {
-        const formatted = claim.supported && !claim.heading
+        // A name holds only as the whole answer, and more of it may follow.
+        const formatted = claim.supported && !claim.heading && !(isJudged && getName(claim.text))
           ? formatSupportedClaim({ claim, citations })
           : "";
         const text =

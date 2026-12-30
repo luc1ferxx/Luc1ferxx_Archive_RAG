@@ -715,7 +715,8 @@ const runOneGuardedGraphChat = (agentRunService) =>
 // `durationMs`, `latencyMs` and `totalDurationMs` (the per-Skill observation's
 // sum, which test/langgraph-execution-plan-graph.test.mjs masks too) and the
 // graph checkpoint's `digest`, as test/langgraph-runtime-parity.test.mjs
-// masks them.
+// masks them. The final check of the answer records what the claim judge did
+// (2026-12-29), which is nothing here.
 const GOLDEN_SUITE = "agent-run-chat-statement-count";
 const LANGGRAPH_STORE_CALLS = Object.freeze({ get: 1, update: 7 });
 const LANGGRAPH_POSTGRES_STATEMENTS = Object.freeze({ cas_update: 7, read_events: 1, read_run: 1 });

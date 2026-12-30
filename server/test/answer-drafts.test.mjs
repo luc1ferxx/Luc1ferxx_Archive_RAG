@@ -27,7 +27,7 @@ import {
 const CITATION = {
   docId: "contract-1",
   excerpt:
-    "The agreement renews every 12 months unless either party gives 30 days notice. The monthly fee is 12.5 thousand dollars.",
+    "The agreement renews every 12 months. Either party can end it with 30 days notice. The monthly fee is 12.5 thousand dollars.",
   fileName: "services-agreement.pdf",
   pageNumber: 3,
 };
@@ -138,12 +138,45 @@ test("only sentences the claim check supports are sent, in order, as they comple
   );
 });
 
+test("a sentence checked in two parts is one draft", async () => {
+  const answer = "It is false that the plant is safe and the water is clean. [Source 1]";
+  const citations = [{ ...CITATION, excerpt: "It is false that the plant is safe and the water is clean." }];
+  const { events } = await captureEvents(() =>
+    runWithAnswerDraftChannel(async () => stream(createAnswerDraftReleaser({ citations }).completionOptions, `${answer}\n`))
+  );
+
+  assert.deepEqual(draftTexts(events), [answer]);
+});
+
+test("a sentence that only the claim judge can confirm is not drafted", async (t) => {
+  const [wrong, right] = ["Model B outperforms model A. [Source 1]", "Both models are small. [Source 1]"];
+  const citations = [{ ...CITATION, excerpt: "Model A outperforms model B. Both models are small." }];
+
+  for (const [mode, drafted] of [["llm", [right]], ["off", [wrong, right]]]) {
+    withEnv(t, { RAG_CLAIM_JUDGE: mode });
+    const { events } = await captureEvents(() =>
+      runWithAnswerDraftChannel(async () => stream(createAnswerDraftReleaser({ citations }).completionOptions, `${wrong}\n${right}\n`))
+    );
+
+    assert.deepEqual(draftTexts(events), drafted, mode);
+
+    // A name holds as the whole answer, and nobody knows yet whether it is.
+    const name = await captureEvents(() =>
+      runWithAnswerDraftChannel(async () =>
+        stream(createAnswerDraftReleaser({ citations: [{ ...CITATION, excerpt: "We use BERT." }] }).completionOptions, "BERT. [Source 1]\n")
+      )
+    );
+
+    assert.equal(draftTexts(name.events).length, mode === "llm" ? 0 : 1);
+  }
+});
+
 test("a Chinese draft ends with 。, as the finalizer writes it", async () => {
   const answer = "续约期为 12 个月 [来源 1]\n合同在巴黎签署 [来源 1]";
   const { events } = await captureEvents(() =>
     runWithAnswerDraftChannel(async () => {
       const drafts = createAnswerDraftReleaser({
-        citations: [{ ...CITATION, excerpt: "本协议的续约期为 12 个月。" }],
+        citations: [{ ...CITATION, excerpt: "3.1 续约期为 12 个月。" }],
       });
       stream(drafts.completionOptions, answer);
       drafts.finish(answer);
@@ -153,7 +186,10 @@ test("a Chinese draft ends with 。, as the finalizer writes it", async () => {
   assert.deepEqual(draftTexts(events), ["续约期为 12 个月。 [Source 1]"]);
 });
 
-test("every lettered or numbered line of an answer is drafted", async () => {
+test("every lettered or numbered line of an answer is drafted", async (t) => {
+  // With a judge, a letter that the source does not have is for it to read.
+  withEnv(t, { RAG_CLAIM_JUDGE: "off" });
+
   for (const [one, two] of [["A.", "B."], ["I.", "II."], ["1.", "2."]]) {
     const { events } = await captureEvents(() =>
       runWithAnswerDraftChannel(async () => {

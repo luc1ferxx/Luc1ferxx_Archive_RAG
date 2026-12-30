@@ -22,7 +22,7 @@ import {
 
 const QUESTION = "Review this contract for risks and key terms.";
 const EXCERPT =
-  "Acme and Beta signed a services agreement. It renews every 12 months unless either party gives 30 days notice.";
+  "Acme and Beta signed a services agreement. The agreement renews every 12 months.";
 const MODEL_ANSWER = "Secret-looking model answer text.";
 
 const runContractReview = async () => {
@@ -41,7 +41,7 @@ const runContractReview = async () => {
         citations: [citation],
         memoryApplied: false,
         resolvedQuery: question,
-        text: "- Renewal: The agreement renews every 12 months. [Source 1]",
+        text: "- The agreement renews every 12 months. [Source 1]",
       };
     },
     documents: [{ docId: "contract-1", fileName: "services-agreement.pdf" }],

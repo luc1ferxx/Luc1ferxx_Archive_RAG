@@ -134,6 +134,8 @@ const CLOSING_EMPHASIS_SOURCE = `${EMPHASIS_MARK}+(?=\\s|$)`;
 // Keep this alternative last: it can match nothing, and then hides a
 // separator that starts at the same place ("。但", "。；").
 export const CJK_SENTENCE_SPLIT_SOURCE = `(?<=(?:。[${SENTENCE_CLOSERS}]{0,3}|[！？])(?:${CLOSING_EMPHASIS_SOURCE})?)(?![。！？${SENTENCE_CLOSERS}\\[]|\\s*[，、,]|${CLOSING_EMPHASIS_SOURCE})\\s*`;
+// Only where a sentence ends: not in "50 lbs. if it is insured".
+export const SENTENCE_SPLIT_PATTERN = new RegExp(`(?<=[.!?])\\s+(?!\\p{Ll})|${CJK_SENTENCE_SPLIT_SOURCE}`, "gu");
 export const CLAIM_SPLIT_PATTERN = new RegExp(
   `(?<=[.!?])\\s+|[;；]+|${CJK_SENTENCE_SPLIT_SOURCE}`,
   "gi"

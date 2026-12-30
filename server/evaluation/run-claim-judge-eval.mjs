@@ -160,8 +160,8 @@ const main = async () => {
   const rounds = roundsIndex >= 0 ? Number(args[roundsIndex + 1]) : 3;
   process.env.RAG_CLAIM_JUDGE = "llm";
 
-  const { evaluateClaimSupport } = await import("../rag/self-check/evaluate.js");
-  const { judgeClaimSupport, resetClaimJudgeCache } = await import("../rag/self-check/claim-judge.js");
+  const { evaluateClaimSupport, judgeAnswerClaims } = await import("../rag/self-check/evaluate.js");
+  const { resetClaimJudgeCache } = await import("../rag/self-check/claim-judge.js");
   const rows = [];
 
   for (let round = 1; round <= rounds; round += 1) {
@@ -177,8 +177,9 @@ const main = async () => {
         pageNumber: 1,
         rank: 1,
       }];
-      const claimSupport = evaluateClaimSupport({ answerText: `${item.claim} [Source 1]`, citations });
-      const judged = await judgeClaimSupport({ citations, claimSupport });
+      const answer = { answerText: `${item.claim} [Source 1]`, citations };
+      const claimSupport = evaluateClaimSupport(answer);
+      const judged = await judgeAnswerClaims(answer);
       // The checker may split one sentence into several claims ("X, and Y");
       // the item is accepted only if every part is, as the finalizer would
       // otherwise drop the unsupported part.

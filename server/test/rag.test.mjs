@@ -4218,12 +4218,12 @@ test("an agent follow-up retrieval writes no session turn or long-term preferenc
 const REMOTE_APPROVAL_DOC_ID = "remote-approval-policy";
 const REMOTE_APPROVAL_QUESTION = "Who approves remote work?";
 const HR_DIRECTOR_ANSWER = "Remote work is approved by the HR director. [Source 1]";
-const LINE_MANAGER_ANSWER = "The line manager approves remote work. [Source 1]";
+const LINE_MANAGER_ANSWER = "The line manager approves remote work requests. [Source 1]";
 const ingestRemoteApprovalPolicy = () =>
   ingestFixture({
     docId: REMOTE_APPROVAL_DOC_ID,
     fileName: "remote-approval-policy.pdf",
-    pages: ["Remote work policy: the line manager approves remote work requests."],
+    pages: ["Remote work policy. The line manager approves remote work requests."],
   });
 const askRemoteApproval = (options = {}) =>
   runAgentRag({
@@ -4393,7 +4393,7 @@ const ingestDecisionTimePolicy = () =>
   ingestFixture({
     docId: REMOTE_APPROVAL_DOC_ID,
     fileName: "remote-approval-policy.pdf",
-    pages: ["Remote work policy: the line manager decides remote work requests within five business days."],
+    pages: ["Remote work policy. The line manager decides remote work requests within five business days."],
   });
 
 test("a follow-up searches with its rewrite and answers from the document", async () => {

@@ -3215,6 +3215,15 @@
                   ]
                 }
               ],
+              "judge": {
+                "cachedClaimCount": 0,
+                "judgedClaimCount": 0,
+                "missingVerdictCount": 0,
+                "modelId": null,
+                "numberGuardRejectedCount": 0,
+                "status": "not_needed",
+                "upgradedClaimCount": 0
+              },
               "supportedClaimCount": 2,
               "unsupportedClaimCount": 0
             },
@@ -3319,6 +3328,15 @@
                   ]
                 }
               ],
+              "judge": {
+                "cachedClaimCount": 0,
+                "judgedClaimCount": 0,
+                "missingVerdictCount": 0,
+                "modelId": null,
+                "numberGuardRejectedCount": 0,
+                "status": "not_needed",
+                "upgradedClaimCount": 0
+              },
               "supportedClaimCount": 2,
               "unsupportedClaimCount": 0
             },
@@ -4079,6 +4097,15 @@
                   "verifiedSourceRanks": []
                 }
               ],
+              "judge": {
+                "cachedClaimCount": 0,
+                "judgedClaimCount": 0,
+                "missingVerdictCount": 0,
+                "modelId": null,
+                "numberGuardRejectedCount": 0,
+                "status": "not_needed",
+                "upgradedClaimCount": 0
+              },
               "supportedClaimCount": 0,
               "unsupportedClaimCount": 2
             },
@@ -4263,6 +4290,15 @@
                   "verifiedSourceRanks": []
                 }
               ],
+              "judge": {
+                "cachedClaimCount": 0,
+                "judgedClaimCount": 0,
+                "missingVerdictCount": 0,
+                "modelId": null,
+                "numberGuardRejectedCount": 0,
+                "status": "not_needed",
+                "upgradedClaimCount": 0
+              },
               "supportedClaimCount": 0,
               "unsupportedClaimCount": 2
             },

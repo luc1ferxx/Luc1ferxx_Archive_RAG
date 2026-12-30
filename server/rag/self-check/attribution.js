@@ -393,8 +393,10 @@ const cutBehindBrackets = (text) =>
   );
 
 // "4.2 The Seller pays 50 euros.", "(2) The Seller ...", "§ 4 ...": the number of a clause is no figure of it.
-const CLAUSE_NUMBER_PATTERN =
+export const CLAUSE_NUMBER_PATTERN =
   /^(?:[①-⑳]|[(（]\d{1,2}(?:\.\d{1,2})*[)）]|§+\s*\d+|\d{1,2}(?:[)）、]|\.(?=\p{Script=Han})|(?:\.\d{1,2})+\.?(?=\s)|(?:\.\d{1,2})*\.?(?=[甲乙丙丁双]方|本(?:合同|协议))))\s*(?=["'“‘]?(?:\p{Lu}|(?![万亿千百十倍个元])\p{Script=Han}))/u;
+
+export const splitWholeSentences = (text) => cutAtPeriods(protectAbbreviations(cutBehindBrackets(text)));
 
 // "Acme Inc. signed the contract." is read whole, and in the parts its periods
 // make, for a claim that restates one of them.
@@ -403,7 +405,7 @@ const splitSupportSentences = (text = "") =>
     "splitSupportSentences",
     text,
     () =>
-      cutAtPeriods(protectAbbreviations(cutBehindBrackets(text))).flatMap((sentence) => {
+      splitWholeSentences(text).flatMap((sentence) => {
         const parts = cutAtInitials(sentence);
 
         return parts.length < 2

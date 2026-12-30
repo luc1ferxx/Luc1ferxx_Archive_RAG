@@ -106,6 +106,33 @@ export const formatSupportedClaim = ({ claim, citations }) => {
   return sourceLabelSuffix ? `${sentence} ${sourceLabelSuffix}` : sentence;
 };
 
+/**
+ * Whether the name of a document stands above a claim that does not cite it. Behind the first claims below it, a new
+ * paragraph or a heading can close the answer.
+ */
+const hasWrongLabel = ({ citations, claims, nodes }) => {
+  let label = null;
+  let isEmpty = true;
+
+  return nodes.some((node) => {
+    if (node.type === "label") {
+      [label, isEmpty] = [node.text, true];
+      return false;
+    }
+    if (!isEmpty && (node.type === "heading" || node.opensParagraph)) {
+      label = null;
+    }
+    if (node.type === "heading") {
+      return false;
+    }
+
+    const { supported, supportedSourceRanks: sourceRanks } = claims[node.claimIndex];
+
+    isEmpty = false;
+    return label !== null && supported && !isLabelOfSources({ citations, label, sourceRanks });
+  });
+};
+
 const buildFinalizedText = ({ claimSupport, citations, nodes = [] }) => {
   const supportedClaims = claimSupport.claims.filter((claim) => claim.supported);
   const supportedEvidenceClaims = supportedClaims.filter((claim) => !claim.heading);
@@ -189,15 +216,16 @@ export const finalizeGroundedAnswer = ({
   claimSupport: precomputedClaimSupport = null,
 } = {}) => {
   const text = String(answerText ?? "").trim();
-  // listText: this answer holds with its lists read out (self-check/list-reading.js).
-  const { listText, ...claimSupport } =
+  // listText: this answer holds with its lists read out, and nodes: where the claims of
+  // that reading stand (self-check/list-reading.js).
+  const { listText, nodes, ...claimSupport } =
     precomputedClaimSupport ??
     evaluateClaimSupport({
       answerText: text,
       citations: evidenceCitations,
       comparisonAnalysisSummary,
     });
-  const structure = splitAnswerStructure(text, evidenceCitations);
+  const structure = splitAnswerStructure(text, evidenceCitations, { isJudged: Boolean(claimSupport.judge) });
 
   if (!hasText(text) || citations.length === 0) {
     return {
@@ -233,10 +261,14 @@ export const finalizeGroundedAnswer = ({
 
   const normalizedClaimSupport =
     normalizeGroundedClaimSupportForHeadings(claimSupport);
-  const structureNodes =
-    structure.claims.length === normalizedClaimSupport.claims.length
+  const allNodes =
+    nodes ??
+    (structure.claims.length === normalizedClaimSupport.claims.length
       ? structure.nodes
-      : [];
+      : []);
+  const isMislabelled = Boolean(claimSupport.judge) && hasWrongLabel({ citations, claims: normalizedClaimSupport.claims, nodes: allNodes });
+  // Without the wrong name, its claims would stand below the one before: no name stays.
+  const structureNodes = isMislabelled ? allNodes.filter(({ type }) => type !== "label") : allNodes;
   const unsupportedClaims = normalizedClaimSupport.claims.filter(
     (claim) => !claim.supported
   );
@@ -245,10 +277,11 @@ export const finalizeGroundedAnswer = ({
   ).length;
 
   if (unsupportedClaims.length === 0) {
-    if (
+    const hasNoEvidence =
       normalizedClaimSupport.claims.length > 0 &&
-      supportedEvidenceClaimCount === 0
-    ) {
+      supportedEvidenceClaimCount === 0;
+
+    if (hasNoEvidence || isMislabelled) {
       return {
         text: buildFinalizedText({
           claimSupport: normalizedClaimSupport,
@@ -256,7 +289,7 @@ export const finalizeGroundedAnswer = ({
           nodes: structureNodes,
         }),
         changed: true,
-        abstained: true,
+        abstained: hasNoEvidence,
         removedClaims: [],
         claimSupport: normalizedClaimSupport,
       };
@@ -281,7 +314,8 @@ export const finalizeGroundedAnswer = ({
       }),
     changed: true,
     abstained: supportedEvidenceClaimCount === 0,
-    removedClaims: unsupportedClaims.map((claim) => claim.text),
+    // The claim that is a whole answer with lists has several lines: each statement of it is a claim as well.
+    removedClaims: unsupportedClaims.map((claim) => claim.text).filter((claimText) => !claimText.includes("\n")),
     claimSupport: normalizedClaimSupport,
   };
 };

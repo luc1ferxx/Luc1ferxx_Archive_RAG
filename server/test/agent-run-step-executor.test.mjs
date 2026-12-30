@@ -1489,11 +1489,11 @@ test("agent run step executor retries document_rag through the wired document ha
           });
 
           return {
-            text: `Retried document answer: ${question} [Source 1]`,
+            text: "Retried document answer: Annual leave is 15 days. [Source 1]",
             citations: [
               {
                 docId: "doc-1",
-                excerpt: `Retried document answer: ${question}`,
+                excerpt: "Retried document answer: Annual leave is 15 days.",
                 pageNumber: 2,
                 rank: 1,
               },
