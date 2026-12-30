@@ -618,7 +618,8 @@ const buildReadRepair = (graph, observation) => {
   for (const binding of bindings) binding.nodeId = readId;
   return {
     addNodes: [
-      { ...source, nodeId: readId },
+      // The waiting step ran without the repeat before: an error in it must not cancel that.
+      { ...source, nodeId: readId, failurePolicy: EXECUTION_GRAPH_FAILURE_POLICIES.continue },
       { ...consumer, nodeId: freshId("after_retry"), dependsOn: [readId], inputBindings: inputs },
     ],
     removeNodeIds: [consumer.nodeId],

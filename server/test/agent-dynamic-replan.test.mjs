@@ -46,7 +46,7 @@ const repair = ({ observation }) => ({
 // Run the real outer plan, LangGraph scheduler, Skill contracts, fenced
 // lifecycle and finalizer. Only planning and document answers are fixtures.
 const execute = async ({
-  covered = ["A"], repaired = covered, patch = repair, nodes = initial, maxCustomSkillCalls, refused = false, first = {},
+  covered = ["A"], repaired = covered, patch = repair, nodes = initial, maxCustomSkillCalls, refused = false, first = {}, retryError,
 } = {}) => {
   const agentRunService = createAgentRunService({ agentRunStore: createInMemoryAgentRunStore() });
   const calls = [];
@@ -82,6 +82,7 @@ const execute = async ({
         }));
         const isRefused = refused && calls.length === 0;
         calls.push({ ids, phase: retrievalPlan?.phase, prompt });
+        if (retry && retryError) throw retryError;
         return {
           abstained: isRefused || !citations.length,
           citations,
@@ -145,6 +146,19 @@ test("where the rules plan, a comparison without an answer is done again, once, 
     assert.equal(kept.record.replans[0].reasonCode, "replan_no_progress");
     assert.deepEqual(phases(kept), ["primary", "primary"]);
   }
+});
+
+test("an error in the repeat does not cancel the review", async () => {
+  const { body, calls, record } = await execute({
+    covered: docIds,
+    nodes: initial.map((node) => ({ ...node, failurePolicy: "fail_fast" })),
+    patch: () => ({ choice: "retry_read" }),
+    refused: true,
+    retryError: Object.assign(new Error("rate limited"), { status: 429 }),
+  });
+  assert.deepEqual(record.nodeRuns.map(({ status }) => status), ["reused", "failed", "completed"]);
+  assert.equal(calls.at(-1).phase, "primary");
+  assert.match(body.agentAnswer, /Private finding/u);
 });
 
 test("a comparison with no room for the difference it has seen is not done again", async () => {
