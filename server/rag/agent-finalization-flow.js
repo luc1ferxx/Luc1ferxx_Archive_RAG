@@ -16,6 +16,7 @@ import {
 import {
   buildDirectAnswerModes,
   buildSynthesisAnswer,
+  describeMissingParts,
   shouldFinalizeAgentAnswer,
 } from "./agent-synthesis.js";
 import { buildAgentResponse } from "./agent-response-builder.js";
@@ -450,10 +451,19 @@ export const finalizeAgentRun = async ({
         claimSupport: finalizer.claimSupport,
       })
     : null;
+  // A refusal of the whole says it already.
+  const missingParts = finalizer && !finalizer.abstained
+    ? describeMissingParts({
+        customSkillResults: rebasedCustomSkillResults,
+        keptRanks: finalAnswerProjection.sourceRankMap,
+        plan,
+        question,
+      })
+    : "";
   const publicFinalizer = finalizer
     ? {
         ...finalizer,
-        text: finalAnswerProjection.text,
+        text: [missingParts, finalAnswerProjection.text].filter(Boolean).join("\n\n"),
         claimSupport: finalAnswerProjection.claimSupport,
       }
     : null;

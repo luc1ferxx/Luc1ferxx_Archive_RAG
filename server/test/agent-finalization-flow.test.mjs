@@ -824,6 +824,59 @@ test("a Skill that refuses without sources keeps its own advice", async () => {
   );
 });
 
+test("an answer says which part of the request it does not have, and why", async () => {
+  const rule = "Every refund requires CFO approval.";
+  const answered = (skillId) => ({
+    skillId, text: `${rule} [Source 1]`, citations: [{ rank: 1, docId: "doc-1", excerpt: rule }],
+  });
+  const refused = (skillId, text = "Select fewer documents.") => ({ skillId, text, abstained: true, citations: [] });
+  const finalize = async (customSkillResults, { plan = {}, question = "Compare the contracts, then review the risks." } = {}) => {
+    const response = await finalizeAgentRun({
+      addTraceStep: () => {},
+      buildAgentObservability: ({ agentMode }) => ({ agentMode }),
+      customSkillGraphExecuted: true,
+      customSkillResults: customSkillResults.map((result) => ({ ok: true, skillVersion: "1.0.0", ...result })),
+      docIds: ["doc-1"],
+      getAgentSkills: () => [],
+      getBudgetSnapshot: () => ({}),
+      plan: { mode: "skill_chain", skillChain: ["compare_documents", "risk_review"], ...plan },
+      question,
+      recordAgentTrace: async () => {},
+      recordWorkingMemoryClaimSupport: () => {},
+      trace: [],
+      workingMemory: {},
+    });
+
+    assert.equal(response.body.ragAnswer, response.body.agentAnswer);
+    return response.body.agentAnswer;
+  };
+  const [comparison, review] = ["compare_documents", "risk_review"].map(answered);
+  const kept = `${rule} [Source 1]`;
+
+  assert.equal(await finalize([comparison, review]), `${kept}\n\n${rule} [Source 2]`);
+  // What a step refused with, in the language of the question.
+  assert.equal(await finalize([refused("compare_documents"), review]), `The comparison is missing: Select fewer documents.\n\n${kept}`);
+  const inChinese = { question: "比较这两份合同，再审查风险。" };
+  assert.equal(await finalize([refused("compare_documents"), review], inChinese), `缺少比较部分：我没能用所选文档核实这一部分。\n\n${kept}`);
+  assert.equal(await finalize([refused("compare_documents", "请少选几份文档。"), review], inChinese), `缺少比较部分：请少选几份文档。\n\n${kept}`);
+  // The other part, which no source supports: the check has removed all of it.
+  assert.equal(
+    await finalize([comparison, { ...review, text: "The supplier can cancel at any time. [Source 1]" }]),
+    `The risk review is missing: I could not verify one against the selected documents.\n\n${kept}`
+  );
+  assert.equal(
+    await finalize([comparison, { ok: false, skillId: "risk_review" }]),
+    `The risk review is missing: this step could not be completed.\n\n${kept}`
+  );
+  // Nothing is left of the answer: its refusal says it all.
+  assert.equal(await finalize([refused("compare_documents"), refused("risk_review")]), "Select fewer documents.");
+  // A step that only the planner asked for.
+  assert.equal(
+    await finalize([comparison, refused("risk_review")], { plan: { mode: "compare_documents", skillChain: [] } }),
+    kept
+  );
+});
+
 test("a research brief keeps the server's own sentence above the quotes of a comparison", async () => {
   const [left, right] = [5, 10].map((figure) => `The penalty is ${figure}% of the price.`);
   const text = [

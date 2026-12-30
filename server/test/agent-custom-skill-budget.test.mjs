@@ -284,8 +284,9 @@ const ABSTAINED_ANSWER = {
 // is not rejected for the budget when it is planned; the executor reserves one
 // call per node at launch and skips the node it cannot pay for.
 //
-// The caller's answer is what the chain gave: the same text, source count and
-// trace step types. Three things in the record differ from the chain's:
+// The caller's answer is what the chain gave (the same text, source count and
+// trace step types), since 2026-12-30 below a line that says what is missing.
+// Three things in the record differ from the chain's:
 // the skipped Skill is no longer listed in agentSkills (the chain listed it as
 // failed), the budget note names the reservation ("needed 1"), and the graph
 // event says the graph ran and ended partial instead of "rejected, fallback
@@ -295,10 +296,10 @@ test("a budget of one call for two selected Skills: the first runs, the second i
 
   assert.deepStrictEqual(outcome, {
     answer: {
-      agentAnswer: SUMMARY,
+      agentAnswer: `The risk review is missing: this step could not be completed.\n\n${SUMMARY}`,
       agentMode: "skill_chain",
       ragAbstained: false,
-      ragAnswer: SUMMARY,
+      ragAnswer: `The risk review is missing: this step could not be completed.\n\n${SUMMARY}`,
       sourceCount: 1,
       status: 200,
       traceTypes: [
@@ -464,18 +465,19 @@ test("a graph rejected whole is counted by the observability report from the run
 // The second Skill is planned on the first one's findings through priorFindings,
 // an optional input, so a failed first Skill does not block it (the user's
 // decision of 2026-11-16, ADR 0001 phase 12): it runs on the original question,
-// as the deleted chain ran it, and the run answers with its findings. From
-// 2026-09-25 until then the executor skipped it (risk_review
-// skipped:dependency_failed) and the run abstained with one call spent.
+// as the deleted chain ran it, and the run answers with its findings and says
+// that the summary is missing. From 2026-09-25 until that decision the executor
+// skipped it (risk_review skipped:dependency_failed) and the run abstained with
+// one call spent.
 test("the first of two Skills fails: the second runs on the original question and answers", async () => {
   const outcome = await runContractReview({ failFirstCall: true });
 
   assert.deepStrictEqual(outcome, {
     answer: {
-      agentAnswer: "Risk Review\n- Risk: Late notice creates renewal risk. [Source 1]",
+      agentAnswer: `The contract summary is missing: this step could not be completed.\n\n${RISKS}`,
       agentMode: "skill_chain",
       ragAbstained: false,
-      ragAnswer: "Risk Review\n- Risk: Late notice creates renewal risk. [Source 1]",
+      ragAnswer: `The contract summary is missing: this step could not be completed.\n\n${RISKS}`,
       sourceCount: 1,
       status: 200,
       traceTypes: [

@@ -16,6 +16,52 @@ export const buildDirectAnswerModes = ({ customSkills = [] } = {}) =>
     ...customSkills.map((skill) => skill.id),
   ]);
 
+// What a request can ask for, in the words of the answer.
+const PART_NAMES = {
+  [CUSTOM_SKILL_IDS.compareDocuments]: { en: "comparison", zh: "比较" },
+  [CUSTOM_SKILL_IDS.extractTimeline]: { en: "timeline", zh: "时间线" },
+  [CUSTOM_SKILL_IDS.riskReview]: { en: "risk review", zh: "风险审查" },
+  [CUSTOM_SKILL_IDS.summarizeContract]: { en: "contract summary", zh: "合同摘要" },
+};
+const MISSING_PART = {
+  en: {
+    line: (name, reason) => `The ${name} is missing: ${reason}`,
+    unfinished: "this step could not be completed.",
+    unverified: "I could not verify one against the selected documents.",
+  },
+  zh: {
+    line: (name, reason) => `缺少${name}部分：${reason}`,
+    unfinished: "这一步没能完成。",
+    unverified: "我没能用所选文档核实这一部分。",
+  },
+};
+
+/**
+ * One line for each part the request asked for that the checked answer does not hold. Without it nobody could tell: no
+ * source says what a step refused with, so the check removes that too. A sentence that stays cites the sources of its
+ * own part, and `keptRanks` has the ranks still cited.
+ * shortcut: a part done once for each document counts as there when one of them is. Tell the documents apart when a
+ * planner starts to plan it so (none did in the recorded runs of the paper tasks).
+ */
+export const describeMissingParts = ({ customSkillResults = [], keptRanks, plan, question }) => {
+  const language = /\p{Script=Han}/u.test(question) ? "zh" : "en";
+  const { line, unfinished, unverified } = MISSING_PART[language];
+
+  return (plan.skillChain?.length ? plan.skillChain : [plan.mode]).flatMap((skillId) => {
+    const results = customSkillResults.filter((result) => result.ok && result.skillId === skillId);
+
+    if (!PART_NAMES[skillId] || results.some(({ citations }) => citations?.some(({ rank }) => keptRanks.has(rank)))) {
+      return [];
+    }
+
+    const refusal = results.findLast(({ abstained, text }) => abstained && hasText(text))?.text;
+    // Most refusals are written in English only.
+    const isReadable = refusal && /\p{Script=Han}[^\p{L}]*$/u.test(refusal) === (language === "zh");
+
+    return [line(PART_NAMES[skillId][language], results.length === 0 ? unfinished : isReadable ? refusal : unverified)];
+  }).join("\n");
+};
+
 // Synthesis reads no Web result: Web search answers only from its approved
 // capability_call step, never inside the outer plan (agent-web-runner.js). A
 // document_web plan whose Web search was skipped for budget answers from its
