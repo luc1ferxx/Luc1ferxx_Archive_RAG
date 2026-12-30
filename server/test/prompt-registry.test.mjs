@@ -33,13 +33,14 @@ const PINNED_PROMPT_TEMPLATES = Object.freeze({
   // v3: the verdict without a reason; the reply format is part of the template.
   "claim_judge@v3": "1193c76d28fc",
   "comparison_answer@v1.1": "5cfc615314eb",
-  "comparison_answer@v2.1": "2046647cec58",
+  // v2.2: every bullet ends with its sources.
+  "comparison_answer@v2.2": "627dcbdcc176",
   "dag_planner@v1": "9b264db384f8",
   "evidence_replanner@v2": "1b7e9ccab979",
   "empty_read_choice@v1": "f7ea8a84bad9",
   "execution_planner@v1": "46e1a0502f34",
   "guarded_comparison_answer@v1.1": "5a59976484cd",
-  "guarded_comparison_answer@v2.1": "e5f60f0f5aba",
+  "guarded_comparison_answer@v2.2": "712006cdf5ab",
   "intent_planner@v1": "088ec96ebb85",
   "memory_query_rewrite@v1": "482c557f3448",
   "memory_query_rewrite@v2": "c695383ae9e3",

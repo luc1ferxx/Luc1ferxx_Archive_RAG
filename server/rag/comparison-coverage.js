@@ -32,6 +32,7 @@ const SCOPE_ZH =
 // stop-word list. 出入 and 变化 need 有 or 的 in front: 价格变化 is an item.
 const TAIL_ZH =
   /(?:方面|上)?(?:分别|是否)?(?:(?:(?:有(?:什么|哪些|何|无|没有)?|的)(?:出入|变化)|(?:有(?:什么|哪些|何|无|没有)?|的)?(?:不同|不一样|区别|差异|差别|异同|共同点|对比|比较))(?:是什么)?|有(?:什么|哪些)|一致|相同|相似|一样|(?:是|为)(?:多少|什么))[吗呢]?[？?。！!\s]*$/u;
+export const removeComparisonScope = (item) => item.replace(SCOPE_ZH, "").replace(SCOPE_EN, "").replace(TAIL_ZH, "");
 const HAN_RUN = /\p{Script=Han}+/gu;
 
 // The share of the item's terms the text contains. Han has no word boundaries
@@ -58,7 +59,7 @@ export const matchesComparisonItem = (result, requirement) => {
   const { pageContent, metadata } = result.document;
   const coverage = itemCoverage(
     // The splitter's own fragment: its retrieval query may carry an appended topic.
-    (requirement.item ?? requirement.query).replace(SCOPE_ZH, "").replace(SCOPE_EN, "").replace(TAIL_ZH, ""),
+    removeComparisonScope(requirement.item ?? requirement.query),
     [metadata?.sectionHeading, pageContent].filter(Boolean).join("\n")
   );
   return coverage !== null && coverage >= getMinQueryTermCoverage();

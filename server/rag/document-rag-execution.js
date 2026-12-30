@@ -40,6 +40,8 @@ import { embedQueryCached, prefetchQueryEmbeddings } from "./embedding-cache.js"
 import {
   buildEvidenceRequirements,
   buildRetrievalQueries,
+  dropCiteRequest,
+  readComparedTopic,
 } from "./query-decomposer.js";
 import { isFollowUpRetrievalQuery } from "./agent-retrieval-queries.js";
 import { normalizeSearchText } from "./text-utils.js";
@@ -332,7 +334,7 @@ export const normalizeRetrievalPlan = (retrievalPlan = null) => {
     .map((query, index) => ({
       id: String(query?.id || `agent-query-${index + 1}`),
       label: String(query?.label || query?.id || `Agent query ${index + 1}`),
-      query: String(query?.query ?? "").trim(),
+      query: dropCiteRequest(String(query?.query ?? "").trim()),
       primary: Boolean(query?.primary),
     }))
     .filter((query) => query.query);
@@ -645,13 +647,16 @@ const buildRetrievalInputs = async ({
   docIds,
   queryTranslations = [],
   resolvedQuery,
+  selectedDocuments,
 }) => {
+  const fileNames = selectedDocuments?.map(({ fileName }) => fileName ?? "");
   const route = routeQuery({
     forceComparison,
     query: resolvedQuery,
     docIds,
   });
   const evidenceRequirements = buildEvidenceRequirements({
+    fileNames,
     query: resolvedQuery,
     mode: route.mode,
   });
@@ -661,6 +666,8 @@ const buildRetrievalInputs = async ({
       return { route, agentRetrievalPlan, evidenceRequirements, sourceBudget, plannedRetrievalQueries: [] };
     }
   }
+  const comparedTopic =
+    route.mode === "compare" && !agentRetrievalPlan?.retrievalQueries?.some(isFollowUpRetrievalQuery) ? readComparedTopic(resolvedQuery, fileNames) : null;
   const retrievalQueries = buildRetrievalQueries({
     query: resolvedQuery,
     requirements: evidenceRequirements,
@@ -669,6 +676,8 @@ const buildRetrievalInputs = async ({
     ...(agentRetrievalPlan?.retrievalQueries?.length
       ? agentRetrievalPlan.retrievalQueries
       : retrievalQueries),
+    // In each document the names of the compared hide what is asked about them.
+    ...(comparedTopic ? [{ id: "compared-topic", label: "Compared topic", query: comparedTopic, primary: false }] : []),
     // The question rewritten for the selected documents in other scripts
     // (chat(), rag/query-translation.js). The plan itself, and so the semantic
     // cache key, stays as planned: a rewrite follows from the question and the
@@ -1064,7 +1073,7 @@ const executeQaRag = async ({
   }
 
   if (!skillPrompt && docIds.length === 1 && agentRetrievalPlan?.intent === "fact" &&
-      agentRetrievalPlan.retrievalQueries?.some(q => q.id === "clause-evidence") && resolvedQuery === query) {
+      agentRetrievalPlan.retrievalQueries?.some(q => q.id === "clause-evidence") && resolvedQuery === dropCiteRequest(query)) {
     const fact = readClauseFact({ question: query, docId: docIds[0], bundle });
     if (fact) {
       return { routeMode: route.mode, traceFields: { ...traceFields, clauseEvidence: true }, response: { ...fact, evidenceSummary, retrieval } };
@@ -1166,6 +1175,7 @@ export const executeDocumentRag = async ({
     docIds,
     queryTranslations,
     resolvedQuery,
+    selectedDocuments,
   });
   // Callers outside the agent also need a scope check, before embedding,
   // cache lookup or retrieval. No document has been judged for evidence.

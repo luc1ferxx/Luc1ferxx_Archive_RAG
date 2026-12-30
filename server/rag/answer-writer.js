@@ -19,7 +19,9 @@ import {
   getResultKey,
   pickDocumentLocation,
 } from "./citations.js";
-import { evaluateClaimSupport, judgeAnswerClaims } from "./agent-self-check.js";
+import { evaluateClaimSupport } from "./agent-self-check.js";
+import { judgeClaimSupport } from "./self-check/claim-judge.js";
+import { evaluateWrittenClaims } from "./self-check/evaluate.js";
 import { createSelfCheckEvidenceContext } from "./self-check/evidence-context.js";
 import {
   extractSourceRanks,
@@ -28,7 +30,7 @@ import {
   restoreProtectedPeriods,
 } from "./self-check/text.js";
 import { splitAnswerStructure, splitIntoSentences } from "./self-check/claims.js";
-import { OTHER_WORDING_CLAIMS, SENTENCE_SPLIT_PATTERN } from "./self-check/patterns.js";
+import { COMPARISON_RELATION_PATTERN, OTHER_WORDING_CLAIMS, SENTENCE_SPLIT_PATTERN } from "./self-check/patterns.js";
 import { completeText } from "./openai.js";
 import { fitAnswerPreferences } from "./context-budget.js";
 import { definePrompt, PROMPT_IDS } from "./prompt-registry.js";
@@ -39,7 +41,7 @@ import {
   screenUntrustedText,
 } from "./prompt-injection-screen.js";
 import { createAnswerDraftReleaser } from "./answer-drafts.js";
-import { normalizeWhitespace } from "./text-utils.js";
+import { buildTermSet, normalizeWhitespace } from "./text-utils.js";
 import { buildComparisonAnalysisSummary } from "./comparison-analysis-summary.js";
 import { evaluateBidirectionalEvidenceEntailment } from "./comparison-equivalence.js";
 import { getComparisonSourceBudget, prioritizeComparisonItems } from "./comparison-coverage.js";
@@ -231,7 +233,7 @@ Agreements:
 Differences:
 Gaps or uncertainty:
 
-Use short bullets inside sections when helpful.`,
+Use short bullets inside sections when helpful. Every bullet ends with its sources, for example [Source 2] or [Source 1] [Source 4].`,
   ],
 ]);
 
@@ -280,7 +282,7 @@ Agreements:
 Differences:
 Gaps or uncertainty:
 
-Use short bullets inside sections when helpful.`,
+Use short bullets inside sections when helpful. Every bullet ends with its sources, for example [Source 2] or [Source 1] [Source 4].`,
   ],
 ]);
 
@@ -319,8 +321,10 @@ const defineAnswerPrompts = ({
   },
 });
 
-// v1.1 / v2.1 added UNTRUSTED_EVIDENCE_RULES.
-const ANSWER_PROMPT_VERSIONS = Object.freeze({ v1: "v1.1", v2: "v2.1" });
+// v1.1 / v2.1 added UNTRUSTED_EVIDENCE_RULES. v2.2 says in its last line that
+// every bullet ends with its sources: a 7B model left two of three without one,
+// and a statement without a source is dropped.
+const COMPARISON_PROMPT_VERSIONS = Object.freeze({ v1: "v1.1", v2: "v2.2" });
 
 // v1.2 / v2.2 lead with the shortest direct answer (QASPER answer F1 showed
 // five-sentence answers scoring about 0.16 per answered question).
@@ -334,13 +338,13 @@ const COMPARISON_PROMPTS = defineAnswerPrompts({
   id: PROMPT_IDS.comparisonAnswer,
   v1Template: comparisonPromptV1,
   v2Template: comparisonPromptV2,
-  versions: ANSWER_PROMPT_VERSIONS,
+  versions: COMPARISON_PROMPT_VERSIONS,
 });
 const GUARDED_COMPARISON_PROMPTS = defineAnswerPrompts({
   id: PROMPT_IDS.guardedComparisonAnswer,
   v1Template: guardedComparisonPromptV1,
   v2Template: guardedComparisonPromptV2,
-  versions: ANSWER_PROMPT_VERSIONS,
+  versions: COMPARISON_PROMPT_VERSIONS,
 });
 
 const selectPrompt = (variants) =>
@@ -808,10 +812,49 @@ const buildFallbackAnswer = async ({ analysis, bundle, text }) => {
 // Sections about what the excerpts leave out, which says nothing of the document.
 const ABOUT_THE_GAPS_PATTERN = /gaps?\b|uncertain|evidence limit|missing|not specified|缺口|不确定|证据局限|缺失|未说明/i;
 
+// "None identified.", "### Tool use", "**Tool use:**", "Document alpha.pdf", "Source 1, Source 5".
+const NO_STATEMENT_PATTERN =
+  /^(?:none|not|nothing)\b[^,;]{0,12}(?:identified|specified|stated|found|noted)\W*$|^#{1,6}\s|^\*\*[^*]+\*\*\W*$|^document\s+\S+\.(?:pdf|docx|pptx|xlsx)\W*$|^(?:source \d+\W*)+$/i;
+const SEVERAL_DOCUMENTS_PATTERN = /\bthe (?:documents|papers)\b|两[份篇者家]|二者/i;
+
+/**
+ * The sources a statement seems to come from: the excerpt that shares most of its words, a word counting less the more
+ * excerpts have it. "Both use BERT" is not shown by the page of one document: a statement about several gets the best
+ * excerpt of each that shares at least half as much, and nothing when only one does.
+ */
+const findSourceRanks = (statement, citations) => {
+  const words = [...buildTermSet(statement)];
+  const sources = citations.map(({ docId, evidenceText, rank }) => ({ docId, rank, terms: buildTermSet(evidenceText) }));
+  const best = new Map();
+
+  for (const { docId, rank, terms } of sources) {
+    const share = words
+      .filter((word) => terms.has(word))
+      .reduce((sum, word) => sum + 1 / sources.filter((source) => source.terms.has(word)).length, 0);
+
+    if (share > (best.get(docId)?.share ?? 0)) {
+      best.set(docId, { rank, share });
+    }
+  }
+
+  const [first, ...others] = [...best.values()].sort((left, right) => right.share - left.share);
+
+  if (!COMPARISON_RELATION_PATTERN.test(statement) && !SEVERAL_DOCUMENTS_PATTERN.test(statement)) {
+    return first ? [first.rank] : [];
+  }
+
+  const found = others.filter(({ share }) => share >= first.share / 2);
+
+  return found.length > 0 ? [first, ...found].map(({ rank }) => rank) : [];
+};
+
 /**
  * The statements of the model's own comparison that the claim judge confirms, for each document, or null when one has
  * none. The judge reads a statement against its source and cannot tell whether two of them differ: nothing says that
- * they do.
+ * they do. A 7B model leaves sources out, or writes the number of the document for that of the excerpt, so what does not
+ * hold with its sources is read once more, against those it seems to come from. Not in one call: a long list of claims
+ * makes such a judge refuse them all. And not by judgeAnswerClaims, which takes a text for true when its words are
+ * those of the source: what the judge refused can be alone in the second list.
  */
 const keepConfirmedStatements = async ({ analysis, bundle, text }) => {
   if (getClaimJudgeMode() !== "llm") {
@@ -820,7 +863,7 @@ const keepConfirmedStatements = async ({ analysis, bundle, text }) => {
 
   const citations = attachRetrievedEvidence({ citations: bundle.citations, retrievedContexts: bundle.retrievedContexts });
   const readClaims = (statement) => splitAnswerStructure(statement, citations, { isJudged: true }).claims;
-  const statements = new Set();
+  const statements = new Map();
   let section = "";
 
   for (const line of text.split("\n")) {
@@ -829,34 +872,63 @@ const keepConfirmedStatements = async ({ analysis, bundle, text }) => {
     if (heading) {
       section = heading.section;
     } else if (!ABOUT_THE_GAPS_PATTERN.test(section)) {
-      splitIntoSentences(line.replace(/^\s*[-*+]\s+/, ""), SENTENCE_SPLIT_PATTERN).forEach((sentence) =>
-        statements.add(
-          `${removeSourceLabels(restoreProtectedPeriods(sentence))} ${formatSourceLabels(extractSourceRanks(sentence))}`.trim()
-        )
-      );
+      for (const sentence of splitIntoSentences(line.replace(/^\s*[-*+]\s+/, ""), SENTENCE_SPLIT_PATTERN)) {
+        const statement = removeSourceLabels(restoreProtectedPeriods(sentence)).trim();
+        const ranks = extractSourceRanks(sentence);
+
+        // Without a source, a few words are a name or a small heading.
+        if (!NO_STATEMENT_PATTERN.test(statement) && (ranks.length > 0 || buildTermSet(statement).size > 2)) {
+          statements.set(`${statement} ${formatSourceLabels(ranks)}`.trim(), { ranks, statement });
+        }
+      }
     }
   }
 
-  const listed = [...statements].filter((statement) => readClaims(statement).length > 0);
-  const { claims } = await judgeAnswerClaims({
-    // As they stand in the answer, so that its check asks for no second verdict.
-    answerText: listed.map((statement) => `- ${statement}`).join("\n"),
-    citations,
-    comparisonAnalysisSummary: buildComparisonAnalysisSummary(analysis),
-  });
-  let read = 0;
-  const confirmed = listed.flatMap((statement) => {
-    const parts = claims.slice(read, (read += readClaims(statement).length));
+  const confirmed = new Map();
 
-    // A sentence stays whole: half of one can lack its subject.
-    return parts.every(({ supported }) => supported)
-      ? [{ docIds: new Set(parts.flatMap(({ supportedCitedDocIds }) => supportedCitedDocIds)), line: `- ${statement}` }]
-      : [];
-  });
-  const linesOf = (accepts) => confirmed.filter(({ docIds }) => accepts(docIds)).map(({ line }) => line);
+  for (const getRanks of [({ ranks }) => ranks, ({ statement }) => findSourceRanks(statement, citations)]) {
+    const settled = new Set([...confirmed.keys()].map((key) => statements.get(key).statement));
+    const lines = new Map(
+      [...statements]
+        .filter(([, { statement }]) => !settled.has(statement))
+        .map(([key, entry]) => [`${entry.statement} ${formatSourceLabels(getRanks(entry))}`.trim(), key])
+    );
+    const listed = [...lines]
+      .map(([line, key]) => ({ claimCount: readClaims(line).length, key, line }))
+      .filter(({ claimCount }) => claimCount > 0);
+    const { claims } = await judgeClaimSupport({
+      citations,
+      claimSupport: evaluateWrittenClaims({
+        // As they stand in the answer, so that its check asks for no second verdict.
+        answerText: listed.map(({ line }) => `- ${line}`).join("\n"),
+        citations,
+        comparisonAnalysisSummary: buildComparisonAnalysisSummary(analysis),
+        isJudged: true,
+      }),
+    });
+
+    // Read together, some lines made another number of claims: which claim is whose is not known.
+    if (listed.reduce((sum, { claimCount }) => sum + claimCount, 0) !== claims.length) {
+      continue;
+    }
+
+    let read = 0;
+
+    for (const { claimCount, key, line } of listed) {
+      const parts = claims.slice(read, (read += claimCount));
+
+      // A sentence stays whole: half of one can lack its subject.
+      if (parts.every(({ supported }) => supported)) {
+        confirmed.set(key, { docIds: new Set(parts.flatMap(({ supportedCitedDocIds }) => supportedCitedDocIds)), line: `- ${line}` });
+      }
+    }
+  }
+
+  const linesOf = (accepts) =>
+    [...statements.keys()].flatMap((key) => confirmed.get(key) ?? []).filter(({ docIds }) => accepts(docIds)).map(({ line }) => line);
   const documents = [...new Map(bundle.citations.map(({ docId, fileName }) => [docId, fileName]))];
 
-  if (read !== claims.length || !documents.every(([docId]) => linesOf((docIds) => docIds.has(docId)).length > 0)) {
+  if (!documents.every(([docId]) => linesOf((docIds) => docIds.has(docId)).length > 0)) {
     return null;
   }
 

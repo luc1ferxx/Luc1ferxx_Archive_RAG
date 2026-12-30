@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   buildComparisonAnalysisSummary,
   buildComparisonAnalysisFromContexts,
+  buildComparisonAnalysisFromEvidence,
 } from "../rag/comparison-analysis-summary.js";
 
 test("comparison analysis summary preserves only the stable semantic contract", () => {
@@ -95,4 +96,22 @@ test("comparison context replay rejects evidence from an unselected document", (
       }),
     /not selected for comparison/u
   );
+});
+
+test("the same excerpts of two documents that are asked about by name do not settle that they agree", () => {
+  const documents = [
+    { docId: "acme", fileName: "Acme_MSA_2024.pdf" },
+    { docId: "globex", fileName: "globex-services.pdf" },
+  ];
+  const perDocumentResults = new Map(
+    documents.map((document) => [
+      document.docId,
+      [{ document: { pageContent: "Payment terms. Every invoice is paid in euros by bank transfer.", metadata: { ...document, pageNumber: 1, chunkIndex: 0 } }, score: 1 }],
+    ])
+  );
+  const isSettled = (query) =>
+    buildComparisonAnalysisFromEvidence({ documents, perDocumentResults, query }).summary.shouldShortCircuitNoMaterialDifference;
+
+  assert.equal(isSettled("Compare the payment terms of the two contracts."), true);
+  assert.equal(isSettled("Compare Acme and Globex on payment terms."), false);
 });

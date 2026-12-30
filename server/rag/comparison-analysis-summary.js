@@ -1,7 +1,7 @@
 import { analyzeComparison } from "./comparison-engine.js";
 import { buildComparisonCoverage } from "./comparison-coverage.js";
 import { alignComparisonEvidence } from "./evidence-aligner.js";
-import { buildEvidenceRequirements } from "./query-decomposer.js";
+import { buildEvidenceRequirements, readComparedTopic } from "./query-decomposer.js";
 
 const buildComparisonPairSummary = (pair = {}) => ({
   leftDocId: pair.leftDocId ?? null,
@@ -45,7 +45,12 @@ export const analyzeAlignedEvidence = ({ alignment, query = "" }) => {
   const analysis = analyzeComparison({ alignment });
   // Agreement on the available excerpts does not establish agreement on
   // every requested item. Recompute from the actual contexts on replay too.
-  const requirements = buildEvidenceRequirements({ query, mode: "compare" });
+  const fileNames = alignment.perDocument.map(({ fileName }) => fileName);
+  const requirements = buildEvidenceRequirements({ fileNames, query, mode: "compare" });
+  // Nor of two documents that are asked about by name: the clause in which they differ can be the one that was not found.
+  if (readComparedTopic(query, fileNames)) {
+    analysis.shouldShortCircuitNoMaterialDifference = false;
+  }
   if (requirements.length > 1) {
     analysis.requirementCoverage = buildComparisonCoverage({
       requirements,

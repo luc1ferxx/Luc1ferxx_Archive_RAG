@@ -66,6 +66,7 @@ import {
 } from "./memory.js";
 import { runDocumentDeletionCascade } from "./document-deletion-cascade.js";
 import { recordRagTrace } from "./observability.js";
+import { dropCiteRequest } from "./query-decomposer.js";
 import { translateQueryForDocuments } from "./query-translation.js";
 import { invalidateSemanticCacheDocuments } from "./semantic-cache.js";
 import { createNoExtractableTextError } from "./document-format-errors.js";
@@ -1629,7 +1630,7 @@ const chat = async (docIds, prompt, options = {}) => {
             documents: selectedDocuments,
             longTermMemory: longMemoryContext.rewriteBlock,
           });
-    resolvedQuery = memoryResolution.resolvedQuery;
+    resolvedQuery = dropCiteRequest(memoryResolution.resolvedQuery);
 
     // The question rewritten into the language of each selected document in
     // another script (rag/query-translation.js), searched next to the planned

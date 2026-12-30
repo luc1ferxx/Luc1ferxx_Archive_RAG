@@ -13,7 +13,7 @@ import {
 } from "../rag/document-rag-execution.js";
 import { resetEmbeddingCache } from "../rag/embedding-cache.js";
 import { configureOpenAIProvider, resetOpenAIProvider } from "../rag/openai.js";
-import { buildEvidenceRequirements } from "../rag/query-decomposer.js";
+import { buildEvidenceRequirements, dropCiteRequest, readComparedTopic } from "../rag/query-decomposer.js";
 import { createRunUsage, runWithRunUsage } from "../rag/run-usage.js";
 import { configureRagDataDirectory, getRagDataDirectory } from "../rag/storage.js";
 import { addDocumentsToIndex, resetVectorStore } from "../rag/vector-store.js";
@@ -409,5 +409,78 @@ test("the app's own Compare drafts are one request, not a list of items to look 
 
   for (const query of drafts) {
     assert.equal(buildEvidenceRequirements({ query, mode: "compare" }).length, 1, query);
+  }
+});
+
+test("the names of the compared are no items, and what is asked about them is searched without them", async () => {
+  const papers = ["2210.03629-react-reasoning-acting.pdf", "2302.04761-toolformer.pdf"];
+  const contracts = ["Acme_MSA_2024.pdf", "globex-services.pdf"];
+  // With what is asked in the names of the files.
+  const agreements = ["Acme-Confidentiality-Agreement.pdf", "Globex-Services-Agreement.pdf"];
+  const titles = ["ReAct Synergizing Reasoning and Acting in Language Models.pdf", "Toolformer Language Models Can Teach Themselves to Use Tools.pdf"];
+  for (const [query, fileNames, topic, items] of [
+    ["Compare ReAct and Toolformer in how they use tools.", papers, "in how they use tools.", []],
+    ["how does react differ from toolformer in the use of tools?", papers, "how does in the use of tools?", []],
+    ["Compare Acme and Globex Payment Terms and Liability Caps.", contracts, "Payment Terms and Liability Caps.", ["Payment Terms", "Liability Caps"]],
+    ["Compare Acme and Globex. Termination and liability matter.", contracts, "Termination and liability matter.", ["Termination", "liability matter"]],
+    ["Compare Acme and Globex on Confidentiality and Termination.", agreements, "on Confidentiality and Termination.", ["on Confidentiality", "Termination"]],
+    ["Compare acme's and globex's fees and notice.", ["contract-acme.pdf", "contract-globex.pdf"], "fees and notice.", ["fees", "notice"]],
+    ["对比甲方案和乙方案的付款、终止条款", ["甲方案.pdf", "乙方案.pdf"], "的付款、终止条款", ["的付款", "终止条款"]],
+    ["Compare ReAct and Toolformer in how they rank queries and documents, citing both papers.", papers, "in how they rank queries and documents, citing both papers.", ["in how they rank queries", "documents, citing both papers"]],
+    ["对比 ReAct 和 Toolformer 这两篇论文如何使用工具", papers, "如何使用工具", []],
+    // One of them in a file name is enough when the other is written like a name.
+    ["How do DPR and ColBERT differ in how they score a match?", ["dense-retrieval.pdf", "colbert.pdf"], "How do differ in how they score a match?", []],
+    ["RAG与Self-RAG在检索控制上有什么不同？", ["rag-nlp.pdf", "self-rag.pdf"], "在检索控制上有什么不同？", []],
+    ["What do the Acme agreement and the Globex agreement say on fees and termination?", contracts, "What do the say on fees and termination?", ["What do the say on fees", "termination"]],
+    // Nothing but names, names that are not in a row, and names that no file name has.
+    ["Compare ReAct and Toolformer.", papers, null, ["Compare ReAct", "Toolformer"]],
+    ["What are the main differences between ReAct and Toolformer?", papers, null, ["What are the main differences between ReAct", "Toolformer"]],
+    ["Compare fees in the Acme contract and notice in the Globex contract.", contracts, null, ["Compare fees in the Acme contract", "notice in the Globex contract"]],
+    ["Compare Acme and Globex on liability.", ["contract-1.pdf", "contract-2.pdf"], null, ["Compare Acme", "Globex on liability"]],
+    ["Compare Acme and Globex on liability.", undefined, null, ["Compare Acme", "Globex on liability"]],
+    ["Summarize the key differences between ReAct and Toolformer in detail.", papers, null, ["Summarize the key differences between ReAct", "Toolformer in detail"]],
+    ["总结ReAct和Toolformer的核心差异", papers, null, []],
+    // Items, also when a file name has them.
+    ["Compare GDPR and CCPA duties in both policies.", ["GDPR-policy.pdf", "retention-policy.pdf"], null, ["Compare GDPR", "CCPA duties in both policies"]],
+    ["对比两份合同的SLA、KPI、违约金", ["云服务-SLA.pdf", "云服务-DPA.pdf"], null, ["对比两份合同的SLA", "KPI", "违约金"]],
+    ["What are the differences in Confidentiality and Termination?", agreements, null, ["What are the differences in Confidentiality", "Termination"]],
+    ["Compare how the papers handle reasoning and tools.", titles, null, ["Compare how the papers handle reasoning", "tools"]],
+    ["Compare the Termination and Liability clauses in both.", contracts, null, ["Compare the Termination", "Liability clauses in both"]],
+    ["Compare Payment and Termination in both.", ["payment-acme.pdf", "payment-globex.pdf"], null, ["Compare Payment", "Termination in both"]],
+  ]) {
+    assert.equal(readComparedTopic(query, fileNames), topic, query);
+    assert.deepEqual(buildEvidenceRequirements({ fileNames, query, mode: "compare" }).flatMap(({ item }) => item ?? []), items, query);
+  }
+
+  await addDocumentsToIndex({
+    documents: [chunk("acme", 0, "Notice period is 10 days."), chunk("globex", 0, "Notice period is 30 days.")],
+  });
+  const query = "Compare Acme and Globex on the notice period.";
+  await compare(["acme", "globex"], query);
+  assert.deepEqual(queries, [query, "on the notice period."]);
+  // A follow-up keeps the queries it was planned with.
+  const next = "Compare Acme and Globex on the payment terms.";
+  await compare(["acme", "globex"], next, "follow_up", [{ id: "follow-up-evidence", query: next, primary: true }]);
+  assert.deepEqual(queries.slice(2), [next]);
+
+  const started = performance.now();
+  for (const text of ["A,", "A and ", "Aa ", "A-", "react ", "react-", "react and the ", "react AA and "]) readComparedTopic(text.repeat(20_000), papers);
+  // Many files that begin alike.
+  const invoices = Array.from({ length: 2000 }, (_, index) => `${index % 2 ? "Acme" : "Globex"} invoice ${index}.pdf`);
+  readComparedTopic("Compare acme and globex, ".repeat(300), invoices);
+  assert.equal(readComparedTopic("Compare Acme and Globex on fees.", invoices), "on fees.");
+  assert.ok(performance.now() - started < 5000);
+});
+
+test("a sentence that only asks to cite is not searched for", () => {
+  for (const [question, searched] of [
+    ["Review the risks of both approaches. Cite both papers.", "Review the risks of both approaches."],
+    ["What is the notice period? Please cite the page.", "What is the notice period?"],
+    ["违约金是多少？请注明出处。", "违约金是多少？"],
+    ["Cite both papers.", null],
+    ["Compare the contracts. Cite the clauses that limit liability.", null],
+    ["Which cases does the memo cite?", null],
+  ]) {
+    assert.equal(dropCiteRequest(question), searched ?? question);
   }
 });
