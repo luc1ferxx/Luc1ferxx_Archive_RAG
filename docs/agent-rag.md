@@ -42,7 +42,7 @@ flowchart LR
 - Agent experience memory 是规划提示，不是事实来源；答案证据仍必须来自 citations。
 - Workspace artifact 是生成结果而非 RAG 来源；不会进入文档 registry、向量索引、citation、claim support 或 evidence。
 - 对外部工具调用先经过 query policy 和 approval policy，避免把敏感实体直接带出工作区。
-- Claim 校验的 LLM 评审只能把"无支持"改成"有支持"；引用错误、证据里没有的数字、对比答案不送评审。评审开着时，词法核对自己能放行的只有和原文整句逐词相同的说法和单独的名称；评审失败时，其余的都算没有依据。
+- Claim 校验的 LLM 评审只能把"无支持"改成"有支持"；引用错误、证据里没有的数字、对比答案的 `Differences` 一节不送评审。评审开着时，词法核对自己能放行的只有和原文整句逐词相同的说法和单独的名称；评审失败时，其余的都算没有依据。
 
 ## QA 路径
 
@@ -124,7 +124,7 @@ Custom skill 阶段只有一个执行器：typed DAG，由 LangGraph 调度。ex
 | Scheduler | `server/rag/langgraph/run-execution-graph.js`（唯一的调度器；原生调度器已在 ADR 0001 阶段 6 删除） | 拓扑调度、并发上限、预算预留、side-effect 串行化，以及解析后的输入和真实/恢复输出的运行时 schema gate；单个 node 的执行在 `agent-execution-graph-node.js`，准入和收尾在 `agent-execution-graph-runner.js`。 |
 | Replanner | `server/rag/agent-replanner.js` | 有界局部重规划，只返回 graph patch。 |
 
-Node 输入只有两个来源：已校验的 request 字段，或它显式 `dependsOn` 的上游 node 的 typed 输出字段（`inputBindings` 的 `source` 只接受 `request` 和 `node`）。这是和 V1 最实质的区别——拼接自由文本不再是主数据接口。当前输出 schema 是 `text`、`citations`、`abstained` 的答案封套，`priorFindings` 仍是上游 `text` 字段；它没有把对比差异或风险变成经过语义验证的独立对象。
+Node 输入只有两个来源：已校验的 request 字段，或它显式 `dependsOn` 的上游 node 的 typed 输出字段（`inputBindings` 的 `source` 只接受 `request` 和 `node`）。这是和 V1 最实质的区别——拼接自由文本不再是主数据接口。当前输出 schema 是 `text`、`citations`、`abstained` 的答案封套，`priorFindings` 仍是上游 `text` 字段；它没有把对比差异或风险变成经过语义验证的独立对象。`question` 只能来自 request：7B 模型曾把上一步的答案绑成下一步的问题，检索就按那段答案去找。
 
 ### Validator
 
@@ -424,7 +424,7 @@ Durable agent task 对外暴露一个轻量 goal plan，让前端 Agent Run Cent
 
 一句话平时在 `and` 和分号处拆开，各部分分别核对。有评审时，开头带条件、时间、地点，转述别人说法，或者冒号后面还有话的句子不拆，整句交给评审（`If the tenant pays late, the deposit is lost and the lease ends`、`It is false that A and B`、“如承租人逾期，押金不退；出租人可以解除合同”）：拆出来的后半句没有了前提，单独看是另一个意思。
 
-前后对比见 [evaluation.md](evaluation.md) 的“词法核对不再放行拼出来的错话”。没有评审的地方仍只看用词，这些错话照旧能通过：`RAG_CLAIM_JUDGE=off`、对比作答、`capabilities/citation.js`，以及不带评审的评测脚本。
+前后对比见 [evaluation.md](evaluation.md) 的“词法核对不再放行拼出来的错话”。没有评审的地方仍只看用词，这些错话照旧能通过：`RAG_CLAIM_JUDGE=off`、按用词就整篇通过的对比作答、`capabilities/citation.js`，以及不带评审的评测脚本。
 
 答案和来源都先切成句子再核对。缩写的句点不算句末（2026-12-27 起，`self-check/text.js` 的 `protectAbbreviations`）。以前 `E. coli is resistant …` 在 `E.` 后面切开，`E.` 没有可核对的内容，收尾时被删，交付的是 `coli is resistant …`；`No E. coli was found` 交付成 `coli was found`，意思反了；`Acme Inc. signed …` 里公司和它做的事分开核对，换成另一家公司也能通过。现在的规则：
 
@@ -474,7 +474,7 @@ Durable agent task 对外暴露一个轻量 goal plan，让前端 Agent Run Cent
 - 引用本身有问题（引用了不存在的来源、来源编号有歧义、归属到别的文档）的 claim 不送评审。
 - claim 里的每个数字都必须在它引用的证据里出现（与词法校验同样的归一化；所引文档的文件名、列表小标题的编号和列表自己的条数不算），否则不送评审：数字错误是评审最容易放过的一类。
 - 评审看不到文件名，所以 claim 里所引文档的名字先换成 `the document`（中文是“该文件”）再问，引用了几份时换成 `Source 2` 这样的编号。写明出自一份它没有引用的文档时（写着 `According to sale.pdf, …`，标的来源却是 `lease.pdf`），不问评审，直接算没有依据；小标题写的文档和下面某一句引用的不是同一份时，交付前去掉答案里所有的文档名小标题，免得剩下的话归到上一份文档名下。以冒号结尾的一行（`The datasets are:`）单独不成说法，也不问评审。
-- 对比答案不送评审，仍由差异/等价专用逻辑判断。
+- 对比答案先由差异/等价专用逻辑判断。没有整篇通过时，`Differences` 一节以外的句子照常送评审（2026-12-29 起，以前整篇不送）；两份文档是不是不同，评审看不出来，仍不归它定。模型写的对比没有通过、又没有可用的模板时，它的句子作为各文档自己的说法逐句送评审，整句通过的按文档列出，每份文档至少留下一句，否则拒答。
 - 调用失败、输出无法解析、缺某条 verdict，一律保留词法结论：和原文整句逐词相同的说法留下，其余都算没有依据。所以评审所在的模型不可用时，拒答会明显变多。
 - 评审看得到引用的整段原文，`RAG_CHUNK_SIZE` 调到 2000 以上时也一样（按当前设置取长度，用更大的设置入库的旧文档会被截断）。
 - 讲"原文没写某某"的说法（"没有给出具体金额"）常被拒，写得对也一样：7B 模型在这类说法上判得不稳。没有为它加规则，因为评审只看这句话引用的那几段，别处写没写它不知道。被拒后照常追加一次检索，仍没有依据就澄清。
