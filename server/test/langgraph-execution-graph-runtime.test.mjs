@@ -142,7 +142,8 @@ const readGolden = (caseName) =>
 //
 // startup-recovery alone gained `leaseEpoch` in its resume claim (2026-12-22):
 // the run service takes its leases from the store, so recovery claims the
-// graph under a lease here as it does in production.
+// graph under a lease here as it does in production. And (2026-12-29) the final
+// check of a Skill's answer records what the claim judge did: nothing here.
 const assertMatchesNativeGolden = (caseName, maskedValue) =>
   assertMatchesGraphGolden(GOLDEN_SUITE, caseName, maskedValue);
 

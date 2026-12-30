@@ -1,3 +1,4 @@
+import { CHINESE_DOCUMENT_IDENTITY_PATTERN, DOCUMENT_IDENTITY_TERMS } from "./patterns.js";
 import { normalizeSemanticText } from "./text.js";
 
 const DOCUMENT_NOUN_PATTERN =
@@ -18,7 +19,7 @@ const CARDINAL_WORDS = new Map([
 ]);
 const REPORTIVE_VERB_PATTERN =
   "(?:states?|stated|says?|said|specif(?:y|ies|ied)|references?|referenced|includes?|included)";
-const GENERIC_REPORTER_PATTERN = new RegExp(
+export const GENERIC_REPORTER_PATTERN = new RegExp(
   `^\\s*(?:[-*]\\s*)?(?:(?:both|each|all(?:\\s+(?:[a-z]+|\\d+))?)\\s+${DOCUMENT_NOUN_PATTERN}|both)\\s+(${REPORTIVE_VERB_PATTERN})\\s+(.+)$`,
   "i"
 );
@@ -111,6 +112,42 @@ export const normalizeDocumentReportiveClaim = ({
     verb: match[1],
     payload: match[2],
   });
+};
+
+export const hasDocumentWord = (name) =>
+  CHINESE_DOCUMENT_IDENTITY_PATTERN.test(name) ||
+  name.toLowerCase().split(/[^\p{L}]+/u).some((word) => DOCUMENT_IDENTITY_TERMS.has(word));
+/** "report-1" and "leave policy" are documents. "rent" of rent.pdf is the topic, and "Smith" of smith.pdf a person. */
+export const namesDocument = (name) => /\d/.test(name) || hasDocumentWord(name);
+
+/** The name of a document as an answer writes it: in quotes, bold, "report\_2024.pdf". "a.pdf" is not in "data.pdf". */
+export const toNamePattern = (name) =>
+  `(?<![\\p{Script=Latin}\\p{N}_.-])(?:the\\s+)?["“《*_\`]{0,3}${escapeRegExp(name).replace(/[\s_‐-―-]+/g, "[\\s_\\\\‐-―-]+")}["”》*_\`]{0,3}(?![\\p{Script=Latin}\\p{N}_-])`;
+
+/**
+ * The text with `written` for the name of a citation's document: for the file name wherever it stands, and for the name
+ * without the extension only in "according to lease-2024" and "lease-2024 states that". Elsewhere it can be the topic:
+ * "covid-19", "the basic policy includes breakfast".
+ */
+export const writeDocumentName = (text, { fileName } = {}, written) => {
+  const name = String(fileName ?? "").trim();
+  const stem = name.replace(/\.\p{L}[\p{L}\p{N}]{1,4}$/u, "");
+
+  if (!stem) {
+    return text;
+  }
+
+  const named = stem === name ? text : text.replace(new RegExp(toNamePattern(name), "giu"), written);
+
+  return namesDocument(stem)
+    ? named.replace(
+        new RegExp(
+          `^([^\\p{L}\\p{N}]*(?:(?:according to|per)\\s+|根据|按照|依据))${toNamePattern(stem)}|^([^\\p{L}\\p{N}]*)${toNamePattern(stem)}(?=\\s+(?:states?|stated|says?|said)\\s+that\\b)`,
+          "iu"
+        ),
+        (_name, before = "", start = "") => `${before}${start}${written}`
+      )
+    : named;
 };
 
 export const getDocumentRelationCardinality = (claimText = "") => {

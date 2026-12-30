@@ -220,8 +220,8 @@ const runAnswerPart = async ({ only = null, rounds }) => {
 const runJudgePart = async ({ rounds }) => {
   process.env.RAG_CLAIM_JUDGE = "llm";
 
-  const { evaluateClaimSupport } = await import("../rag/self-check/evaluate.js");
-  const { judgeClaimSupport, resetClaimJudgeCache } = await import("../rag/self-check/claim-judge.js");
+  const { evaluateClaimSupport, judgeAnswerClaims } = await import("../rag/self-check/evaluate.js");
+  const { resetClaimJudgeCache } = await import("../rag/self-check/claim-judge.js");
   const rows = [];
 
   for (let round = 1; round <= rounds; round += 1) {
@@ -238,8 +238,9 @@ const runJudgePart = async ({ rounds }) => {
           pageNumber: 1,
           rank: 1,
         }];
-        const claimSupport = evaluateClaimSupport({ answerText: `${probe.claim} [Source 1]`, citations });
-        const judged = await judgeClaimSupport({ citations, claimSupport });
+        const answer = { answerText: `${probe.claim} [Source 1]`, citations };
+        const claimSupport = evaluateClaimSupport(answer);
+        const judged = await judgeAnswerClaims(answer);
         const accepts = (support) =>
           support.claims.length > 0 && support.claims.every((claim) => claim.supported);
 

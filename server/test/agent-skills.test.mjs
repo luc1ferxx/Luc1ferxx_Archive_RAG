@@ -44,6 +44,9 @@ import {
 } from "../rag/storage.js";
 import { withAgentExperienceMemoryEnabled } from "./agent-experience-memory-test-helpers.mjs";
 
+// No model runs here, and a claim judge that cannot be reached confirms nothing.
+process.env.RAG_CLAIM_JUDGE = "off";
+
 // The custom-Skill stage plans only over documents it can verify in the
 // caller's scope, with the lookup /chat itself runs before the agent starts
 // (ragService.getDocument). A stub without it leaves the Skill catalog empty,

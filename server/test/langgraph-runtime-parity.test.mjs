@@ -164,7 +164,8 @@ const GOLDEN_SUITE = "langgraph-runtime-parity";
 // native pass produced them (UPDATE_GRAPH_GOLDENS=1 rewrites it from this
 // pass; see the helper's rules). The startup resume's claim alone gained
 // `leaseEpoch` (2026-12-22): the run service takes its leases from the store,
-// so the evaluation's recovery claims under one, as production does.
+// so the evaluation's recovery claims under one, as production does. And the
+// final check of a Skill's answer records what the claim judge did (2026-12-29).
 const assertPassMatchesGolden = (caseName, pass) => {
   assert.ok(pass.runs.length > 0, "the cases created no run to compare");
   assertMatchesGraphGolden(GOLDEN_SUITE, caseName, {

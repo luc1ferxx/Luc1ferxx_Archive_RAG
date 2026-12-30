@@ -515,6 +515,59 @@ test("a list that is not laid out plainly is not read", () => {
   }
 });
 
+test("for the judge a list inside a list is read with all lines above it", async () => {
+  const readForJudge = (answerText) => {
+    const claims = readListsOut({ answerText, citations: PAPER, isJudged: true, shareLabels: true })?.claims;
+
+    for (const { sourceRanks } of claims ?? []) assert.deepEqual(sourceRanks, [1], answerText);
+    return claims?.map(({ text }) => text) ?? null;
+  };
+
+  for (const [answer, ...claims] of [
+    [
+      "The paper uses:\n- Baselines:\n  - SVM [Source 1]\n  - Naive Bayes [Source 1]\n- A new model [Source 1]",
+      "The paper uses: Baselines: SVM",
+      "The paper uses: Baselines: Naive Bayes",
+      "The paper uses: A new model",
+      "The paper uses:\n- Baselines:\n  - SVM\n  - Naive Bayes\n- A new model",
+    ],
+    ["1. The baselines used are:\n   - SVM [Source 1]\n   - Naive Bayes [Source 1]\n2. The office has two floors. [Source 1]", "- The baselines used are: SVM", "- The baselines used are: Naive Bayes", "- The office has two floors"],
+    // A line with a source is a statement too, and gives it to those below it.
+    ["- We propose BERT [Source 1]\n  - a new model\n- The office has two floors. [Source 1]", "- We propose BERT", "- We propose BERT: a new model", "- The office has two floors"],
+    ["- Models:\n  - Baselines:\n    - SVM [Source 1]\n    - Naive Bayes [Source 1]", "- Models: Baselines: SVM", "- Models: Baselines: Naive Bayes"],
+    // An item over two lines, with its number where the source has that too.
+    ["- SVM and\n  Naive Bayes [Source 1]\n- BERT [Source 1]", "- SVM and Naive Bayes", "- BERT"],
+    // Text right below a list, which is no item of it.
+    ["The baselines used are:\n- SVM [Source 1]\nThe office opened in 2019. [Source 1]", "The baselines used are: SVM", "The office opened in 2019", "The baselines used are:\n- SVM\nThe office opened in 2019."],
+  ]) {
+    assert.deepEqual(readForJudge(answer), claims, answer);
+  }
+  for (const answer of [
+    "The baselines used are:\n- SVM [Source 1]\nBERT [Source 1]",
+    "- The baselines used are:\n- SVM [Source 1]\n- BERT [Source 1]",
+    "The baselines used are:\n- SVM\n  1. BERT [Source 1]\n- Naive Bayes [Source 1]",
+    "1. The baselines used are:\n   - SVM [Source 1]\n3. The office has two floors. [Source 1]",
+    "The baselines used are:\n1.\n   - SVM [Source 1]\n2. BERT [Source 1]",
+  ]) {
+    assert.equal(readForJudge(answer), null, answer);
+  }
+
+  const classes = [cite(1, "classes.pdf", "(1) Class One is taught by Wang and never by Li. (2) Class Two is taught by Li.")];
+  const { claims } = readListsOut({ answerText: "(1) Class One is taught by Wang\n    and never by Li. [Source 1]\n(2) Class Two is taught by Li. [Source 1]", citations: classes, isJudged: true });
+
+  assert.equal(claims[0].text, "- (1) Class One is taught by Wang and never by Li");
+
+  // Without a judge a statement keeps no heading, which the trace would show.
+  assert.equal(readListsOut({ answerText: "## Key Terms\n- SVM [Source 1]\n- BERT [Source 1]", citations: PAPER }).claims[0].sectionLabel, "");
+
+  // What the judge refuses is wrong below both lines.
+  const nested = "The paper uses:\n- Baselines:\n  - SVM [Source 1]\n  - BERT [Source 1]";
+  const { final } = await judgeWith((claim) => !claim.includes("BERT"), nested, PAPER);
+
+  assert.equal(final.text, "The paper uses: Baselines: SVM. [Source 1]");
+  assert.equal((await judgeWith(() => true, nested, PAPER)).final.text, nested);
+});
+
 test("a source given once for a list is the source of its items", async () => {
   const given = [
     "The baselines used are:\n1. SVM\n2. Naive Bayes [Source 1]",
@@ -701,7 +754,7 @@ test("the name of a document stands only above what this document says", async (
   assert.equal(final.text, "SVM is a baseline. [Source 1]");
 });
 
-test("a list that ends one finding of a research brief does not run into the next", () => {
+test("a list that ends one finding of a research brief does not run into the next", async () => {
   const verify = (second) =>
     runFinalAnswerVerification({
       agentMode: "research_brief",
@@ -715,8 +768,8 @@ test("a list that ends one finding of a research brief does not run into the nex
       },
     });
 
-  assert.equal(verify("The office has two floors. [Source 1]").check.passed, true);
-  assert.equal(verify("The office has three floors. [Source 1]").check.passed, false);
+  assert.equal((await verify("The office has two floors. [Source 1]")).check.passed, true);
+  assert.equal((await verify("The office has three floors. [Source 1]")).check.passed, false);
 });
 
 test("drafts of a streamed answer go by what is written", async () => {
@@ -741,7 +794,7 @@ test("drafts of a streamed answer go by what is written", async () => {
   assert.deepEqual(events.filter(({ type }) => type === "answer_draft").map(({ draft }) => draft.text), sentences);
 });
 
-test("the claim judge is asked about the reading first, and about the answer as written when that fails", async () => {
+test("the claim judge is asked once, about the reading, and what it refuses is not kept", async () => {
   const list = (days) =>
     `The main terms are:\n1. **Notice**: Both sides can end the deal with ${days} days of notice. [Source 1]\n**2. Payment**: Invoices fall due after 45 days. [Source 1]`;
   const statements = [
@@ -753,18 +806,36 @@ test("the claim judge is asked about the reading first, and about the answer as 
 
   assert.deepEqual([passed, asked, "listText" in claimSupport], [true, [[...statements, whole]], false]);
 
-  // One refused: the answer as it is written is judged as before.
-  const asWritten = statements.map((statement) => statement.replace("The main terms are: ", "").replace("**P", "P"));
-  const refused = await judgeWith((claim) => !claim.includes("Notice"), list(12), POLICY);
+  // Not the whole answer when a part of it falls, whatever the judge says of the whole, and no item without its line.
+  for (const [isSupported, kept] of [
+    [(claim) => !claim.includes("Notice"), [statements[1]]],
+    [(claim) => isWhole(claim) || !claim.includes("Notice"), [statements[1]]],
+    [(claim) => !isWhole(claim), []],
+    [() => false, []],
+  ]) {
+    const refused = await judgeWith(isSupported, list(12), POLICY);
 
-  assert.deepEqual([refused.passed, refused.asked], [false, [[...statements, whole], asWritten]]);
+    assert.deepEqual([refused.passed, refused.asked], [false, [[...statements, whole]]]);
+    assert.equal(refused.final.abstained, kept.length === 0);
+    if (kept.length > 0) {
+      assert.equal(refused.final.text, kept.map((statement) => `${statement}. [Source 1]`).join("\n"));
+    }
+  }
 
-  // A number that is not in the evidence, above a list or in it: no verdict could save the list.
-  for (const answer of [list(21), list(12).replace("main", "two main")]) {
+  // All of its words stand in the source, and nobody but the judge can say that it is wrong.
+  const mentioned = "The baselines used are: [Source 1]\n- SVM [Source 1]\n- BERT [Source 1]";
+  const belongs = await judgeWith((claim) => !claim.includes("BERT"), mentioned, PAPER);
+
+  assert.deepEqual([belongs.passed, belongs.final.text], [false, "The baselines used are: SVM. [Source 1]"]);
+
+  // A number that is not in the evidence, above a list or in it: no verdict could save the list. The list itself counts its items.
+  for (const [answer, claims] of [
+    [list(21), [[statements[1]]]],
+    [list(12).replace("main", "three main"), []],
+  ]) {
     const { asked: calls, passed: held } = await judgeWith(() => true, answer, POLICY);
 
-    assert.equal(held, false);
-    assert.ok(!calls.flat().some((claim) => claim.startsWith("The")), answer);
+    assert.deepEqual([held, calls], [false, claims], answer);
   }
 
   // A bare verdict is not for the judge, and keeps no list from it.
@@ -772,29 +843,18 @@ test("the claim judge is asked about the reading first, and about the answer as 
 
   assert.deepEqual([withVerdict.passed, withVerdict.asked], [true, [[...statements, whole]]]);
 
-  // Nothing to judge, and no second text to ask about without a list.
+  // Nothing to judge, and no list.
   for (const [answer, claims] of [
     ["1. The supplier is liable for delays and defects. [Source 1]\n2. The supplier is not liable for loss of profit. [Source 1]", []],
-    ["According to the policy, invoices fall due after 45 days. [Source 1]", [["According to the policy, invoices fall due after 45 days"]]],
+    ["According to the policy, invoices fall due after 45 days. [Source 1]", [["According to the document, invoices fall due after 45 days"]]],
   ]) {
     assert.deepEqual((await judgeWith(() => true, answer, POLICY)).asked, claims);
   }
 
-  // The trace names the call that was made, also when only the reading had claims to judge, and counts no upgrade of it.
-  const once = await judgeWith(
-    (claim) => claim.includes("Invoices"),
-    "The main terms are:\n1. Both sides can end the deal.\n2. Invoices fall due.\n\n[Source 1]",
-    POLICY
-  );
-  const { judgedClaimCount, status, upgradedClaimCount } = once.claimSupport.judge;
-
-  assert.deepEqual([once.asked.length, status, judgedClaimCount, upgradedClaimCount], [1, "judged", 3, 0]);
-  assert.equal(once.claimSupport.supportedClaimCount, 0);
-
-  // No call was made: the record is that of the answer as it is written.
+  // No call was made, and the record says so.
   for (const [answer, numberGuardRejectedCount] of [
-    ["1. policy.pdf [Source 1]\n2. policy.pdf [Source 1]", 2],
-    ["The three main points are:\n- The supplier is liable for delays and defects. [Source 1]\n- The supplier is not liable for loss of profit. [Source 1]", 0],
+    ["1. policy.pdf [Source 1]\n2. policy.pdf [Source 1]", 0],
+    ["The three main points are:\n- The supplier is liable for delays and defects. [Source 1]\n- The supplier is not liable for loss of profit. [Source 1]", 3],
   ]) {
     const { asked: calls, claimSupport: record } = await judgeWith(() => true, answer, POLICY);
 
@@ -802,7 +862,7 @@ test("the claim judge is asked about the reading first, and about the answer as 
     assert.equal(record.judge.numberGuardRejectedCount, numberGuardRejectedCount, answer);
   }
 
-  // A judge that is down is not asked about both texts.
+  // A judge that is down is not asked again.
   const down = async (text) => {
     let calls = 0;
     const result = await judgeWith(() => {

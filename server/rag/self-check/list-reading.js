@@ -1,5 +1,5 @@
 import { createStructuralClaimLabelTest, isLabelOfSources, isStructuralSectionHeading } from "./attribution.js";
-import { isUncheckableClaimText, splitAnswerClaims, splitIntoSentences } from "./claims.js";
+import { SAYS_SOMETHING_PATTERN, isUncheckableClaimText, splitAnswerStructure, splitIntoSentences } from "./claims.js";
 import { CHECKABLE_CITATION_FIELDS } from "./patterns.js";
 import {
   extractSourceRanks,
@@ -21,11 +21,12 @@ import {
 // The last claim is the whole answer. The ones before it look at one item each,
 // and cannot see what the items say of each other ("Both are old").
 //
-// evaluate.js asks for the reading only when the check of the answer as written
-// fails. A reading leaves out the numbers of the items and nothing else, however
-// little a word seems to say: "two", "main" and "according to the contract" can
-// all be what is wrong. A list that is not laid out plainly has none (null): a
-// list inside a list, text right below an item, numbers that do not count on.
+// evaluate.js always checks the reading where the claim judge can be asked, and
+// otherwise only when the check of the answer as written fails. A reading leaves
+// out the numbers of the items and nothing else, however little a word seems to
+// say: "two", "main" and "according to the contract" can all be what is wrong. A
+// list that is not laid out plainly has none (null): numbers that do not count on
+// and, where no judge reads it, a list inside a list or text right below an item.
 
 // "1." "2)" "3、" "(4)" "五、" "（六）" "⑦" "h)", each counted in its own style.
 const COUNTERS = "一二三四五六七八九十①②③④⑤⑥⑦⑧⑨⑩abcdefghij";
@@ -172,7 +173,7 @@ const breakInlineList = (line) => {
 };
 
 /** The lines of an answer, each with the list below it, or null for a list that is not laid out plainly. */
-const readBlocks = (lines) => {
+const readBlocks = (lines, isJudged) => {
   const blocks = [];
   let afterBlank = false;
 
@@ -188,15 +189,17 @@ const readBlocks = (lines) => {
     if (last && isOnlyLabels(line)) {
       blocks.at(-1).ranks.push(...extractSourceRanks(line));
     } else if (item) {
-      const goesOn = last
+      const items = blocks.at(-1)?.items ?? [];
+      const parent = isJudged ? items.findLast(({ indent }) => indent < item.indent - 1) : undefined;
+      const before = items.findLast((other) => other.parent === parent);
+      const goesOn = before
         ? blocks.at(-1).ranks.length === 0 &&
-          item.style === last.style &&
-          Math.abs(item.indent - last.indent) < 2 &&
-          (!item.position || item.position === last.position + 1)
+          item.style === before.style &&
+          Math.abs(item.indent - before.indent) < 2 &&
+          (!item.position || item.position === before.position + 1)
         : !(item.position > 1);
 
-      // Or an item that opens a list of its own.
-      if (!goesOn || endsWithColon(item.text)) {
+      if (!goesOn) {
         return null;
       }
 
@@ -204,8 +207,18 @@ const readBlocks = (lines) => {
         blocks.push({ items: [], ranks: [], text: "" });
       }
 
-      blocks.at(-1).items.push(item);
-    } else if (last && (getIndent(line) > 1 || !(afterBlank || endsWithColon(line)))) {
+      blocks.at(-1).items.push({ ...item, line, parent });
+    } else if (last && isJudged && getIndent(line) > 1) {
+      // The item above goes on.
+      const whole = `${last.line.trimEnd()} ${line.trim()}`;
+      const longer = readItem(whole);
+
+      if (!longer) {
+        return null;
+      }
+
+      Object.assign(last, longer, { line: whole });
+    } else if (last && !isJudged && (getIndent(line) > 1 || !(afterBlank || endsWithColon(line)))) {
       return null;
     } else {
       blocks.push({ items: [], ranks: [], text: line.trim() });
@@ -214,9 +227,27 @@ const readBlocks = (lines) => {
     afterBlank = false;
   }
 
-  // One number alone counts nothing.
-  return blocks.some(({ items }) => items.length === 1 && items[0].position) ? null : blocks;
+  const isIncomplete = (item, _, items) =>
+    // One number alone counts nothing, and a colon opens something.
+    (item.position && !items.some((other) => other !== item && other.parent === item.parent)) ||
+    (endsWithColon(item.text) && !hasOwnList(item, items));
+
+  return blocks.some(({ items }) => items.some(isIncomplete)) ? null : blocks;
 };
+
+const hasOwnList = (item, items) => items.some(({ parent }) => parent === item);
+// "There are two duties:" can count the points or all that stands below them.
+const countItems = (items) => [
+  items.filter(({ parent }) => !parent).length,
+  items.filter((item) => !hasOwnList(item, items)).length,
+];
+// What a line says of the list below it.
+const toOpener = (line) => toPlainLines(line).replace(/^#+\s*|\*\*|__|`/g, "").replace(/[\s.。:：]+$/, "");
+/** "Hardware: screens" for "  - screens" below "- Hardware:". */
+const readNested = ({ parent, text }, shareLabels) =>
+  parent
+    ? `${toOpener(readNested(parent))}: ${text}${shareLabels && !hasLabel(text) ? toLabels(extractSourceRanks(parent.text)) : ""}`
+    : text;
 
 // "（1）班由王老师代课": numbers that the source uses too, or writes before the
 // same word ("一班"), are part of what the items say, and stay.
@@ -269,11 +300,11 @@ const MOST_SOURCE_CHECKS = 60;
  * on its last item, on a line below it or in the next paragraph, is the source
  * of every item.
  */
-export const readListsOut = ({ answerText = "", citations = [], shareLabels = false } = {}) => {
+export const readListsOut = ({ answerText = "", citations = [], isJudged = false, shareLabels = false } = {}) => {
   const lines = String(answerText ?? "").split("\n").map(cutVerdicts);
   const text = lines.map(({ rest }) => rest).join("\n").trim();
   const read = normalizeGroupedSourceLabels(text).replace(/(?<=\S)[^\S\n]+/g, " ");
-  const blocks = readBlocks(read.split("\n").flatMap(breakInlineList));
+  const blocks = read.length > LONGEST_READING ? null : readBlocks(read.split("\n").flatMap(breakInlineList), isJudged);
   const items = blocks?.flatMap((block) => block.items) ?? [];
 
   if (
@@ -286,10 +317,21 @@ export const readListsOut = ({ answerText = "", citations = [], shareLabels = fa
   }
   keepNumbersOfSource(items, citations);
 
-  const isHeading = createStructuralClaimLabelTest(citations);
-  const readLine = (line) => splitAnswerClaims(line, citations, { inheritSourceLabels: shareLabels });
-  const join = (value, sourceRanks) => ({
+  const isLabel = createStructuralClaimLabelTest(citations);
+  const readLines = (text, section) => splitAnswerStructure(text, citations, { inheritSourceLabels: shareLabels, isJudged, section });
+  let section;
+  // The headings of each block, and the section that it stands in.
+  const headings = blocks.map((block) => {
+    const { nodes, section: own } = readLines(block.text, section);
+
+    section = own;
+    return { nodes: nodes.filter(({ type }) => type !== "claim"), section };
+  });
+  const join = (value, sourceRanks, itemCounts, opener) => ({
     isJoined: true,
+    // "There are two conditions:": the list itself is what counts them (claim-judge.js).
+    itemCounts,
+    opener,
     section: "",
     sectionId: null,
     sectionLabel: "",
@@ -299,8 +341,14 @@ export const readListsOut = ({ answerText = "", citations = [], shareLabels = fa
   let size = read.length;
 
   /** The claims of a block, or null for one that is not laid out plainly. */
-  const readBlock = ({ items, ranks, text: above }, index) => {
-    const isOpener = !isHeading(above) && hasWords(above);
+  const readBlock = ({ items: lines, ranks, text: above }, index) => {
+    const { section } = headings[index];
+    const items = lines
+      // "- Hardware:" says nothing without the items below it.
+      .filter((item) => hasLabel(item.text) || !hasOwnList(item, lines))
+      .map((item) => ({ ...item, text: readNested(item, shareLabels) }));
+    const readLine = (line) => readLines(line, isJudged ? section : undefined).claims;
+    const isOpener = !isLabel(above) && hasWords(above);
 
     if (
       (isOpener && splitIntoSentences(above).some(isVerdict)) ||
@@ -315,9 +363,8 @@ export const readListsOut = ({ answerText = "", citations = [], shareLabels = fa
       return readLine(above);
     }
 
-    const opener = isOpener
-      ? toPlainLines(above).replace(/^#+\s*|\*\*|__|`/g, "").replace(/[\s.。:：]+$/, "")
-      : "";
+    const heading = isJudged && SAYS_SOMETHING_PATTERN.test(section.label) ? `${section.label}: ` : "";
+    const opener = isOpener ? heading + toOpener(above) : "";
     const next = blocks[index + 1];
     // "(1) screens, (2) hinges and (3) batteries are not covered" is one sentence. So is
     // "1. ...; or 2. ..." with no line above, as no other claim would hold the "or".
@@ -337,13 +384,13 @@ export const readListsOut = ({ answerText = "", citations = [], shareLabels = fa
       texts.some(hasLabel) || next?.items.length !== 0 ? [] : extractSourceRanks(next.text),
     ].find(({ length }) => length > 0);
 
-    size += parts.flat().length * opener.length;
+    size += parts.flat().length * opener.length + texts.join("").length - lines.map((item) => item.text).join("").length;
 
     if (
       size > LONGEST_READING ||
       (aboveRanks.length > 0 && !shareLabels) ||
       // "No" or "the same" as an item, or in one, says something that the check has no words for.
-      items.some((item) => !hasWords(item.text)) ||
+      lines.some((item) => !hasWords(item.text)) ||
       [...items.map((item) => item.text), ...parts.flat()].some(isVerdict) ||
       // "（1）班、（2）班": only the numbers tell these apart.
       new Set(items.map((item) => stripSourceLabels(item.text).replace(/[.。]$/, ""))).size < items.length ||
@@ -366,7 +413,8 @@ export const readListsOut = ({ answerText = "", citations = [], shareLabels = fa
     // The source above must not vouch for an item that names another one.
     const alone = texts
       .filter((value) => hasLabel(value) && aboveRanks.some((rank) => !extractSourceRanks(value).includes(rank)))
-      .flatMap((value) => readLine(`- ${value}`));
+      .flatMap((value) => readLine(`- ${value}`))
+      .map((claim) => ({ ...claim, isAlone: true }));
 
     return earlier.concat(alone, texts.flatMap((value, place) => {
       const own = parts[place].map(extractSourceRanks);
@@ -383,7 +431,9 @@ export const readListsOut = ({ answerText = "", citations = [], shareLabels = fa
         hasWords(statement)
           ? join(
               `${opener}: ${restoreProtectedPeriods(stripSourceLabels(statement)).replace(/[.!?。！？]+$/, "").trim()}`,
-              uniqueValues([...aboveRanks, ...ranks[index]])
+              uniqueValues([...aboveRanks, ...ranks[index]]),
+              countItems(lines),
+              opener
             )
           : []
       );
@@ -400,7 +450,7 @@ export const readListsOut = ({ answerText = "", citations = [], shareLabels = fa
     claims.some((claim) => !claim.isJoined && isVerdict(claim.text)) ||
     // The name of a document above what another one says.
     blocks.some((block, index) => {
-      heading = isHeading(block.text) ? block.text : heading;
+      heading = isLabel(block.text) ? block.text : heading;
       return (
         heading &&
         claimsByBlock[index]
@@ -414,12 +464,21 @@ export const readListsOut = ({ answerText = "", citations = [], shareLabels = fa
   if (claims.some(({ isJoined }) => isJoined) && claims.length + blocks.length > 2) {
     const written = blocks.flatMap((block) => [
       // No source says the name of its document.
-      isHeading(block.text) && !isStructuralSectionHeading(block.text) ? "" : block.text,
+      isLabel(block.text) && !isStructuralSectionHeading(block.text) ? "" : block.text,
       ...block.items.map((item) => `${" ".repeat(item.indent)}- ${item.text}${item.joint}`),
     ]);
 
-    claims.push(join(toPlainLines(written.filter(Boolean).join("\n")), extractSourceRanks(read)));
+    claims.push(join(toPlainLines(written.filter(Boolean).join("\n")), extractSourceRanks(read), blocks.flatMap((block) => countItems(block.items))));
   }
 
-  return { claims: [...lines.flatMap(({ verdicts }) => verdicts.flatMap(readLine)), ...claims], text };
+  const verdicts = lines.flatMap((line) => line.verdicts.flatMap((verdict) => readLines(verdict).claims));
+  const nodes = blocks.flatMap((_, index) => [
+    ...headings[index].nodes,
+    // An item that is checked alone as well stands there once, with the line above it.
+    ...claimsByBlock[index]
+      .filter(({ isAlone }) => !isAlone)
+      .map((claim) => ({ type: "claim", claimIndex: verdicts.length + claims.indexOf(claim) })),
+  ]);
+
+  return { claims: [...verdicts, ...claims], nodes, text };
 };

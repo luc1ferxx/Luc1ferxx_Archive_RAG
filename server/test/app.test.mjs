@@ -1799,7 +1799,7 @@ test("chat endpoint returns unified agent answer and trace while preserving lega
         return {
           text:
             chatCalls.length === 1
-              ? "The archive says annual leave is 15 days. [Source 1]"
+              ? "- Annual leave is 15 days. [Source 1]"
               : "Annual leave is 15 days. [Source 1]",
           citations: [
             {
@@ -1854,7 +1854,7 @@ test("chat endpoint returns unified agent answer and trace while preserving lega
     assert.equal(body.agentMode, "document");
     assert.ok(body.agentRunId);
     assert.equal(body.agentAnswer, body.ragAnswer);
-    assert.equal(body.ragAnswer, "The archive says annual leave is 15 days. [Source 1]");
+    assert.equal(body.ragAnswer, "- Annual leave is 15 days. [Source 1]");
     assert.equal(body.mcpAnswer, "Web search not used: document evidence was sufficient.");
     assert.ok(Array.isArray(body.agentTrace));
     assert.deepEqual(
@@ -1894,7 +1894,7 @@ test("chat endpoint returns unified agent answer and trace while preserving lega
     assert.equal(documentStep.output.citationCount, 1);
     assert.equal(
       documentStep.output.text,
-      "The archive says annual leave is 15 days. [Source 1]"
+      "- Annual leave is 15 days. [Source 1]"
     );
     const selfCheckStep = agentRun.steps.find((step) => step.type === "self_check");
     const synthesisStep = agentRun.steps.find((step) => step.type === "synthesis");
@@ -2534,7 +2534,7 @@ test("chat endpoint agent runs follow-up document RAG when self-check finds miss
         }
 
         return {
-          text: "The cited policy says annual leave is 15 days. [Source 1]",
+          text: "Annual leave is 15 days. [Source 1]",
           citations: [
             {
               rank: 1,
@@ -2585,7 +2585,7 @@ test("chat endpoint agent runs follow-up document RAG when self-check finds miss
     assert.equal(askedQuestions.length, 2);
     assert.equal(askedQuestions[1], "How many annual leave days are provided?");
     assert.equal(body.agentMode, "document");
-    assert.equal(body.ragAnswer, "The cited policy says annual leave is 15 days. [Source 1]");
+    assert.equal(body.ragAnswer, "Annual leave is 15 days. [Source 1]");
     assert.equal(body.ragSources.length, 1);
     assert.deepEqual(
       body.agentTrace.map((step) => step.type),

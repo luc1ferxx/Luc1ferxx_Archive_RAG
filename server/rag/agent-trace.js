@@ -58,6 +58,11 @@ export const buildFinalizerSummary = (finalizer) => {
     } and returned an evidence-limited answer.`;
   }
 
+  // Every statement holds, but not the answer as it was laid out.
+  if (finalizer.removedClaims.length === 0) {
+    return "Finalizer put the final answer together again from its supported claims.";
+  }
+
   return `Finalizer removed ${finalizer.removedClaims.length} unsupported claim${
     finalizer.removedClaims.length === 1 ? "" : "s"
   } from the final answer.`;

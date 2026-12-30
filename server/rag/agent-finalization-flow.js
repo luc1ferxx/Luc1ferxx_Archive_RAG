@@ -3,8 +3,7 @@ import {
   shouldRunFinalAnswerVerification,
 } from "./agent-answer-verification.js";
 import { finalizeAgentAnswer } from "./agent-finalizer.js";
-import { evaluateClaimSupport, judgeAnswerClaims } from "./agent-self-check.js";
-import { getClaimJudgeMode } from "./config.js";
+import { judgeAnswerClaims } from "./agent-self-check.js";
 import {
   createSelfCheckEvidenceContext,
   getBoundSelfCheckEvidenceContext,
@@ -342,7 +341,7 @@ export const finalizeAgentRun = async ({
     primaryCustomResult,
     researchBrief: effectiveResearchBrief,
   })
-    ? runFinalAnswerVerification({
+    ? await runFinalAnswerVerification({
         addTraceStep,
         // A mixed graph answer contains both research findings and atomic
         // Skill output. The research-only verifier checks findings alone and
@@ -374,28 +373,14 @@ export const finalizeAgentRun = async ({
     const evidenceContext =
       getBoundSelfCheckEvidenceContext(ragResult) ??
       createSelfCheckEvidenceContext();
-    // With RAG_CLAIM_JUDGE=llm, claims the lexical check rejects get a second
-    // opinion before the finalizer removes them; verdicts the document loop
-    // already obtained for the same claim and evidence come from the cache.
-    // Without the judge, this is the check finalizeAgentAnswer would run on
-    // the same trimmed text and evidence.
-    const finalizerClaimSupport = getClaimJudgeMode() === "llm"
-      ? await judgeAnswerClaims({
-          answerText: baseAgentAnswer,
-          citations: graphVerificationSources,
-          comparisonAnalysisSummary,
-          evidenceContext,
-        })
-      : evaluateClaimSupport({
-          answerText: String(baseAgentAnswer ?? "").trim(),
-          // finalizeAgentAnswer's evidenceCitations default to its citations.
-          citations:
-            graphVerificationSources !== undefined
-              ? graphVerificationSources
-              : ragSources,
-          comparisonAnalysisSummary,
-          evidenceContext,
-        });
+    // Verdicts the document loop already obtained for the same claim and
+    // evidence come from the judge's cache.
+    const finalizerClaimSupport = await judgeAnswerClaims({
+      answerText: baseAgentAnswer.trim(),
+      citations: graphVerificationSources,
+      comparisonAnalysisSummary,
+      evidenceContext,
+    });
 
     releaseSelfCheckEvidenceContext(ragResult);
 

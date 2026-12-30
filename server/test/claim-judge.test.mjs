@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runAgentRag } from "../rag/agent.js";
+import { getClaimJudgeMode } from "../rag/config.js";
 import { configureOpenAIProvider, resetOpenAIProvider } from "../rag/openai.js";
 import { runWithDatabaseTenant } from "../rag/postgres-tenant.js";
 import {
@@ -113,6 +114,61 @@ test("a number the evidence does not contain is never sent to the judge", async 
   // The guard reads numbers as the lexical check does.
   assert.equal(claimNumbersAppearInEvidence("twelve months", CITATION.evidenceText), true);
   assert.equal(claimNumbersAppearInEvidence("12.5 months", CITATION.evidenceText), false);
+
+  // "One year" is the twelve months of the source.
+  const converted = await judgeClaimSupport({
+    citations: [CITATION],
+    claimSupport: lexical(["Vendor A's liability is capped at the fees from the previous one year."]),
+    complete: judgeSaying(true, calls),
+  });
+
+  assert.equal(calls.length, 1);
+  assert.equal(converted.claims[0].supported, true);
+
+  // The number in the name of the document is none of the claim. A year is, also one that is a file name.
+  for (const [fileName, claim, asked] of [
+    ["contract-2024.pdf", `According to contract-2024.pdf, ${PARAPHRASE}`, 1],
+    ["contract-2024.pdf", `According to Contract-2024, ${PARAPHRASE}`, 1],
+    ["contract-2024.pdf", PARAPHRASE.replace("Vendor A's", "Vendor A's 2024"), 0],
+    ["2024.pdf", `According to 2024.pdf, ${PARAPHRASE}`, 1],
+    ["2024.pdf", PARAPHRASE.replace("Vendor A's", "Vendor A's 2024"), 0],
+  ]) {
+    calls.length = 0;
+    resetClaimJudgeCache();
+    const citations = [{ ...CITATION, fileName }];
+
+    await judgeClaimSupport({ citations, claimSupport: lexical([claim], citations), complete: judgeSaying(true, calls) });
+    assert.equal(calls.length, asked, claim);
+  }
+});
+
+test("without the reply format no verdict can be read, so the judge is off", (t) => {
+  withJudge(t);
+  assert.equal(getClaimJudgeMode(), "llm");
+
+  process.env.RAG_STRUCTURED_OUTPUT_ENABLED = "false";
+  t.after(() => delete process.env.RAG_STRUCTURED_OUTPUT_ENABLED);
+  assert.equal(getClaimJudgeMode(), "off");
+});
+
+test("the judge reads a passage to its end, also a long one", async (t) => {
+  withJudge(t);
+  t.after(() => delete process.env.RAG_CHUNK_SIZE);
+
+  // 130 sentences make 2,990 characters. A passage is longer than the chunk size only where that was larger at ingest.
+  for (const [chunkSize, sentences, isWhole] of [["4000", 130, true], ["200", 50, true], ["200", 130, false]]) {
+    const calls = [];
+
+    process.env.RAG_CHUNK_SIZE = chunkSize;
+    resetClaimJudgeCache();
+    await judgeClaimSupport({
+      citations: [{ ...CITATION, evidenceText: `${"The parties met again. ".repeat(sentences)}${CITATION.evidenceText}` }],
+      claimSupport: lexical([PARAPHRASE]),
+      complete: judgeSaying(true, calls),
+    });
+
+    assert.equal(calls[0]?.prompt.includes(CITATION.evidenceText) ?? false, isWhole, `${chunkSize}, ${sentences}`);
+  }
 });
 
 test("a claim with an unsound citation stays rejected whatever the judge would say", async (t) => {
@@ -404,22 +460,6 @@ test("the judge output is constrained to the claims it was asked about", () => {
   assert.equal(verdict.minItems, 2);
   // The verdict alone: a reason next to it could say the opposite, and did.
   assert.deepEqual(Object.keys(verdict.items.properties), ["claim", "supported"]);
-});
-
-test("comparison answers keep their own checks", async (t) => {
-  withJudge(t);
-  const calls = [];
-  const claimSupport = lexical([PARAPHRASE]);
-
-  const judged = await judgeClaimSupport({
-    citations: [CITATION],
-    claimSupport,
-    comparisonAnalysisSummary: { documents: [] },
-    complete: judgeSaying(true, calls),
-  });
-
-  assert.equal(judged, claimSupport);
-  assert.equal(calls.length, 0);
 });
 
 test("with the judge on, a correct paraphrase is answered instead of sent back for clarification", async (t) => {

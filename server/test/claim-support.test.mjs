@@ -3177,7 +3177,7 @@ test("agent rag runs follow-up retrieval when claim support check finds unsuppor
 
       if (askedQuestions.length === 1) {
         return {
-          text: "Remote work requires manager approval. [Source 1] The satellite stipend is 500 dollars. [Source 1]",
+          text: "Remote work requires manager approval before the first remote day. [Source 1] The satellite stipend is 500 dollars. [Source 1]",
           citations: [
             {
               docId: "doc-1",

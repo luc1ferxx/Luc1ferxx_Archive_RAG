@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   getChatModel,
+  getChunkSize,
   getClaimJudgeMode,
   getClaimJudgeTemperature,
   getSharedStatePrefix,
@@ -20,17 +21,22 @@ import {
   parseFirstJsonValue,
   strictObject,
 } from "../structured-output.js";
-import { writeOneWay } from "./notation.js";
+import { hasClaimPredicate } from "./claims.js";
+import { writeClaimLikeSources, writeOneWay } from "./notation.js";
 import { CHECKABLE_CITATION_FIELDS } from "./patterns.js";
+import { escapeRegExp, hasDocumentWord, toNamePattern, writeDocumentName } from "./reportive-claims.js";
 import { normalizeEvidenceText, normalizeNumericSyntax } from "./text.js";
 
-// A second opinion for claims the lexical claim check rejects.
+// The verdict on claims that the lexical claim check does not confirm.
 //
 // The lexical check fails a claim for any word the evidence does not contain,
 // so a correct paraphrase ("liability is capped at twelve months of fees")
-// fails as surely as a wrong one. This asks the chat model whether the cited
-// text supports the claim, but only where the lexical check said no, and only
-// within guards the model cannot override:
+// fails as surely as a wrong one. And all words of a wrong claim can be in the
+// evidence ("may leave early" for "may leave early if the landlord agrees"),
+// so with a judge to ask, it confirms only what a source says in the same
+// words (wording.js). This asks the chat model whether the cited text supports
+// the claim, but only where the lexical check said no, and only within guards
+// the model cannot override:
 //
 // - The citation must already be sound: a claim with a missing, ambiguous, or
 //   misattributed source stays rejected.
@@ -246,10 +252,11 @@ const getCitationRank = (citation, index) => {
 
 const getEvidenceText = (citation = {}) => {
   for (const field of CHECKABLE_CITATION_FIELDS) {
-    const text = normalizeEvidenceText(citation?.[field]);
+    // A passage is read to its end, also where RAG_CHUNK_SIZE is larger. It is cut before "ﬃ" becomes three letters.
+    const text = String(citation?.[field] ?? "").trim().slice(0, Math.max(MAX_EVIDENCE_CHARS, getChunkSize()));
 
     if (text) {
-      return text.slice(0, MAX_EVIDENCE_CHARS);
+      return normalizeEvidenceText(text);
     }
   }
 
@@ -277,9 +284,77 @@ export const claimNumbersAppearInEvidence = (claimText, evidenceText) =>
     return [...extract(claimText)].every((number) => evidenceNumbers.has(number));
   });
 
+// "2" in "## 2. Key Terms" or "Section 2: Key Terms" above a list, and "1" in "1. fire", are no figures of a claim. "5" in
+// "Step 5: the buyer pays" is one.
+const SECTION_NUMBER_PATTERN =
+  /^[#\s*_]*(?:\d{1,2}(?:\.\d{1,2})*[.)、]|(?:(?:[Ff]rom\s+)?(?:[Ss]ection|[Pp]art|[Cc]hapter|[Ss]tep|[Pp]hase|[Pp]age)\s+|步骤\s*|第\s*)\d+\s*[步章节]?\s*[:：.–-])\s*(?=[\p{Lu}\p{Script=Han}])/gmu;
+const ITEM_NUMBER_PATTERN = /^\d{1,2}[.)]\s+(?=\p{Ll})/u;
+// Nor is "2024" in "contract-2024". It is one in "the budget 2025", also for budget-2025.pdf.
+const withoutNames = (text, citations) =>
+  citations.reduce((rest, citation) => {
+    const stem = String(citation?.fileName ?? "").replace(/\.[^.]+$/, "");
+    const written = writeDocumentName(rest, citation, " ");
+
+    if (hasDocumentWord(stem)) {
+      return written.replace(new RegExp(`${toNamePattern(stem)}(?!\\s*[年月日])`, "giu"), " ");
+    }
+
+    return /[-_]/.test(stem) && /\p{L}/u.test(stem)
+      ? written.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(stem)}(?![\\p{L}\\p{N}])`, "giu"), " ")
+      : written;
+  }, text);
+
+// "sale.pdf states ...", "From sale.pdf: ...", "... is 500 euros in sale.pdf", but not "Unlike sale.pdf, ..." or "sale.pdf
+// vs. lease.pdf: ...".
+const isSaidToBeFrom = (text, fileName) =>
+  new RegExp(
+    `(?:^[^\\p{L}\\p{N}]*(?:from\\s+)?|(?<!\\b(?:than|not|unlike)\\s+)\\b(?:according to|in|per|under|of)\\s+|根据|按照|依据|在|据|[(（])${toNamePattern(fileName)}(?!\\s+(?:vs|versus)\\b)`,
+    "iu"
+  ).test(text);
+// "Acme" says nothing, "Parties: Acme" can be judged.
+const NEEDS_HEADING_PATTERN = /^(?:parties|obligations?|deadlines?|risks?)$/i;
+
+/**
+ * The claim as the judge reads it. The prompt names no file: "in lease-2024.pdf" is "in the document" there, or "in
+ * Source 2" for a claim that cites several documents. Null for what is said to be from a document it does not cite.
+ */
+const writeForJudge = ({ citationByRank, citations, claim: { sectionLabel, sourceRanks, text }, evidenceText }) => {
+  const statement =
+    NEEDS_HEADING_PATTERN.test(sectionLabel) && !hasClaimPredicate(text) ? `${sectionLabel}: ${text.replace(/^[-*]\s+/, "")}` : text;
+  const ranksByName = Map.groupBy(sourceRanks, (rank) => String(citationByRank.get(rank)?.fileName ?? ""));
+  const others = citations
+    .map(({ fileName }) => String(fileName ?? ""))
+    .filter((name) => /\.\p{L}/u.test(name) && !ranksByName.has(name) && new RegExp(toNamePattern(name), "iu").test(text));
+
+  // "1. lease.pdf" says nothing.
+  if (/\p{L}/u.test(text) && !/\p{L}/u.test(withoutNames(text, citations))) {
+    return null;
+  }
+  // But "The installation steps are in README.md" can be in the source.
+  if (others.some((name) => isSaidToBeFrom(text, name) && !evidenceText.toLowerCase().includes(name.toLowerCase()))) {
+    return null;
+  }
+  if (others.length > 0) {
+    return statement;
+  }
+
+  const theDocument = /\p{Script=Han}/u.test(text) ? "该文件" : "the document";
+
+  // "signed-contract.pdf" before "contract.pdf".
+  return [...ranksByName]
+    .sort(([left], [right]) => right.length - left.length)
+    .reduce(
+      (rest, [fileName, ranks]) =>
+        writeDocumentName(rest, { fileName }, ranksByName.size > 1 ? ranks.map((rank) => `Source ${rank}`).join(" or ") : theDocument),
+      statement
+    );
+};
+
 const isJudgeEligible = (claim) =>
   !claim.supported &&
   !claim.heading &&
+  // "The tenant must not do the following:" says nothing without what it opens.
+  !/[:：]\s*$/.test(claim.text) &&
   !(claim.missingAnchors ?? []).includes("substantive_claim") &&
   claim.section !== "differences" &&
   (claim.sourceRanks ?? []).length > 0 &&
@@ -415,19 +490,16 @@ const reportedJudgeFailures = new Set();
  * none, and `missingVerdictCount` for the claims a reply left out.
  * `accessScope` names the tenant whose cache partition is used (default: the
  * active database tenant); `sharedRedis` is a test seam for the
- * RAG_SHARED_STATE=redis client. The judge is asked only when it can give a
- * verdict on at least `neededCount` claims.
+ * RAG_SHARED_STATE=redis client.
  */
 export const judgeClaimSupport = async ({
   accessScope = null,
   claimSupport,
   citations = [],
-  comparisonAnalysisSummary = null,
   complete = completeTextWithMetadata,
-  neededCount = 1,
   sharedRedis,
 } = {}) => {
-  if (getClaimJudgeMode() !== "llm" || !claimSupport?.checked || comparisonAnalysisSummary) {
+  if (getClaimJudgeMode() !== "llm" || !claimSupport?.checked) {
     return claimSupport;
   }
 
@@ -462,21 +534,44 @@ export const judgeClaimSupport = async ({
       return;
     }
 
-    if (!claimNumbersAppearInEvidence(claim.text, evidence.map(({ text }) => text).join("\n"))) {
+    const evidenceText = evidence.map(({ text }) => text).join("\n");
+    const claimText = writeForJudge({ citationByRank, citations, claim, evidenceText });
+
+    if (claimText === null) {
+      return;
+    }
+
+    const { itemCounts, opener = claim.text } = claim;
+    const cited = claim.sourceRanks.map((rank) => citationByRank.get(rank));
+    const isBacked = (text, counts = []) => {
+      const checkedText = withoutNames(text.replace(itemCounts ? SECTION_NUMBER_PATTERN : ITEM_NUMBER_PATTERN, ""), cited);
+      const known = [evidenceText, ...counts].join("\n");
+
+      return (
+        claimNumbersAppearInEvidence(checkedText, known) ||
+        // "36 months" is "3 years", as in the lexical check.
+        claimNumbersAppearInEvidence(writeClaimLikeSources({ citations: [{ evidenceText }], claimText: checkedText }).claimText, known)
+      );
+    };
+
+    // A list counts its own items: "There are two conditions: ...". That is no "2 years" in one of them.
+    if (!isBacked(opener, itemCounts) || !isBacked(claim.text.slice(opener.length))) {
       summary.numberGuardRejectedCount += 1;
       return;
     }
 
     items.push({
-      cacheKey: buildCacheKey({ claimText: claim.text, evidence, keyPrefix }),
-      claimText: claim.text,
+      cacheKey: buildCacheKey({ claimText, evidence, keyPrefix }),
+      claimText,
       evidence,
       index,
+      // Nothing but the list has that number.
+      isCounted: itemCounts !== undefined && !isBacked(opener),
       sourceRanks: claim.sourceRanks,
     });
   });
 
-  if (items.length < neededCount) {
+  if (items.length === 0) {
     return { ...claimSupport, judge: summary };
   }
 
@@ -551,7 +646,7 @@ export const judgeClaimSupport = async ({
 
       await writeSharedVerdicts(judged, redis);
     } catch (error) {
-      // Fail closed: the lexical verdict stands.
+      // Fail closed: what was left to the judge stays unsupported.
       const failure = `${error?.name ?? "Error"}${error?.code ? ` ${error.code}` : ""}`;
 
       summary.status = "failed";
@@ -559,11 +654,12 @@ export const judgeClaimSupport = async ({
 
       if (!reportedJudgeFailures.has(failure)) {
         reportedJudgeFailures.add(failure);
-        console.warn(`[claim-judge] The judge failed (${failure}); the lexical verdict stands.`);
+        console.warn(`[claim-judge] The judge failed (${failure}); only claims in the very words of a source hold.`);
       }
     }
   }
 
+  const countedIndexes = new Set(items.filter(({ isCounted }) => isCounted).map(({ index }) => index));
   const claims = claimSupport.claims.map((claim, index) => {
     const verdict = verdicts.get(index);
 
@@ -576,7 +672,7 @@ export const judgeClaimSupport = async ({
     }
 
     summary.upgradedClaimCount += 1;
-    return upgradeClaim({ citationByRank, claim });
+    return { ...upgradeClaim({ citationByRank, claim }), ...(countedIndexes.has(index) && { isCounted: true }) };
   });
   // Shift the counts rather than recount, so a heading-normalized input keeps
   // its own meaning of "supported".

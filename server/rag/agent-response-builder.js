@@ -2,6 +2,7 @@ import { serializeError } from "../lib/error-text.js";
 import { publicWorkingMemory } from "./agent-document-evidence.js";
 import { SKILL_CHAIN_MODE } from "./agent-planner.js";
 import { projectGroundedRankedContent } from "./grounded-answer-projection.js";
+import { escapeRegExp } from "./self-check/reportive-claims.js";
 
 const SOURCE_LABEL_PATTERN = /\[(?:source|来源)\s*\d+\]/gi;
 
@@ -20,19 +21,30 @@ const publicMemoryFields = (workingMemory, agentObservability) => {
 const normalizeFindingText = (value) =>
   String(value ?? "")
     .replace(SOURCE_LABEL_PATTERN, "")
+    .replace(/\*\*|__|`/g, "")
     .replace(/\s+/g, " ")
     .trim()
     .toLowerCase();
 
+/** An item of a list is removed as "the line above: the item". */
+const hasListItem = (lines, removedText) => {
+  const parts = removedText.split(": ").map(escapeRegExp);
+
+  return parts.slice(1).some((_, index) =>
+    new RegExp(`${parts.slice(0, index + 1).join(": ")}[ .。]*[:：\\n][^]*${parts.slice(index + 1).join(": ")}`).test(lines)
+  );
+};
+
 const containsRemovedClaim = (finding, removedClaims = []) => {
   const findingText = normalizeFindingText(finding?.text);
+  const lines = String(finding?.text ?? "").split("\n").map(normalizeFindingText).join("\n");
 
   return (
     findingText.length > 0 &&
     removedClaims.some((claim) => {
       const removedText = normalizeFindingText(claim);
 
-      return removedText.length > 0 && findingText.includes(removedText);
+      return removedText.length > 0 && (findingText.includes(removedText) || hasListItem(lines, removedText));
     })
   );
 };

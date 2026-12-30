@@ -1454,12 +1454,12 @@
                   "missingAnchors": [
                     "45",
                     "30",
+                    "60",
                     "term:risk",
                     "term:review",
                     "term:day",
                     "term:meets",
                     "term:requirement",
-                    "60",
                     "term:misses"
                   ],
                   "missingSourceRanks": [],
@@ -1471,10 +1471,20 @@
                   "supportedCitedDocIds": [],
                   "supportedSourceRanks": [],
                   "text": "Risk review: A 45-day notice meets Agreement A's 30-day requirement  but misses Agreement B's 60-day requirement",
-                  "tokenOverlap": 0,
+                  "tokenOverlap": 0.1429,
                   "verifiedSourceRanks": []
                 }
               ],
+              "judge": {
+                "cachedClaimCount": 0,
+                "error": "call_failed",
+                "judgedClaimCount": 2,
+                "missingVerdictCount": 0,
+                "modelId": null,
+                "numberGuardRejectedCount": 1,
+                "status": "failed",
+                "upgradedClaimCount": 0
+              },
               "supportedClaimCount": 0,
               "unsupportedClaimCount": 3
             },
@@ -1513,16 +1523,16 @@
                 "missingAnchors": [
                   "45",
                   "30",
+                  "60",
                   "term:risk",
                   "term:review",
                   "term:day",
                   "term:meets",
                   "term:requirement",
-                  "60",
                   "term:misses"
                 ],
                 "severity": "repairable",
-                "tokenOverlap": 0,
+                "tokenOverlap": 0.1429,
                 "type": "unsupported_claim"
               }
             ],
@@ -1610,18 +1620,18 @@
                 "missingAnchors": [
                   "45",
                   "30",
+                  "60",
                   "term:risk",
                   "term:review",
                   "term:day",
                   "term:meets",
                   "term:requirement",
-                  "60",
                   "term:misses"
                 ],
                 "severity": "repairable",
                 "skillId": "compare_documents",
                 "skillVersion": "1.0.0",
-                "tokenOverlap": 0,
+                "tokenOverlap": 0.1429,
                 "type": "unsupported_claim"
               }
             ],
@@ -1728,12 +1738,12 @@
                   "missingAnchors": [
                     "45",
                     "30",
+                    "60",
                     "term:risk",
                     "term:review",
                     "term:day",
                     "term:meets",
                     "term:requirement",
-                    "60",
                     "term:misses"
                   ],
                   "missingSourceRanks": [],
@@ -1745,10 +1755,20 @@
                   "supportedCitedDocIds": [],
                   "supportedSourceRanks": [],
                   "text": "Risk review: A 45-day notice meets Agreement A's 30-day requirement  but misses Agreement B's 60-day requirement",
-                  "tokenOverlap": 0,
+                  "tokenOverlap": 0.1429,
                   "verifiedSourceRanks": []
                 }
               ],
+              "judge": {
+                "cachedClaimCount": 0,
+                "error": "call_failed",
+                "judgedClaimCount": 2,
+                "missingVerdictCount": 0,
+                "modelId": null,
+                "numberGuardRejectedCount": 1,
+                "status": "failed",
+                "upgradedClaimCount": 0
+              },
               "supportedClaimCount": 0,
               "unsupportedClaimCount": 3
             },

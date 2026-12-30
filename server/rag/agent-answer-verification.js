@@ -8,6 +8,7 @@ import {
   buildEvidenceGaps,
   evaluateAnswerEvidence,
   hasCheckableCitationText,
+  judgeAnswerClaims,
 } from "./agent-self-check.js";
 import {
   buildFinalizerSummary,
@@ -15,6 +16,7 @@ import {
   buildSelfCheckSummary,
 } from "./agent-trace.js";
 import { SKILL_CHAIN_MODE } from "./agent-planner.js";
+import { throwIfRequestCancelled } from "./request-deadline.js";
 
 export { hasCheckableCitationText };
 
@@ -22,6 +24,7 @@ export const evaluateFinalAnswerEvidence = ({
   answerText = "",
   citations = [],
   evidenceCitations = citations,
+  claimSupport = null,
   comparisonAnalysisSummary = null,
   docIds = [],
   requireDocCoverage = false,
@@ -30,6 +33,7 @@ export const evaluateFinalAnswerEvidence = ({
     answerLabel: "Final answer",
     answerText,
     citations: evidenceCitations,
+    claimSupport,
     comparisonAnalysisSummary,
     docIds,
     emptyAnswerReason: "Final answer is empty.",
@@ -99,7 +103,7 @@ export const shouldRunFinalAnswerVerification = ({
       researchBrief
   );
 
-export const runFinalAnswerVerification = ({
+export const runFinalAnswerVerification = async ({
   addTraceStep,
   agentMode,
   answerText,
@@ -132,7 +136,7 @@ export const runFinalAnswerVerification = ({
     primaryCustomResult,
     researchBrief,
   });
-  const verificationAnswerText =
+  const findingsText =
     agentMode === "research_brief" && Array.isArray(researchBrief?.findings)
       ? researchBrief.findings
           .filter((finding) => finding?.status === "completed")
@@ -140,11 +144,21 @@ export const runFinalAnswerVerification = ({
           .filter(Boolean)
           // Each a paragraph: a line right below a list could belong to it.
           .join("\n\n")
-      : answerText;
+      : "";
+  const checkedText = findingsText || answerText;
+  // As in the document loop: words alone do not tell a wrong statement from a right one.
+  const claimSupport = await judgeAnswerClaims({
+    answerText: checkedText,
+    citations: evidenceCitations,
+    comparisonAnalysisSummary,
+  });
+  // For the judge a cancelled call is one that failed: what holds without it would go out as the answer.
+  throwIfRequestCancelled();
   const check = evaluateFinalAnswerEvidence({
-    answerText: verificationAnswerText || answerText,
+    answerText: checkedText,
     citations,
     evidenceCitations,
+    claimSupport,
     comparisonAnalysisSummary,
     docIds,
     requireDocCoverage:
@@ -228,8 +242,9 @@ export const runFinalAnswerVerification = ({
 
   if (agentMode === "research_brief") {
     const researchFinalizer = finalizeAgentAnswer({
-      answerText: verificationAnswerText || answerText,
+      answerText: checkedText,
       citations,
+      claimSupport,
       evidenceCitations,
       comparisonAnalysisSummary,
     });
@@ -268,6 +283,7 @@ export const runFinalAnswerVerification = ({
   const finalizer = finalizeAgentAnswer({
     answerText,
     citations,
+    claimSupport,
     evidenceCitations,
     comparisonAnalysisSummary,
   });

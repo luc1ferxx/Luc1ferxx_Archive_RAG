@@ -2,6 +2,7 @@ import { extractMeaningfulTokens, normalizeSearchText } from "../text-utils.js";
 import {
   CLAIM_PREDICATE_PATTERN,
   CLAIM_SPLIT_PATTERN,
+  SENTENCE_SPLIT_PATTERN,
   CODE_PATTERN,
   COMPARISON_SCAFFOLD_TERMS,
   DATE_PATTERN,
@@ -102,17 +103,24 @@ export const splitCoordinatedClaim = (value = "") => {
   return claims;
 };
 
+// "If the tenant pays late, the deposit is forfeited and the lease is over", "The seller denies that the car is old and the
+// brakes are worn", "The following is false: the pool is closed; the sauna is open": alone, the second part says something
+// else. Not so behind a label that says nothing.
+const HOLDS_TOGETHER_PATTERN =
+  /^[^\p{L}\p{N}]*(?:(?:in|on|at|for|with|without|under|by|during|given|as|among|per|according to)\b|如|若|当|除非|只有|虽|尽管|因|由于|在|经|对|根据|按照|依据|凡)|\b(?:if|unless|until|when|whenever|while|whereas|although|though|because|since|provided|assuming|except|only|once|before|after|that|whether)\b|声称|否认|认为|主张|(?<!^[^\p{L}]*(?:comparison|summary|note|answer|result|risk|finding|对比|比较|总结|结论|注)[\s*_]*)[:：](?!\d)/iu;
+const holdsTogether = (sentence) => HOLDS_TOGETHER_PATTERN.test(sentence) || !hasClaimPredicate(sentence.split(",")[0]);
+
 export const moveTrailingSourceLabelsBeforePunctuation = (value = "") =>
   String(value ?? "").replace(
     SOURCE_AFTER_PUNCTUATION_PATTERN,
     (_match, punctuation, labels) => `${labels.trim()}${punctuation} `
   );
 
-/** The sentences of one line, each with the source labels right after it. */
-export const splitIntoSentences = (line = "") =>
+/** The sentences of one line, each with the source labels right after it. A semicolon ends one too, unless `pattern` says else. */
+export const splitIntoSentences = (line = "", pattern = CLAIM_SPLIT_PATTERN) =>
   moveTrailingSourceLabelsBeforePunctuation(
     protectDottedAbbreviations(normalizeGroupedSourceLabels(line))
-  ).split(CLAIM_SPLIT_PATTERN);
+  ).split(pattern);
 
 // RAG_CLAIM_SOURCE_INHERITANCE: within one line, a sentence without a source
 // label takes the labels of the next labelled sentence, else of the previous
@@ -157,26 +165,42 @@ const LETTERED_LINES_PATTERNS = [["A", "B"], ["I", "II"]].map((marks) =>
 );
 const LINE_LETTER_PATTERN = /^((?:\s|[>#*_-])*)(?:[A-J]|[IVX]+)\.\s+(?!\p{Ll})/u;
 
+// "Missing Terms" says something of what stands below it, and "Key Terms" does not.
+export const SAYS_SOMETHING_PATTERN = /\b(?:missing|unknowns?|gaps?|exceptions?|conflicts?|common|agreements?)\b|共同点|缺口/i;
+// "## Payment", "**Payment:**", "Payment": a heading that is not known here. No source says it, so it falls.
+const OTHER_HEADING_PATTERN = /^\s*(?:#|(\*\*|__)[^*_]+\1\s*[:：]?\s*$|[^-+•*\d\s][^.!?。！？:：\]]{0,80}$)/u;
+
+/**
+ * `isJudged`: the claim judge reads what the words of a source do not confirm. It sees a claim and no heading, so
+ * "Missing Terms" goes with each claim below it. `section`: the heading above the text, as the call for the text before
+ * it has returned it.
+ */
 export const splitAnswerStructure = (
   answerText = "",
   citations = [],
-  { inheritSourceLabels = false } = {}
+  { inheritSourceLabels = false, isJudged = false, section = { depth: 0, label: "" } } = {}
 ) => {
   let currentSection = "";
-  let currentSectionDepth = 0;
+  let currentSectionDepth = section.depth;
   let currentSectionId = null;
-  let currentSectionLabel = "";
+  let currentSectionLabel = section.label;
+  let opensParagraph = false;
   let nextSectionId = 1;
   const rawNodes = [];
   const isStructuralClaimLabel = createStructuralClaimLabelTest(citations);
   const hasLetteredLines = LETTERED_LINES_PATTERNS.some((marks) => marks.every((mark) => mark.test(answerText)));
 
-  for (const line of String(answerText ?? "").split(/\n+/g)) {
+  for (const line of String(answerText ?? "").split("\n")) {
+    if (!line.trim()) {
+      opensParagraph = true;
+      continue;
+    }
+
+    const headingDepth = line.match(/^\s*(#{1,6})\s+/)?.[1]?.length ?? 0;
+
     if (isStructuralSectionHeading(line)) {
       const headingLabel = normalizeStructuralClaimLabel(line);
       const normalizedSectionLabel = normalizeSearchText(headingLabel);
-      const markdownHeading = String(line ?? "").match(/^\s*(#{1,6})\s+/);
-      const headingDepth = markdownHeading?.[1]?.length ?? 0;
       const listHeading = /^\s*[-*+]\s+/.test(String(line ?? ""));
       const nestedDifferenceHeading =
         currentSection === "differences" &&
@@ -201,26 +225,44 @@ export const splitAnswerStructure = (
       currentSectionId = nextSectionId;
       currentSectionLabel = headingLabel;
       nextSectionId += 1;
-      rawNodes.push({
-        type: "heading",
-        text: headingLabel,
-        section: currentSection,
-        sectionId: currentSectionId,
-      });
+
+      if (!isJudged || !SAYS_SOMETHING_PATTERN.test(headingLabel)) {
+        rawNodes.push({
+          type: "heading",
+          text: headingLabel,
+          section: currentSection,
+          sectionId: currentSectionId,
+        });
+      }
       continue;
     }
 
-    if (isStructuralClaimLabel(line)) {
+    const isLabel = isStructuralClaimLabel(line);
+
+    // "### lease.pdf" stands below "## Missing Terms", and "## lease.pdf" behind it.
+    if (
+      isJudged &&
+      currentSection !== "differences" &&
+      (isLabel ? headingDepth > 0 && headingDepth <= (currentSectionDepth || 6) : OTHER_HEADING_PATTERN.test(line))
+    ) {
+      currentSectionLabel = "";
+    }
+    if (isLabel) {
       rawNodes.push({ type: "label", text: line.trim() });
       continue;
     }
 
     const lineNodes = [];
+    const sentences = hasLetteredLines ? line.replace(LINE_LETTER_PATTERN, "$1") : line;
+    const isOneClaim = isJudged && currentSection !== "differences" ? holdsTogether : () => false;
+    const rawClaims = splitIntoSentences(sentences, isJudged ? SENTENCE_SPLIT_PATTERN : CLAIM_SPLIT_PATTERN).flatMap(
+      (sentence) => (!isJudged || isOneClaim(sentence) ? sentence : sentence.split(/[;；]+/))
+    );
 
-    for (const rawClaim of splitIntoSentences(hasLetteredLines ? line.replace(LINE_LETTER_PATTERN, "$1") : line)) {
+    for (const rawClaim of rawClaims) {
       const sourceRanks = extractSourceRanks(rawClaim);
 
-      for (const coordinatedClaim of splitCoordinatedClaim(rawClaim)) {
+      for (const coordinatedClaim of isOneClaim(rawClaim) ? [rawClaim] : splitCoordinatedClaim(rawClaim)) {
         const rawNode = {
           type: "raw_claim",
           rawText: restoreProtectedPeriods(coordinatedClaim).trim(),
@@ -229,12 +271,16 @@ export const splitAnswerStructure = (
           sectionId: currentSectionId,
           sectionLabel: currentSectionLabel,
           sourceRanks,
+          // Not the next item of a list.
+          opensParagraph: opensParagraph && !/^\s*(?:[-+•*]|\d{1,2}[.)])\s/.test(line),
         };
 
         rawNodes.push(rawNode);
         lineNodes.push(rawNode);
       }
     }
+
+    opensParagraph = false;
 
     if (inheritSourceLabels) {
       // A donor must carry labels of its own, and must be a sentence that
@@ -260,10 +306,12 @@ export const splitAnswerStructure = (
       continue;
     }
 
+    const text = stripSourceLabels(node.rawText)
+      .replace(/[.!?。！？]+$/g, "")
+      .trim();
+    const isPartOfHeading = isJudged && SAYS_SOMETHING_PATTERN.test(node.sectionLabel);
     const claim = {
-      text: stripSourceLabels(node.rawText)
-        .replace(/[.!?。！？]+$/g, "")
-        .trim(),
+      text: isPartOfHeading ? `${node.sectionLabel}: ${text.replace(/^[-*]\s+/, "")}` : text,
       section: node.section,
       sectionId: node.sectionId,
       sectionLabel: node.sectionLabel,
@@ -276,7 +324,7 @@ export const splitAnswerStructure = (
     };
     // Skip formatting fragments, not words removed by the retrieval stop
     // list. Otherwise "It is not." survives verbatim beside a supported fact.
-    if (!claim.text || (!claim.sourceRanks.length && !/[\p{L}\p{N}]/u.test(claim.text))) {
+    if (!text || (!claim.sourceRanks.length && !/[\p{L}\p{N}]/u.test(text))) {
       continue;
     }
 
@@ -286,12 +334,13 @@ export const splitAnswerStructure = (
     nodes.push({
       type: "claim",
       claimIndex,
+      opensParagraph: node.opensParagraph,
       section: claim.section,
       sectionId: claim.sectionId,
     });
   }
 
-  return { claims, nodes };
+  return { claims, nodes, section: { depth: currentSectionDepth, label: currentSectionLabel } };
 };
 
 export const splitAnswerClaims = (answerText = "", citations = [], options = {}) =>
