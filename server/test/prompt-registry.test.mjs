@@ -37,7 +37,8 @@ const PINNED_PROMPT_TEMPLATES = Object.freeze({
   "comparison_answer@v2.2": "627dcbdcc176",
   "dag_planner@v1": "9b264db384f8",
   "evidence_replanner@v2": "1b7e9ccab979",
-  "empty_read_choice@v1": "f7ea8a84bad9",
+  // v2: also after a refusal that has excerpts.
+  "empty_read_choice@v2": "c6f2b1268f57",
   "execution_planner@v1": "46e1a0502f34",
   "guarded_comparison_answer@v1.1": "5a59976484cd",
   "guarded_comparison_answer@v2.2": "712006cdf5ab",

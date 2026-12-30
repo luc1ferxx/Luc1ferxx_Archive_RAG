@@ -271,8 +271,8 @@ export const describeAgentSurfaceAnswer = (body = {}, ragReplies = [], graphEven
 /**
  * The four planners /chat runs with, built as createAppServices builds them
  * for buildChatResponse (app-services.js): AGENT_PLANNER_ROLLOUT picks the
- * model (llm, the default) or the rules (deterministic, which has no
- * replanner); a removed value or a typo throws, and so does a removed agent
+ * model (llm, the default) or the rules (deterministic, the replan
+ * included); a removed value or a typo throws, and so does a removed agent
  * dial (AGENT_SKILL_GRAPH_ROLLOUT=off and the like), checked first as there:
  * the agent path would refuse it only at the first question, after the
  * ingest. Imported here, not at the top: app-services.js loads chat.js, whose

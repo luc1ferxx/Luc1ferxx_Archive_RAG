@@ -193,7 +193,7 @@ RAG_ANSWER_MAX_TOKENS=1024
 | 开关 | 作用 |
 | --- | --- |
 | `DOCCOMPARE_STANDALONE=1` | 不连 PostgreSQL 单机试用（必须写 `1`）：文档和本地向量索引存文件，运行记录、任务和会话只在内存里，重启就丢；没有行级安全，只适合单租户。 |
-| `AGENT_PLANNER_ROLLOUT=deterministic` | 意图、外层计划和 Skill DAG 都不调模型（意图取排第一的候选，经验记忆仍可能重排），不接重规划（默认 `llm`）。 |
+| `AGENT_PLANNER_ROLLOUT=deterministic` | 意图、外层计划和 Skill DAG 都不调模型（意图取排第一的候选，经验记忆仍可能重排），补救也由规则决定：两步链的第一步没有答出来就重读一次，合同条款任务里缺的字段再查一次（默认 `llm`）。 |
 | `RAG_INGEST_MODE=async` | 上传返回 202，由后台 worker 入库（默认跑在 API 进程里）。 [上传入库](docs/configuration.md#上传入库) |
 | `RAG_DOCUMENT_FORMATS=pdf` | 服务端只收 PDF；工作台的上传框不读这个设置，仍能选 Office 文件，开始上传时被服务端拒绝（400）。 [文档格式](docs/configuration.md#文档格式) |
 | `PDF_PARSER=auto` | pdf.js 先解析全部页，判为表格、扫描或乱码的页再交给 docling-serve；Docling 出错时默认保留 pdf.js 的文本。用 Docker Compose 时要写在命令前（`PDF_PARSER=auto docker compose ...`），写进 `server/.env` 会被 compose 的设置盖掉。 [版面解析](docs/deployment.md#版面解析可选) |
@@ -213,7 +213,7 @@ RAG_ANSWER_MAX_TOKENS=1024
 | `cd server && npm run eval:trajectory` | 确定性 Agent 轨迹评测：Skill 依赖、补检索、澄清、审批、预算、规划器回退、有界重规划等 |
 | `cd server && npm run eval:agent-benchmark` | [两份合同、60 个场景](docs/agent-benchmark.md)，核对数值与原文、审批、故障补查和最终回答 |
 | `cd server && npm run eval:agent-routing` | [20 题路由挑战](docs/agent-benchmark.md#单独的-20-题路由挑战)，分别测量候选召回和意图选择 |
-| `cd server && npm run eval:agent-papers` | [六篇论文、27 次运行](docs/agent-papers.md)，区分候选页、上下文、实际引用和有效复核 |
+| `cd server && npm run eval:agent-papers` | [六篇论文、36 次运行](docs/agent-papers.md)，区分候选页、上下文、实际引用和有效复核 |
 | `cd server && npm run verify:quality` | 用真实模型检查纯文档 RAG 的问答、对比和拒答（不经过 Agent） |
 | `cd server && npm run quality:current` | PR 质量门禁：不跑评测，检查当前检出和已有的评测报告（5 份必需，有 planner-real 报告时也查）是否都是同一提交的干净检出、报告是否 24 小时内生成 |
 | `cd server && npm run eval:qasper-retrieval` / `eval:qasper-answers` | QASPER 证据召回 / 答案 F1；先下载 QASPER，再用 `corpus:qasper` 转换语料，参数见[评测文档](docs/evaluation.md#qasper外部标注的检索和答案评测) |

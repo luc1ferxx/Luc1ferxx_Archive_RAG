@@ -544,11 +544,11 @@ export const getPromptVersion = () =>
 
 // Who plans every agent request (intent, execution steps, custom-Skill graph):
 // the model (`llm`, the default; a plan the validator refuses falls back to
-// the rules) or the rules alone (`deterministic`, no replanner). The values
-// below were removed on 2026-11-19. Like the removed dials further down, a
-// removed value or a typo refuses, here and when the app services are built,
-// instead of planning as if unset: until then an unknown value meant `llm`,
-// so a mistyped `deterministic` let the model plan.
+// the rules) or the rules alone (`deterministic`). The values below were
+// removed on 2026-11-19. Like the removed dials further down, a removed value
+// or a typo refuses, here and when the app services are built, instead of
+// planning as if unset: until then an unknown value meant `llm`, so a mistyped
+// `deterministic` let the model plan.
 export const AGENT_PLANNER_ROLLOUT_REMOVED_CODE = "AGENT_PLANNER_ROLLOUT_REMOVED";
 
 const AGENT_PLANNER_ROLLOUTS = Object.freeze(["llm", "deterministic"]);

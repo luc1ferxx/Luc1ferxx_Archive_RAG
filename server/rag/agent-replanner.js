@@ -618,7 +618,8 @@ const buildReadRepair = (graph, observation) => {
   for (const binding of bindings) binding.nodeId = readId;
   return {
     addNodes: [
-      { ...source, nodeId: readId },
+      // The waiting step ran without the repeat before: an error in it must not cancel that.
+      { ...source, nodeId: readId, failurePolicy: EXECUTION_GRAPH_FAILURE_POLICIES.continue },
       { ...consumer, nodeId: freshId("after_retry"), dependsOn: [readId], inputBindings: inputs },
     ],
     removeNodeIds: [consumer.nodeId],
@@ -702,6 +703,12 @@ export const createReplanResult = async ({
 
   if (!hasSpendableBudget({ budgetRemaining, registry, selectedSkills })) {
     return refuse(REPLAN_REASON_CODES.budgetExhausted, "No skill budget remains.");
+  }
+
+  // It has seen a difference that does not fit into its sources. Another
+  // search can miss it, and would then call the documents the same.
+  if (toArray(nodeRuns).some((run) => run?.result?.value?.comparisonAnalysisSummary?.differenceOutsideSources)) {
+    return refuse(REPLAN_REASON_CODES.noProgress, "The excerpts that differ exceed the comparison source limit.");
   }
 
   const completedNodeRuns = toArray(nodeRuns).filter((run) => SETTLED_OK.has(run?.status));

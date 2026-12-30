@@ -37,7 +37,7 @@ npm run eval:agent-benchmark -- --real --arms llm,llm-replan \
 ## 四组和分母
 
 - `rag` 调用原始文档问答。所有问题都运行，仅前 20 道共同问答题计入成功率，其余题的任务成功为 `null`。纯检索组没有审批、Agent 步骤和故障注入。
-- `rules` 使用规则规划器。`llm` 和 `llm-replan` 通过正式模型适配器、解析器和校验器，后一组允许重规划。默认模式由 [离线替身](../server/evaluation/agent-benchmark-simulator.js) 读取提示中的候选和工具描述，生成 JSON。真实模式使用配置的模型。同模式内，问答和向量模型保持一致。
+- `rules` 使用规则规划器。`llm` 和 `llm-replan` 通过正式模型适配器、解析器和校验器，后一组允许重规划，前两组不接任何补救，作为对照（产品里 `AGENT_PLANNER_ROLLOUT=deterministic` 时有一次由规则决定的补查）。默认模式由 [离线替身](../server/evaluation/agent-benchmark-simulator.js) 读取提示中的候选和工具描述，生成 JSON。真实模式使用配置的模型。同模式内，问答和向量模型保持一致。
 - 数值比较及复合合同任务使用 `evidenceOnly` 读取片段。真实模式下使用真实向量模型，字段抽取、差值和风险复核建议由规则完成，无需答案模型。复合合同任务的依赖由 `contract_dependencies` 规则强制执行，模型不能跳过证据校验直接创建任务。补救开关在这条路径允许一次定向查询。其他自定义 Skill 的重规划走图补丁校验。真实模型模式下也要检查 `selectedPlannerId` 与 `selectionPolicy`。
 - `sharedSuccess` 只看共同 20 题的回答与证据。`taskSuccess` 还要求应有的操作和目标状态、条件与审批结果、故障后的追加读取。缺少付款事实时，保留现有证据并明确标注缺失算成功。风险建议按指定的复核事项判分，不评价法律意见质量。
 - `candidateRecall` 看期望意图是否进入候选。故障导致响应丢失时用相同问题单独调用候选生成器，标注 `rules_probe`。`selectionCorrect` 只看可观察到选择的行，`selectionWhenRecalled` 进一步限制为已召回的行。`multipleCandidates` 区分真正有多项可选的请求。

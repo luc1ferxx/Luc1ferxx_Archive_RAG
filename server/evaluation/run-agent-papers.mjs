@@ -6,7 +6,7 @@ import { parseArgs } from "node:util";
 import { planners, prepareRuntime, readEvents, scope } from "./agent-eval-runtime.js";
 import { measureUsage } from "./agent-benchmark-metrics.js";
 import { count, errorCategory, flag } from "./agent-benchmark-diagnostics.js";
-import { paperTasks, measurePaperTask } from "./agent-paper-metrics.js";
+import { PAPER_KINDS, paperTasks, measurePaperTask } from "./agent-paper-metrics.js";
 import { robustEvalSuite } from "./eval-suite.js";
 import { verifyPinnedCorpus } from "./pinned-corpus-validation.js";
 import { describeEvaluationCheckout } from "./eval-run-config.js";
@@ -24,7 +24,7 @@ const choose = (arg, options) => {
   return entries;
 };
 const arms = choose(values.arms, ["rules", "llm", "llm-replan"]);
-const kinds = choose(values.kinds, ["compare", "review", "interrupted"]);
+const kinds = choose(values.kinds, PAPER_KINDS);
 const spec = robustEvalSuite.reports.find(r => r.id === "arxiv-real-paper-rerank");
 const filePath = fileURLToPath(new URL("../" + spec.corpusPath, import.meta.url));
 const corpus = await verifyPinnedCorpus({ filePath, expected: spec.corpusIntegrity });
@@ -51,13 +51,18 @@ const evaluate = async (directory, runtime, task, arm) => {
   const chat = async (ids, query, options) => {
     const read = { docIds: ids, phase: options?.retrievalPlan?.phase ?? null, pages: [] };
     reads.push(read);
+    const isFirst = reads.length === 1;
     if (ids.some(id => !task.docIds.includes(id))) throw new Error("Read outside the selected paper pair");
-    if (task.kind === "interrupted" && reads.length === 1) {
+    if (task.kind === "interrupted" && isFirst) {
       injected = true;
       Object.assign(read, { injected: true, abstained: true });
       return { abstained: true, text: "", citations: [], retrievedContexts: [], resolvedQuery: query };
     }
-    const result = await rag.default(ids, query, { ...options, includeRetrievedContexts: true });
+    let result = await rag.default(ids, query, { ...options, includeRetrievedContexts: true });
+    if (task.kind === "refused" && isFirst) {
+      injected = true;
+      result = { ...result, abstained: true, text: "I do not have enough citation-backed evidence to identify a concrete difference reliably." };
+    }
     read.pages = (result.retrievedContexts ?? []).map(({ docId, pageNumber }) => ({ docId, pageNumber }));
     read.abstained = Boolean(result.abstained);
     read.retrieved = count(result.evidenceSummary?.retrievedCount);
@@ -67,9 +72,13 @@ const evaluate = async (directory, runtime, task, arm) => {
   };
   let body, status, error = null;
   const start = performance.now();
+  const adapters = planners(arm, services);
+  // Only "llm-replan" asks the model whether to read again. In the other arms
+  // the rules decide, as in the product with AGENT_PLANNER_ROLLOUT=deterministic.
+  if (arm !== "llm-replan") adapters.replanAdapter = services.createReplanAdapter(null);
   try {
     ({ body, status } = await runAgentRag({
-      ...planners(arm, services), agentRunService, accessScope: scope, userId: scope.userId,
+      ...adapters, agentRunService, accessScope: scope, userId: scope.userId,
       question: task.question, docIds: task.docIds, sessionId,
       ragService: { chat, getDocument: rag.getDocument, listDocuments: rag.listDocuments },
       webChatService: async () => { throw new Error("External actions disabled"); },

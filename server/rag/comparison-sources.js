@@ -36,7 +36,7 @@ export const selectComparisonSources = ({ documents, query, requirements, retrie
   if (!isLikeRetrieved(selected)) {
     selected.analysis.shouldShortCircuitNoMaterialDifference = isSame;
     selected.analysis.differenceOutsideSources = !isSame;
-    selected.summary = summary;
+    selected.summary = { ...summary, differenceOutsideSources: !isSame };
   }
 
   const sources = new Set(selected.bundle.rankedResults.map(getResultKey));
