@@ -614,9 +614,15 @@ export const evaluateDocumentEvidence = ({
 export const judgeAnswerClaims = async (answer = {}) => {
   const { citations, comparisonAnalysisSummary } = answer;
 
-  // Comparisons have checks of their own.
-  if (getClaimJudgeMode() !== "llm" || comparisonAnalysisSummary) {
+  if (getClaimJudgeMode() !== "llm") {
     return evaluateClaimSupport(answer);
+  }
+
+  // A comparison has checks of its own. The judge reads one that they do not confirm.
+  const asComparison = comparisonAnalysisSummary && evaluateClaimSupport(answer);
+
+  if (asComparison && holds(asComparison)) {
+    return asComparison;
   }
 
   const input = { ...answer, evidenceContext: getEvidenceContext(answer.evidenceContext), isJudged: true };

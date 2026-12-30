@@ -2,9 +2,8 @@ import { evaluateClaimSupport } from "./agent-self-check.js";
 import { filterCitationsToSourceRanks } from "./source-labels.js";
 import { isLabelOfSources, isStructuralSectionHeading } from "./self-check/attribution.js";
 import { splitAnswerStructure } from "./self-check/claims.js";
-import { normalizeStructuralClaimLabel } from "./self-check/text.js";
+import { normalizeStructuralClaimLabel, removeSourceLabels } from "./self-check/text.js";
 
-const SOURCE_LABEL_PATTERN = /\[(?:source|来源)\s*\d+\]/gi;
 const SENTENCE_END_PATTERN = /[.!?。！？]$/;
 // The full stop of a sentence that has none, by the script of its last letter.
 export const fullStopFor = (value) => (/\p{Script=Han}[^\p{L}]*$/u.test(value) ? "。" : ".");
@@ -43,9 +42,6 @@ const buildSourceLabelSuffix = (citations = [], allCitations = citations) =>
     )
     .filter(Boolean)
     .join(" ");
-
-const stripSourceLabels = (value = "") =>
-  String(value ?? "").replace(SOURCE_LABEL_PATTERN, "").trim();
 
 const normalizeHeadingText = (value = "") => normalizeStructuralClaimLabel(value);
 
@@ -86,7 +82,7 @@ const ensureTerminalPunctuation = (value = "") =>
 // Exported for answer drafts, so a streamed sentence reads exactly as the
 // finalizer would write it.
 export const formatSupportedClaim = ({ claim, citations }) => {
-  const stripped = stripSourceLabels(claim.text)
+  const stripped = removeSourceLabels(claim.text)
     .replace(/^[-*]\s+/, "")
     .trim();
 
@@ -133,6 +129,38 @@ const hasWrongLabel = ({ citations, claims, nodes }) => {
   });
 };
 
+// "Gaps: The size of a passage is not defined": the judged reading gives such a heading to each claim below it.
+const hasOwnHeading = ({ sectionLabel, text }) => Boolean(sectionLabel) && text.startsWith(`${sectionLabel}: `);
+
+/**
+ * The claims to write. A sentence cut at "and" whose parts all hold with the same sources is one sentence again:
+ * "limits them to two sites" alone has no subject. `written`: the claims as splitAnswerStructure has cut them.
+ */
+const joinSentenceParts = (claims, written) => {
+  const joined = [...claims];
+
+  for (let start = 0, end; start < claims.length; start = end) {
+    const { wholeSentence } = written[start];
+
+    for (end = start + 1; wholeSentence && written[end]?.wholeSentence === wholeSentence; end += 1);
+
+    const parts = claims.slice(start, end);
+
+    const hasOneSource = ({ heading, supported, supportedSourceRanks }) =>
+      supported && !heading && String(supportedSourceRanks) === String(parts[0].supportedSourceRanks);
+
+    if (parts.length > 1 && parts.every(hasOneSource)) {
+      joined.fill({ supported: false }, start, end);
+      joined[start] = {
+        ...parts[0],
+        text: `${hasOwnHeading(parts[0]) ? `${parts[0].sectionLabel}: ` : ""}${wholeSentence.replace(/^[-*]\s+|\s*[.!?。！？]+$/g, "")}`,
+      };
+    }
+  }
+
+  return joined;
+};
+
 const buildFinalizedText = ({ claimSupport, citations, nodes = [] }) => {
   const supportedClaims = claimSupport.claims.filter((claim) => claim.supported);
   const supportedEvidenceClaims = supportedClaims.filter((claim) => !claim.heading);
@@ -162,7 +190,7 @@ const buildFinalizedText = ({ claimSupport, citations, nodes = [] }) => {
 
     // Not above a claim about another document.
     if (label?.claims.length > 0 && label.claims.every(names)) {
-      finalizedLines.splice(label.index, 0, label.text);
+      finalizedLines.splice(label.index, 0, { text: label.text });
     }
   };
 
@@ -181,7 +209,8 @@ const buildFinalizedText = ({ claimSupport, citations, nodes = [] }) => {
         node.section !== "differences" ||
         supportedDifferenceSectionIds.has(node.sectionId)
       ) {
-        finalizedLines.push(node.text);
+        // "Contract Summary" above "Parties" is the title of the answer.
+        finalizedLines.push({ isHeading: node !== nodes[0] || nodes[1]?.type !== "heading", text: node.text });
       }
 
       continue;
@@ -196,14 +225,22 @@ const buildFinalizedText = ({ claimSupport, citations, nodes = [] }) => {
     const formattedClaim = formatSupportedClaim({ claim, citations });
 
     if (formattedClaim) {
-      finalizedLines.push(formattedClaim);
+      finalizedLines.push({ hasOwnHeading: hasOwnHeading(claim), text: formattedClaim });
       label?.claims.push(claim);
     }
   }
 
   placeLabel();
 
-  return finalizedLines.join("\n");
+  // A heading stays only where something is left below it.
+  return finalizedLines
+    .filter(({ isHeading }, index) => {
+      const below = finalizedLines[index + 1];
+
+      return !isHeading || (below && !below.isHeading && !below.hasOwnHeading);
+    })
+    .map(({ text }) => text)
+    .join("\n");
 };
 
 export const finalizeGroundedAnswer = ({
@@ -266,6 +303,10 @@ export const finalizeGroundedAnswer = ({
     (structure.claims.length === normalizedClaimSupport.claims.length
       ? structure.nodes
       : []);
+  const written =
+    allNodes === structure.nodes
+      ? { ...normalizedClaimSupport, claims: joinSentenceParts(normalizedClaimSupport.claims, structure.claims) }
+      : normalizedClaimSupport;
   const isMislabelled = Boolean(claimSupport.judge) && hasWrongLabel({ citations, claims: normalizedClaimSupport.claims, nodes: allNodes });
   // Without the wrong name, its claims would stand below the one before: no name stays.
   const structureNodes = isMislabelled ? allNodes.filter(({ type }) => type !== "label") : allNodes;
@@ -284,7 +325,7 @@ export const finalizeGroundedAnswer = ({
     if (hasNoEvidence || isMislabelled) {
       return {
         text: buildFinalizedText({
-          claimSupport: normalizedClaimSupport,
+          claimSupport: written,
           citations,
           nodes: structureNodes,
         }),
@@ -308,7 +349,7 @@ export const finalizeGroundedAnswer = ({
     text:
       listText ??
       buildFinalizedText({
-        claimSupport: normalizedClaimSupport,
+        claimSupport: written,
         citations,
         nodes: structureNodes,
       }),

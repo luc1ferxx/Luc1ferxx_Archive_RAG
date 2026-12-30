@@ -507,6 +507,14 @@ const collectBindingErrors = ({ contract, node, skillContractsByNodeId }) => {
           nodeId,
         })
       );
+    } else if (field === "question") {
+      errors.push(
+        buildError({
+          code: EXECUTION_GRAPH_REASON_CODES.illegalOutputReference,
+          message: `Node ${nodeId} input question must bind to the request field question.`,
+          nodeId,
+        })
+      );
     }
   }
 

@@ -1723,6 +1723,7 @@ const chat = async (docIds, prompt, options = {}) => {
       preferenceBlock: longMemoryContext.answerBlock,
       skillPrompt: skillRequest ? prompt : null,
       forceComparison: skillRequest?.forceComparison,
+      isComparison: skillRequest?.isComparison,
       query,
       queryTranslations,
       resolvedQuery,

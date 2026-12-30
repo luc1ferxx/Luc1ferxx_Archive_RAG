@@ -3668,7 +3668,8 @@ test("answer finalizer preserves contract summary section headings", () => {
   assert.match(result.text, /\nParties\n/);
   assert.match(result.text, /\nKey Terms\n/);
   assert.match(result.text, /\nObligations\n/);
-  assert.match(result.text, /\nDeadlines\n/);
+  // Nothing is left below it.
+  assert.doesNotMatch(result.text, /Deadlines/);
   assert.match(result.text, /\nUnknowns\n/);
   assert.doesNotMatch(result.text, /fifth business day/i);
   assert.equal(result.claimSupport.supportedClaimCount, 4);
@@ -3682,7 +3683,6 @@ test("answer finalizer preserves contract summary section headings", () => {
     "renews every 12 months",
     "Obligations",
     "monthly support reports",
-    "Deadlines",
     "Unknowns",
     "payment deadline is not specified",
   ].map((value) => result.text.indexOf(value));
@@ -3726,7 +3726,7 @@ test("answer finalizer preserves document comparison section headings", () => {
   assert.match(result.text, /^Document Comparison\n/);
   assert.match(result.text, /\nCommon Ground\n/);
   assert.match(result.text, /\nDifferences\n/);
-  assert.match(result.text, /\nConflicts\n/);
+  assert.doesNotMatch(result.text, /Conflicts/);
   assert.match(result.text, /\nMissing Terms\n/);
   assert.doesNotMatch(result.text, /500 dollar/i);
   assert.equal(result.claimSupport.supportedClaimCount, 4);
@@ -3739,7 +3739,6 @@ test("answer finalizer preserves document comparison section headings", () => {
     "Differences",
     "policy-2024 allows 2 remote days",
     "policy-2025 allows 3 remote days",
-    "Conflicts",
     "Missing Terms",
     "No reimbursement term",
   ].map((value) => result.text.indexOf(value));

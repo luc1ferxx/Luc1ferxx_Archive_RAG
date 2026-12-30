@@ -30,6 +30,10 @@
 // same previously empty read, so it stops with replan_not_triggered. The
 // bounded trajectory exercises the default repair reserve. No additional
 // scheduler calls or step replays are expected.
+// Steps of a request for two: a comparison and a review ask for the sources
+// in the form that is read, search with their own part of the request, and
+// get the findings of the step before without its source numbers. The step
+// planner can no longer give a step the text of another one as its question.
 //
 //   assertMatchesGraphGolden(suiteName, caseName, maskedValue)
 //     compares the canonical form of an already-masked value with

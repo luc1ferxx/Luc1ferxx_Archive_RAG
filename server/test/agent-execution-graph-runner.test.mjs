@@ -1139,6 +1139,18 @@ test("runExecutionGraphOnLangGraph still skips a dependent that needs the failed
       },
       id: "risk_review",
     }),
+    createSkill({
+      execute: async () => {
+        executed.push("review");
+
+        return { citations: [], text: "review" };
+      },
+      id: "review_findings",
+      inputSchema: {
+        ...CUSTOM_RAG_SKILL_INPUT_SCHEMA,
+        findings: { required: true, type: SKILL_VALUE_TYPES.string },
+      },
+    }),
   ]);
   const graph = createExecutionGraph({
     nodes: [
@@ -1152,10 +1164,11 @@ test("runExecutionGraphOnLangGraph still skips a dependent that needs the failed
         failurePolicy: EXECUTION_GRAPH_FAILURE_POLICIES.continue,
         inputBindings: {
           docIds: requestField("docIds"),
-          question: nodeOutput("compare", "text"),
+          findings: nodeOutput("compare", "text"),
+          question: requestField("question"),
         },
         nodeId: "risk_required",
-        skillId: "risk_review",
+        skillId: "review_findings",
       }),
       node({
         dependsOn: ["compare"],

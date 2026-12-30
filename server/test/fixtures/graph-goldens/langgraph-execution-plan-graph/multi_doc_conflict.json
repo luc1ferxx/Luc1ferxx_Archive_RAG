@@ -92,7 +92,7 @@
           "customStep": {
             "abstained": false,
             "citations": 2,
-            "compareQuestion": "Create a concise citation-backed document comparison across the selected documents.\n\nUse only document evidence. Do not infer common ground, differences, conflicts, or missing terms.\n\nOrganize the answer as Document Comparison, Common Ground, Differences, Conflicts, Missing Terms, and Evidence Limits.\n\nEvery evidence-backed bullet must include source citations from the relevant documents. If a category is not supported, say it is not specified.\n\nSelected documents:\n- remote-policy-a.pdf\n- remote-policy-b.pdf\n\nOriginal request: Compare these remote work policies for differences.",
+            "compareQuestion": "Create a concise citation-backed document comparison across the selected documents.\n\nUse only document evidence. Do not infer common ground, differences, conflicts, or missing terms.\n\nOrganize the answer as Document Comparison, Common Ground, Differences, Conflicts, Missing Terms, and Evidence Limits.\n\nEnd every bullet with the sources that say it, as in [Source 2]. If a category is not supported, say it is not specified.\n\nSelected documents:\n- remote-policy-a.pdf\n- remote-policy-b.pdf\n\nOriginal request: Compare these remote work policies for differences.",
             "dependsOn": [],
             "durationMs": "<elapsed>",
             "graphVersion": "v1",

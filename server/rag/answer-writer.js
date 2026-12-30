@@ -5,6 +5,7 @@ import {
 import {
   getAnswerMaxTokens,
   getAnswerTemperature,
+  getClaimJudgeMode,
   getPromptVersion,
   isNearDuplicateGuardEnabled,
 } from "./config.js";
@@ -18,11 +19,16 @@ import {
   getResultKey,
   pickDocumentLocation,
 } from "./citations.js";
-import { evaluateClaimSupport } from "./agent-self-check.js";
+import { evaluateClaimSupport, judgeAnswerClaims } from "./agent-self-check.js";
 import { createSelfCheckEvidenceContext } from "./self-check/evidence-context.js";
-import { normalizeGroupedSourceLabels } from "./self-check/text.js";
-import { splitAnswerStructure } from "./self-check/claims.js";
-import { OTHER_WORDING_CLAIMS } from "./self-check/patterns.js";
+import {
+  extractSourceRanks,
+  normalizeGroupedSourceLabels,
+  removeSourceLabels,
+  restoreProtectedPeriods,
+} from "./self-check/text.js";
+import { splitAnswerStructure, splitIntoSentences } from "./self-check/claims.js";
+import { OTHER_WORDING_CLAIMS, SENTENCE_SPLIT_PATTERN } from "./self-check/patterns.js";
 import { completeText } from "./openai.js";
 import { fitAnswerPreferences } from "./context-budget.js";
 import { definePrompt, PROMPT_IDS } from "./prompt-registry.js";
@@ -446,7 +452,7 @@ const compareCandidatePriority = (left, right) =>
   left.offset - right.offset ||
   left.docId.localeCompare(right.docId);
 
-const buildComparisonExtraCandidates = (alignment, resultsPerDocument) =>
+const buildComparisonExtraCandidates = (alignment, resultsPerDocument, inSearchOrder) =>
   alignment.perDocument.flatMap((entry) => {
     const otherSentenceSet = buildUnionSetFromEntries(
       alignment.perDocument,
@@ -481,7 +487,7 @@ const buildComparisonExtraCandidates = (alignment, resultsPerDocument) =>
           isInEveryDocument: alignment.perDocument.every(({ results }) =>
             results.some(({ document }) => document.pageContent === result.document.pageContent)
           ),
-          differentiationScore:
+          differentiationScore: inSearchOrder ? 0 :
             uniqueNumericCount * 6 +
             uniqueSentenceCount * 3 -
             sharedSentenceCount * 0.5 +
@@ -782,15 +788,86 @@ const renderGroundedDifferenceSections = ({ differenceLines, perDocumentLines, s
 // gate accepts it, and with it the passages that are not worded the same (the
 // template sets one sentence of each document side by side); else those
 // passages alone. The template alone would hide the other passages.
-const buildFallbackAnswer = ({ analysis, bundle }) => {
+const buildFallbackAnswer = async ({ analysis, bundle, text }) => {
   const template = buildGroundedDifferenceSections({ analysis, bundle });
   const otherWording = buildOtherWordingSections({ analysis, bundle });
   const sections = template && { ...template, ...otherWording, differenceLines: template.differenceLines };
 
-  return sections &&
-    assessStructuredDifferenceAnswer({ analysis, bundle, text: renderGroundedDifferenceSections(sections) }).safe
-    ? { fallback: "grounded_template", sections }
-    : otherWording && { fallback: "other_wording", sections: otherWording };
+  if (sections && assessStructuredDifferenceAnswer({ analysis, bundle, text: renderGroundedDifferenceSections(sections) }).safe) {
+    return { fallback: "grounded_template", text: renderGroundedDifferenceSections(sections) };
+  }
+  if (otherWording) {
+    return { fallback: "other_wording", text: renderGroundedDifferenceSections(otherWording) };
+  }
+
+  const confirmed = await keepConfirmedStatements({ analysis, bundle, text });
+
+  return confirmed && { fallback: "confirmed_statements", text: confirmed };
+};
+
+// Sections about what the excerpts leave out, which says nothing of the document.
+const ABOUT_THE_GAPS_PATTERN = /gaps?\b|uncertain|evidence limit|missing|not specified|缺口|不确定|证据局限|缺失|未说明/i;
+
+/**
+ * The statements of the model's own comparison that the claim judge confirms, for each document, or null when one has
+ * none. The judge reads a statement against its source and cannot tell whether two of them differ: nothing says that
+ * they do.
+ */
+const keepConfirmedStatements = async ({ analysis, bundle, text }) => {
+  if (getClaimJudgeMode() !== "llm") {
+    return null;
+  }
+
+  const citations = attachRetrievedEvidence({ citations: bundle.citations, retrievedContexts: bundle.retrievedContexts });
+  const readClaims = (statement) => splitAnswerStructure(statement, citations, { isJudged: true }).claims;
+  const statements = new Set();
+  let section = "";
+
+  for (const line of text.split("\n")) {
+    const heading = splitAnswerStructure(line, citations).nodes.find(({ type }) => type === "heading");
+
+    if (heading) {
+      section = heading.section;
+    } else if (!ABOUT_THE_GAPS_PATTERN.test(section)) {
+      splitIntoSentences(line.replace(/^\s*[-*+]\s+/, ""), SENTENCE_SPLIT_PATTERN).forEach((sentence) =>
+        statements.add(
+          `${removeSourceLabels(restoreProtectedPeriods(sentence))} ${formatSourceLabels(extractSourceRanks(sentence))}`.trim()
+        )
+      );
+    }
+  }
+
+  const listed = [...statements].filter((statement) => readClaims(statement).length > 0);
+  const { claims } = await judgeAnswerClaims({
+    // As they stand in the answer, so that its check asks for no second verdict.
+    answerText: listed.map((statement) => `- ${statement}`).join("\n"),
+    citations,
+    comparisonAnalysisSummary: buildComparisonAnalysisSummary(analysis),
+  });
+  let read = 0;
+  const confirmed = listed.flatMap((statement) => {
+    const parts = claims.slice(read, (read += readClaims(statement).length));
+
+    // A sentence stays whole: half of one can lack its subject.
+    return parts.every(({ supported }) => supported)
+      ? [{ docIds: new Set(parts.flatMap(({ supportedCitedDocIds }) => supportedCitedDocIds)), line: `- ${statement}` }]
+      : [];
+  });
+  const linesOf = (accepts) => confirmed.filter(({ docIds }) => accepts(docIds)).map(({ line }) => line);
+  const documents = [...new Map(bundle.citations.map(({ docId, fileName }) => [docId, fileName]))];
+
+  if (read !== claims.length || !documents.every(([docId]) => linesOf((docIds) => docIds.has(docId)).length > 0)) {
+    return null;
+  }
+
+  const shared = linesOf((docIds) => docIds.size > 1);
+  const own = documents.flatMap(([docId, fileName]) => {
+    const lines = linesOf((docIds) => docIds.size === 1 && docIds.has(docId));
+
+    return lines.length > 0 ? [`${fileName}:`, ...lines] : [];
+  });
+
+  return [...(shared.length > 0 ? ["Summary:", ...shared] : []), ...(own.length > 0 ? ["Per document:", ...own] : [])].join("\n");
 };
 
 // The Differences section is found by the claim parser the self-check uses
@@ -1061,7 +1138,10 @@ export const prepareQASourceBundle = ({ results }) => {
 
 // resultsPerDocument: the most sources a document can have, those that are not
 // the same in all documents first. By default two, or one for each item.
-export const prepareComparisonSourceBundle = ({ alignment, requirements = [], resultsPerDocument = null }) => {
+// inSearchOrder: for texts of their own. Every number in one is missing from the
+// other, so the count of them picked the page of references: as many sources as
+// the limit allows instead, those found first.
+export const prepareComparisonSourceBundle = ({ alignment, inSearchOrder = false, requirements = [], resultsPerDocument = null }) => {
   const budget = getComparisonSourceBudget(alignment.perDocument.map((entry) => entry.docId));
   // executeDocumentRag asks the caller to narrow the scope before retrieval.
   // Other callers must never accidentally build an incomplete comparison.
@@ -1100,7 +1180,9 @@ export const prepareComparisonSourceBundle = ({ alignment, requirements = [], re
 
   const extraCandidates = buildComparisonExtraCandidates(
     { perDocument },
-    resultsPerDocument ?? DEFAULT_COMPARE_RESULTS_PER_DOC
+    resultsPerDocument ??
+      Math.max(DEFAULT_COMPARE_RESULTS_PER_DOC, inSearchOrder ? Math.floor(budget.limit / perDocument.length) : 0),
+    inSearchOrder
   ).sort(compareCandidatePriority);
 
   for (const candidate of extraCandidates) {
@@ -1318,7 +1400,7 @@ export const writeComparisonAnswer = async ({
     return markTruncated({ text, citations: bundle.citations }, completion.truncated);
   }
 
-  const fallbackAnswer = buildFallbackAnswer({ analysis, bundle });
+  const fallbackAnswer = await buildFallbackAnswer({ analysis, bundle, text });
   // This answer's trace-only diagnostics: why the model's answer was not used
   // (codes and counts only). The caller moves them to the RAG trace and keeps
   // them out of the response.
@@ -1340,7 +1422,7 @@ export const writeComparisonAnswer = async ({
   }
 
   return markTruncated(
-    { text: renderGroundedDifferenceSections(fallbackAnswer.sections), citations: bundle.citations, trace },
+    { text: fallbackAnswer.text, citations: bundle.citations, trace },
     completion.truncated
   );
 };

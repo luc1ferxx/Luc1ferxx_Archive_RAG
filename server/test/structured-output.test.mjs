@@ -157,7 +157,8 @@ test("the DAG schema binds inputs only to type-compatible request fields and out
   // The live failure: a 7B model bound docIds to "authorizedDocIds" and question
   // to "goal", context keys that are not request fields.
   assert.deepEqual(bindingFields("docIds"), [["docIds"]]);
-  assert.deepEqual(bindingFields("question"), [["question"], ["text"]]);
+  // Nor the comparison before it: the 7B model gave a review that as its question, and the review searched for it.
+  assert.deepEqual(bindingFields("question"), [["question"]]);
   assert.deepEqual(bindingFields("priorFindings"), [["question"], ["text"], null]);
   assert.doesNotMatch(JSON.stringify(format), /authorizedDocIds|"goal"/);
 

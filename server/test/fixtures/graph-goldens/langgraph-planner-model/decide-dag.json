@@ -116,57 +116,26 @@
                                 ]
                               },
                               "question": {
-                                "anyOf": [
-                                  {
-                                    "additionalProperties": false,
-                                    "properties": {
-                                      "field": {
-                                        "enum": [
-                                          "question"
-                                        ],
-                                        "type": "string"
-                                      },
-                                      "source": {
-                                        "enum": [
-                                          "request"
-                                        ],
-                                        "type": "string"
-                                      }
-                                    },
-                                    "required": [
-                                      "source",
-                                      "field"
+                                "additionalProperties": false,
+                                "properties": {
+                                  "field": {
+                                    "enum": [
+                                      "question"
                                     ],
-                                    "type": "object"
+                                    "type": "string"
                                   },
-                                  {
-                                    "additionalProperties": false,
-                                    "properties": {
-                                      "nodeId": {
-                                        "pattern": "^[A-Za-z0-9_.:-]{1,80}$",
-                                        "type": "string"
-                                      },
-                                      "output": {
-                                        "enum": [
-                                          "text"
-                                        ],
-                                        "type": "string"
-                                      },
-                                      "source": {
-                                        "enum": [
-                                          "node"
-                                        ],
-                                        "type": "string"
-                                      }
-                                    },
-                                    "required": [
-                                      "source",
-                                      "nodeId",
-                                      "output"
+                                  "source": {
+                                    "enum": [
+                                      "request"
                                     ],
-                                    "type": "object"
+                                    "type": "string"
                                   }
-                                ]
+                                },
+                                "required": [
+                                  "source",
+                                  "field"
+                                ],
+                                "type": "object"
                               }
                             },
                             "required": [
@@ -337,57 +306,26 @@
                                 ]
                               },
                               "question": {
-                                "anyOf": [
-                                  {
-                                    "additionalProperties": false,
-                                    "properties": {
-                                      "field": {
-                                        "enum": [
-                                          "question"
-                                        ],
-                                        "type": "string"
-                                      },
-                                      "source": {
-                                        "enum": [
-                                          "request"
-                                        ],
-                                        "type": "string"
-                                      }
-                                    },
-                                    "required": [
-                                      "source",
-                                      "field"
+                                "additionalProperties": false,
+                                "properties": {
+                                  "field": {
+                                    "enum": [
+                                      "question"
                                     ],
-                                    "type": "object"
+                                    "type": "string"
                                   },
-                                  {
-                                    "additionalProperties": false,
-                                    "properties": {
-                                      "nodeId": {
-                                        "pattern": "^[A-Za-z0-9_.:-]{1,80}$",
-                                        "type": "string"
-                                      },
-                                      "output": {
-                                        "enum": [
-                                          "text"
-                                        ],
-                                        "type": "string"
-                                      },
-                                      "source": {
-                                        "enum": [
-                                          "node"
-                                        ],
-                                        "type": "string"
-                                      }
-                                    },
-                                    "required": [
-                                      "source",
-                                      "nodeId",
-                                      "output"
+                                  "source": {
+                                    "enum": [
+                                      "request"
                                     ],
-                                    "type": "object"
+                                    "type": "string"
                                   }
-                                ]
+                                },
+                                "required": [
+                                  "source",
+                                  "field"
+                                ],
+                                "type": "object"
                               }
                             },
                             "required": [

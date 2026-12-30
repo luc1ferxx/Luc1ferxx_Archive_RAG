@@ -10,6 +10,8 @@ import {
   DOTTED_ABBREVIATION_PATTERN,
   FACT_TERM_ALIASES,
   GROUPED_SOURCE_LABEL_PATTERN,
+  NAMED_SOURCE_LABEL_PATTERN,
+  ROUND_SOURCE_LABEL_PATTERN,
   LINE_MARK_PATTERN,
   MORE_ABBREVIATIONS,
   NEGATIVE_POLARITY_PATTERN,
@@ -693,6 +695,10 @@ export const stripNumericValueSurfaces = (value = "") => {
 export const stripSourceLabels = (value = "") =>
   String(value ?? "").replace(SOURCE_LABEL_PATTERN, "").trim();
 
+// For text that is read: without the space that the label leaves in "in two steps [Source 1]."
+export const removeSourceLabels = (value = "") =>
+  stripSourceLabels(value).replace(/(?<=\S)[^\S\n]+(?=[。，；：！？]|[.,;:!?]?(?:\s|$))/g, "");
+
 export const stripClaimLeadLabel = (value = "") =>
   stripSourceLabels(value)
     .replace(/^[-*]\s+/, "")
@@ -707,13 +713,16 @@ export const extractSourceRanks = (value = "") =>
   ).filter((rank) => Number.isInteger(rank) && rank > 0);
 
 export const normalizeGroupedSourceLabels = (value = "") =>
-  String(value ?? "").replace(GROUPED_SOURCE_LABEL_PATTERN, (group) =>
-    // The pattern admits only source words, separators, and ranks, so every
-    // number in the group is a rank, including the bare ones in [Sources 1, 3].
-    [...group.matchAll(/\d+/g)]
-      .map((match) => `[Source ${match[0]}]`)
-      .join(" ")
-  );
+  String(value ?? "")
+    .replace(ROUND_SOURCE_LABEL_PATTERN, "[$1]")
+    .replace(NAMED_SOURCE_LABEL_PATTERN, "$1")
+    .replace(GROUPED_SOURCE_LABEL_PATTERN, (group) =>
+      // The pattern admits only source words, separators, and ranks, so every
+      // number in the group is a rank, including the bare ones in [Sources 1, 3].
+      [...group.matchAll(/\d+/g)]
+        .map((match) => `[Source ${match[0]}]`)
+        .join(" ")
+    );
 
 export const normalizeNumericAnchor = (value = "") => {
   const compact = normalizeNumericSyntax(value)

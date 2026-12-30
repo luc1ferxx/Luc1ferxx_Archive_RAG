@@ -86,7 +86,6 @@ test("a document's name stays above the claims that are kept, and goes with the 
       "Payment is due in 45 days. [Source 1]",
       "gamma.pdf:",
       "Payment is due in 30 days. [Source 2]",
-      "Gaps or uncertainty",
     ].join("\n")
   );
 });
@@ -111,14 +110,13 @@ test("a document's name is not printed above a claim about another document", ()
   assert.equal(text, "The penalty is 5% of the price. [Source 1]\nPayment is due in 45 days. [Source 1]");
 });
 
-test("a sentence cut in two parts ends in one mark", () => {
+test("a sentence checked in two parts is written whole when both hold, else only the part that does", () => {
   const sentence = "The supplier must deliver in 5 days, and the buyer must pay in 30 days.";
-  const { text } = finalizeGroundedAnswer({
-    answerText: `${sentence} [Source 1]\nThe goods are blue. [Source 1]`,
-    citations: [{ rank: 1, docId: "alpha", fileName: "alpha.pdf", excerpt: sentence }],
-  });
+  const citations = [{ rank: 1, docId: "alpha", fileName: "alpha.pdf", excerpt: sentence }];
+  const write = (answer) => finalizeGroundedAnswer({ answerText: `${answer} [Source 1]\nThe goods are blue. [Source 1]`, citations }).text;
 
-  assert.equal(text, "The supplier must deliver in 5 days. [Source 1]\nthe buyer must pay in 30 days. [Source 1]");
+  assert.equal(write(sentence), `${sentence} [Source 1]`);
+  assert.equal(write(sentence.replace("30", "90")), "The supplier must deliver in 5 days. [Source 1]");
 });
 
 test("an answer of headings and document names alone states nothing", () => {

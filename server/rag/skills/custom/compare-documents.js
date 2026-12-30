@@ -4,6 +4,7 @@ import {
   buildPriorFindingsSection,
   buildSelectedDocumentsSection,
   executeCustomRag,
+  takeStepRequest,
 } from "./custom-skill-contract.js";
 
 export const COMPARE_DOCUMENTS_SKILL_ID = "compare_documents";
@@ -22,7 +23,7 @@ const buildCompareQuestion = ({ question, documents = [], priorFindings }) => {
     "Create a concise citation-backed document comparison across the selected documents.",
     "Use only document evidence. Do not infer common ground, differences, conflicts, or missing terms.",
     "Organize the answer as Document Comparison, Common Ground, Differences, Conflicts, Missing Terms, and Evidence Limits.",
-    "Every evidence-backed bullet must include source citations from the relevant documents. If a category is not supported, say it is not specified.",
+    "End every bullet with the sources that say it, as in [Source 2]. If a category is not supported, say it is not specified.",
     buildSelectedDocumentsSection(documents),
     buildPriorFindingsSection(priorFindings),
     `Original request: ${normalizeText(question)}`,
@@ -64,19 +65,27 @@ export const createCompareDocumentsSkill = () => ({
       docIds,
       accessScope,
     });
+    const comparisonRequest = takeStepRequest(question, "comparison");
     const compareQuestion = buildCompareQuestion({
-      question,
+      question: comparisonRequest,
       documents: selectedDocuments,
       priorFindings,
     });
     const value = await executeCustomRag({
       ragService,
       docIds,
-      question,
+      question: comparisonRequest,
       prompt: compareQuestion,
       accessScope,
-      retrievalPlan,
+      retrievalPlan: retrievalPlan && {
+        ...retrievalPlan,
+        retrievalQueries: retrievalPlan.retrievalQueries?.map((planned) => ({
+          ...planned,
+          query: planned.query.replace(question, () => comparisonRequest),
+        })),
+      },
       forceComparison: true,
+      isComparison: true,
     });
 
     return {

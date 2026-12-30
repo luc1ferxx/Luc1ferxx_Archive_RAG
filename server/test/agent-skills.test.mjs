@@ -243,6 +243,60 @@ test("custom skill prompts screen a file name that addresses the model, also in 
   }
 });
 
+test("each step of a request for two searches and writes its own part, and the review is no comparison", async () => {
+  const comparison = "Compare A and B in how they use tools.";
+  const review = "Then review the risks of these approaches.";
+  const rest = "Cite both papers.";
+  const question = `${comparison} ${review} ${rest}`;
+  const run = async (skillId, input) => {
+    let call;
+
+    await createDefaultSkillRegistry().get(skillId).execute({
+      docIds: ["doc-1", "doc-2"],
+      priorFindings: "A calls a calculator. [Source 4]",
+      question,
+      ragService: {
+        chat: async (_docIds, prompt, options) => {
+          call = { prompt, ...options };
+
+          return { abstained: false, citations: [], text: "No supported finding." };
+        },
+        listDocuments: () => [],
+      },
+      retrievalPlan: { phase: "primary", retrievalQueries: [{ id: "primary", primary: true, query: question }] },
+      ...input,
+    });
+    return {
+      ...call.skillRequest,
+      queries: call.retrievalPlan.retrievalQueries.map(({ query }) => query),
+      // The numbers of the step before are not the ones of this step.
+      showsSourceNumber: call.prompt.includes("[Source 4]"),
+    };
+  };
+
+  assert.deepEqual(await run("compare_documents"), {
+    forceComparison: true,
+    isComparison: true,
+    queries: [`${comparison} ${rest}`],
+    question: `${comparison} ${rest}`,
+    showsSourceNumber: false,
+  });
+  assert.deepEqual(await run("risk_review"), {
+    forceComparison: true,
+    isComparison: false,
+    queries: [`${review} ${rest}`, question],
+    question: `${review} ${rest}`,
+    showsSourceNumber: false,
+  });
+
+  // One sentence for both, or for the review alone, stays as it is.
+  for (const whole of ["Compare A and B and list the risks.", "Review the risks. Cite the contract."]) {
+    const asked = await run("risk_review", { question: whole, retrievalPlan: { phase: "primary", retrievalQueries: [{ query: whole }] } });
+
+    assert.deepEqual([asked.question, asked.queries], [whole, [whole]]);
+  }
+});
+
 test("built-in skill registry selects arxiv import for topic fetches", () => {
   const registry = createBuiltInSkillRegistry();
   const selectedSkills = registry.select({
