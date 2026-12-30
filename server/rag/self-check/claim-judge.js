@@ -376,7 +376,8 @@ const buildCacheKey = ({
     .update(
       JSON.stringify([
         claimText,
-        evidence.map(({ rank, text }) => [rank, text]),
+        // The steps of an answer number the same passage anew: its number counts only in a claim that names it.
+        evidence.map(({ rank, text }) => [/\bSource \d/.test(claimText) ? rank : null, text]),
         ...(temperature === null ? [] : [{ temperature }]),
       ])
     )

@@ -527,6 +527,25 @@ test("a weak dense score does not rescue insufficient query-term coverage", asyn
   );
 });
 
+test("a comparison asks each document for an identifier of the question, not for the name of the other document", () => {
+  const compare = (queryText, texts) =>
+    assessComparisonConfidence({
+      docIds: Object.keys(texts),
+      perDocumentResults: new Map(
+        Object.entries(texts).map(([docId, text]) => {
+          const result = makeResult({ id: docId, score: 0.8, text });
+
+          return [docId, [{ ...result, document: { ...result.document, metadata: { ...result.document.metadata, docId, fileName: `2310-${docId}.pdf` } } }]];
+        })
+      ),
+      queryText,
+    }).confident;
+  const papers = { "rag-knowledge": "RAG retrieves passages for a query and scores each document.", "self-rag": "Self-RAG retrieves passages on demand and scores each document." };
+
+  assert.equal(compare("Compare how RAG and Self-RAG retrieve passages and score query-document pairs.", papers), true);
+  assert.equal(compare("Compare how they retrieve passages for ABC-123.", papers), false);
+});
+
 test("a result carrying no dense score keeps the original coverage behaviour", async () => {
   // Reranked or sparse-only results may arrive without a vectorScore, and those
   // must not be silently promoted by a bypass that cannot evaluate them.

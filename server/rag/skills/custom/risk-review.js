@@ -1,9 +1,11 @@
 import { normalizeTrimmedText as normalizeText } from "../../../lib/normalize-text.js";
+import { routeQuery } from "../../query-router.js";
 import {
   CUSTOM_RAG_SKILL_CONTRACT,
   buildPriorFindingsSection,
   buildSelectedDocumentsSection,
   executeCustomRag,
+  takeStepRequest,
 } from "./custom-skill-contract.js";
 
 export const RISK_REVIEW_SKILL_ID = "risk_review";
@@ -25,7 +27,7 @@ const buildRiskQuestion = ({ question, documents = [], priorFindings }) => {
     "Perform a concise citation-backed risk review from the selected documents.",
     "Identify risks, gaps, contradictions, exceptions, missing terms, and uncertainty. Use only document evidence.",
     "Do not guess. If a risk, gap, or exception is not supported by the selected documents, say it is not specified.",
-    "Return concise bullets grouped as Risks, Gaps, Conflicts Or Exceptions, and Evidence Limits. Put source citations on every evidence-backed bullet.",
+    "Return concise bullets grouped as Risks, Gaps, Conflicts Or Exceptions, and Evidence Limits. End every bullet with the sources that say it, as in [Source 2].",
     buildSelectedDocumentsSection(documents),
     buildPriorFindingsSection(priorFindings),
     `Original request: ${normalizeText(question)}`,
@@ -67,18 +69,33 @@ export const createRiskReviewSkill = () => ({
       docIds,
       accessScope,
     });
+    const reviewQuestion = takeStepRequest(question, "review");
     const riskQuestion = buildRiskQuestion({
-      question,
+      question: reviewQuestion,
       documents: selectedDocuments,
       priorFindings,
     });
     const value = await executeCustomRag({
       ragService,
       docIds,
-      question,
+      question: reviewQuestion,
       prompt: riskQuestion,
       accessScope,
-      retrievalPlan,
+      retrievalPlan:
+        retrievalPlan?.phase === "primary" && reviewQuestion !== question
+          ? {
+              ...retrievalPlan,
+              // The whole request says what the risks are of.
+              retrievalQueries: [reviewQuestion, question].map((query, index) => ({
+                id: index === 0 ? "primary" : "whole-request",
+                label: index === 0 ? "Review request" : "Whole request",
+                query,
+                primary: index === 0,
+              })),
+            }
+          : retrievalPlan,
+      // Each document is searched where the whole request compares them.
+      forceComparison: routeQuery({ docIds, query: question }).mode === "compare",
     });
 
     return {

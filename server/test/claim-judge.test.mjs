@@ -291,6 +291,16 @@ test("the same claim and evidence are judged once", async (t) => {
   assert.equal(calls.length, 1);
   assert.equal(again.claims[0].supported, true);
   assert.equal(again.judge.cachedClaimCount, 1);
+
+  // Also where the answer of two steps gives the passage another number.
+  const citations = [{ ...CITATION, docId: "other", evidenceText: "The goods are blue." }, CITATION];
+  const renumbered = await judgeClaimSupport({
+    citations,
+    claimSupport: evaluateClaimSupport({ answerText: `${PARAPHRASE} [Source 2]`, citations }),
+    complete: judgeSaying(false, calls),
+  });
+
+  assert.deepEqual([calls.length, renumbered.claims[0].supportedSourceRanks], [1, [2]]);
 });
 
 const ALICE = { userId: "alice", workspaceId: "acme" };

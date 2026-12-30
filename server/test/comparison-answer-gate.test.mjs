@@ -14,6 +14,7 @@ import { analyzeComparison } from "../rag/comparison-engine.js";
 import { alignComparisonEvidence } from "../rag/evidence-aligner.js";
 import { evaluateClaimSupport } from "../rag/agent-self-check.js";
 import { attachRetrievedEvidence } from "../rag/citations.js";
+import { resetClaimJudgeCache } from "../rag/self-check/claim-judge.js";
 
 const QUERY = "Compare the remote work policy.";
 const originalDataDirectory = getRagDataDirectory();
@@ -392,3 +393,79 @@ for (const heading of ["Notice Period", "## Notice Period"]) {
     ]);
   });
 }
+
+// Two papers, each about its own system: no sentence of one stands in the other.
+const OWN_TEXTS = [
+  { docId: "alpha", fileName: "alpha.pdf", pageContent: "The language model inserts a calculator call where the result lowers its loss." },
+  { docId: "gamma", fileName: "gamma.pdf", pageContent: "Between two reasoning steps the agent searches Wikipedia for a page." },
+];
+
+test("a comparison that fails as a whole keeps the whole sentences the judge confirms, below their document", async () => {
+  const modelAnswer = [
+    "Summary:",
+    "- Both systems are the same. [Source 1, Source 2]",
+    "Differences:",
+    "- The first system places calls to a calculator by itself and keeps the useful ones. [Source 1: alpha.pdf]",
+    "- The other system looks things up in an encyclopedia while it reasons. (Source 2)",
+    "Gaps or uncertainty:",
+    "- Neither excerpt says how much it costs. [Source 1, Source 2]",
+  ].join("\n");
+  const write = async (isTrue) => {
+    resetClaimJudgeCache();
+    configureOpenAIProvider({
+      completeText: async (prompt) => {
+        const claims = [...String(prompt).matchAll(/^Claim (\d+) (.*)$/gm)];
+
+        return claims.length > 0
+          ? JSON.stringify({ verdicts: claims.map(([, claim, text]) => ({ claim: Number(claim), supported: isTrue(text) })) })
+          : modelAnswer;
+      },
+    });
+
+    return writeComparisonAnswer({ query: QUERY, resolvedQuery: QUERY, ...buildComparison(OWN_TEXTS) });
+  };
+
+  const { text, trace } = await write((claim) => !/Both|Neither/.test(claim));
+
+  assert.equal(
+    text,
+    [
+      "Per document:",
+      "alpha.pdf:",
+      "- The first system places calls to a calculator by itself and keeps the useful ones. [Source 1]",
+      "gamma.pdf:",
+      "- The other system looks things up in an encyclopedia while it reasons. [Source 2]",
+    ].join("\n")
+  );
+  assert.equal(trace.modelRejectReason.fallback, "confirmed_statements");
+  assertCodesAndCountsOnly(trace.modelRejectReason);
+
+  // One document alone is no comparison.
+  for (const isTrue of [(claim) => /first system/.test(claim), () => false]) {
+    assert.equal((await write(isTrue)).abstained, true);
+  }
+});
+
+test("texts of their own keep the order of the search, not the page with the most numbers", () => {
+  const document = (docId, texts) => [
+    docId,
+    texts.map((pageContent, index) => ({
+      document: { id: `${docId}:${index}`, metadata: { chunkIndex: index * 5, docId, fileName: `${docId}.pdf`, pageNumber: index + 1 }, pageContent },
+      score: 0.9 - index / 10,
+    })),
+  ];
+  const alignment = alignComparisonEvidence({
+    documents: [{ docId: "a", fileName: "a.pdf" }, { docId: "b", fileName: "b.pdf" }],
+    perDocumentResults: new Map([
+      document("a", ["The model calls a tool.", "A call is kept when it helps.", "Tools have limits.", "[1] 2019. 2:14. [2] 2020. 3:15. [3] 2021. 4:16."]),
+      document("b", ["The agent acts.", "It reasons first.", "It can fail.", "It asks a person."]),
+    ]),
+    query: QUERY,
+  });
+  const pagesOfA = (options) =>
+    prepareComparisonSourceBundle({ alignment, ...options }).citations.filter(({ docId }) => docId === "a").map(({ pageNumber }) => pageNumber);
+
+  assert.deepEqual(pagesOfA({ inSearchOrder: true }).slice(0, 3).sort(), [1, 2, 3]);
+  // Versions of one text differ in a number.
+  assert.ok(pagesOfA({}).includes(4));
+});

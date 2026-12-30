@@ -1,5 +1,7 @@
 import { normalizeTrimmedText as normalizeText } from "../../../lib/normalize-text.js";
 import { screenUntrustedText } from "../../prompt-injection-screen.js";
+import { COMPARE_DOCUMENTS_SIGNAL_PATTERN } from "../../query-router.js";
+import { stripSourceLabels } from "../../self-check/text.js";
 import {
   SKILL_EFFECTS,
   SKILL_IDEMPOTENCY,
@@ -74,8 +76,9 @@ export const buildSelectedDocumentsSection = (documents = []) =>
  * are context for avoiding repeated work, never evidence for a final claim.
  */
 export const buildPriorFindingsSection = (priorFindings) => {
-  // An answer quotes the documents and their file names.
-  const text = normalizeText(screenUntrustedText(priorFindings).text);
+  // An answer quotes the documents and their file names. Its source numbers
+  // are not the ones of this step.
+  const text = normalizeText(stripSourceLabels(screenUntrustedText(priorFindings).text).replace(/ +(?=[.;\n]|$)/g, ""));
 
   if (!text) {
     return "";
@@ -88,10 +91,30 @@ export const buildPriorFindingsSection = (priorFindings) => {
   ].join("\n\n");
 };
 
+const STEP_SIGNALS = {
+  comparison: COMPARE_DOCUMENTS_SIGNAL_PATTERN,
+  review: /\b(?:risks?|gaps?|exceptions?|conflicts?|contradictions?|uncertaint(?:y|ies)|red flags?)\b|风险|缺口|例外|冲突|矛盾|不确定/i,
+};
+
+/**
+ * The request without the sentences that are only for the other step: "Compare A and B in how they use tools. Then
+ * review the risks." With the whole of it each step found, and wrote, what the other did.
+ */
+export const takeStepRequest = (question, step) => {
+  const { [step]: own, ...others } = STEP_SIGNALS;
+  const sentences = normalizeText(question).split(/(?<=[.!?])\s+|(?<=[。！？])/u);
+
+  return sentences.some((sentence) => own.test(sentence))
+    ? sentences.filter((sentence) => own.test(sentence) || !Object.values(others).some((other) => other.test(sentence))).join(" ")
+    : question;
+};
+
 // Keep the composed message for chat adapters. The document service uses
 // the original request for retrieval, including quoted phrases and identifiers.
+// forceComparison: each document is searched. isComparison: and the answer has
+// the sections and the checks of a comparison.
 export const executeCustomRag = ({
-  ragService, docIds, question, prompt, accessScope, retrievalPlan, forceComparison = false,
+  ragService, docIds, question, prompt, accessScope, retrievalPlan, forceComparison = false, isComparison = false,
 }) => ragService.chat(docIds, prompt, {
   sessionId: null,
   userId: null,
@@ -99,5 +122,5 @@ export const executeCustomRag = ({
   includeRetrievedContexts: true,
   accessScope,
   retrievalPlan,
-  skillRequest: { question, forceComparison },
+  skillRequest: { question, forceComparison, isComparison },
 });

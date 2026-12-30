@@ -14,6 +14,11 @@ test("grouped source labels expand to one bracket per rank in every common form"
     ["[Source 1; Source 2 ]", "[Source 1] [Source 2]"],
     ["[来源 1、来源 3]", "[Source 1] [Source 3]"],
     ["[Source 2, Source 10, Source 11]", "[Source 2] [Source 10] [Source 11]"],
+    // With the name of the file, as the context of the model shows it, and in round brackets.
+    ["[Source 1: a-1.pdf]", "[Source 1]"],
+    ["[Source 2: a.pdf; Source 1, b.docx, page 3]", "[Source 2] [Source 1]"],
+    ["(Source 1)", "[Source 1]"],
+    ["（来源 2、来源 3）", "[Source 2] [Source 3]"],
   ];
 
   for (const [input, expected] of cases) {
@@ -22,7 +27,9 @@ test("grouped source labels expand to one bracket per rank in every common form"
 });
 
 test("grouped source label normalization never splits or merges single labels", () => {
-  assert.equal(normalizeGroupedSourceLabels("[Source 12]"), "[Source 12]");
+  for (const text of ["[Source 12]", "[Source 1: see 30 days]", "(source 1 shows it)", "the source (1)"]) {
+    assert.equal(normalizeGroupedSourceLabels(text), text);
+  }
   assert.equal(
     normalizeGroupedSourceLabels("see [Source 3] and [Source 4]"),
     "see [Source 3] and [Source 4]"

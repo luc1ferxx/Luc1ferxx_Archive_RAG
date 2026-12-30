@@ -325,12 +325,13 @@ const attachPlanMetadata = (payload, { modelRoute = null, promptTemplate = null 
   return payload;
 };
 
-const buildBindingSchema = ({ inputSpec, outputTypes }) => {
+const buildBindingSchema = ({ input, inputSpec, outputTypes }) => {
   const requestFields = Object.entries(EXECUTION_REQUEST_FIELD_TYPES)
     .filter(([, type]) => isAssignableValueType(type, inputSpec.type))
     .map(([field]) => field);
+  // What is asked comes from the request: a model gave a review the comparison before it as its question.
   const outputs = [...outputTypes]
-    .filter(([, type]) => isAssignableValueType(type, inputSpec.type))
+    .filter(([, type]) => input !== "question" && isAssignableValueType(type, inputSpec.type))
     .map(([output]) => output);
   const alternatives = [
     ...(requestFields.length > 0
@@ -392,7 +393,7 @@ export const buildDagPlannerResponseFormat = ({
           Object.entries(capability.inputSchema ?? {})
             .map(([input, inputSpec]) => [
               input,
-              buildBindingSchema({ inputSpec: inputSpec ?? {}, outputTypes }),
+              buildBindingSchema({ input, inputSpec: inputSpec ?? {}, outputTypes }),
             ])
             .filter(([, schema]) => schema)
         )

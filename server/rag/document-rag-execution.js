@@ -815,6 +815,7 @@ const returnEvidence = ({ route, traceFields, confidence, bundle, evidenceSummar
 
 const executeComparisonRag = async ({
   evidenceOnly,
+  isComparison,
   accessScope = null,
   agentRetrievalPlan,
   docIds,
@@ -906,14 +907,10 @@ const executeComparisonRag = async ({
     };
   }
 
-  const { trace: answerTrace, ...generatedAnswer } = await writeComparisonAnswer({
-    query,
-    resolvedQuery,
-    bundle,
-    analysis,
-    preferenceBlock,
-    skillPrompt,
-  });
+  const request = { query, resolvedQuery, bundle, preferenceBlock, skillPrompt };
+  const { trace: answerTrace, ...generatedAnswer } = await (isComparison
+    ? writeComparisonAnswer({ ...request, analysis })
+    : writeQaAnswer(request));
 
   // The writer's trace-only diagnostics (why the model's comparison answer
   // was replaced; codes and counts only) go to the trace, never into the
@@ -927,7 +924,8 @@ const executeComparisonRag = async ({
       ...generatedAnswer,
       retrievedContexts: bundle.retrievedContexts,
       evidenceSummary,
-      comparisonAnalysisSummary,
+      // With it the answer is checked as a comparison.
+      ...(isComparison ? { comparisonAnalysisSummary } : {}),
       retrieval,
     },
   };
@@ -1105,6 +1103,7 @@ export const QA_CONTEXT_MIN_COVERAGE = 0;
 
 const runDocumentRag = ({
   evidenceOnly,
+  isComparison,
   accessScope,
   docIds,
   preferenceBlock,
@@ -1118,6 +1117,7 @@ const runDocumentRag = ({
     ? executeComparisonRag({
         ...retrievalInputs,
         evidenceOnly,
+        isComparison,
         accessScope,
         docIds,
         preferenceBlock,
@@ -1147,6 +1147,8 @@ export const executeDocumentRag = async ({
   evidenceOnly = false,
   forceComparison = false,
   skillPrompt = null,
+  // Another step reads each document too, but its answer is no comparison.
+  isComparison = !skillPrompt || forceComparison,
   accessScope = null,
   agentRetrievalPlan = null,
   docIds,
@@ -1219,6 +1221,7 @@ export const executeDocumentRag = async ({
 
   const execution = await runDocumentRag({
     evidenceOnly,
+    isComparison,
     skillPrompt,
     accessScope,
     docIds,

@@ -137,7 +137,7 @@
             ],
             "source": "agent-query-planner"
           },
-          "riskQuestion": "Perform a concise citation-backed risk review from the selected documents.\n\nIdentify risks, gaps, contradictions, exceptions, missing terms, and uncertainty. Use only document evidence.\n\nDo not guess. If a risk, gap, or exception is not supported by the selected documents, say it is not specified.\n\nReturn concise bullets grouped as Risks, Gaps, Conflicts Or Exceptions, and Evidence Limits. Put source citations on every evidence-backed bullet.\n\nSelected documents:\n- security-policy.pdf\n\nOriginal request: Review this policy for risks and gaps.",
+          "riskQuestion": "Perform a concise citation-backed risk review from the selected documents.\n\nIdentify risks, gaps, contradictions, exceptions, missing terms, and uncertainty. Use only document evidence.\n\nDo not guess. If a risk, gap, or exception is not supported by the selected documents, say it is not specified.\n\nReturn concise bullets grouped as Risks, Gaps, Conflicts Or Exceptions, and Evidence Limits. End every bullet with the sources that say it, as in [Source 2].\n\nSelected documents:\n- security-policy.pdf\n\nOriginal request: Review this policy for risks and gaps.",
           "selectedDocumentCount": 1,
           "skillId": "risk_review",
           "skillKind": "custom",

@@ -13,7 +13,12 @@ export const selectComparisonSources = ({ documents, query, requirements, retrie
   const { areVersionsOfOneText, shouldShortCircuitNoMaterialDifference: isSame } = retrieved;
   const share = Math.floor(getMaxComparisonSources() / documents.length);
   const select = (resultsPerDocument) => {
-    const bundle = prepareComparisonSourceBundle({ alignment: retrievalAlignment, requirements, resultsPerDocument });
+    const bundle = prepareComparisonSourceBundle({
+      alignment: retrievalAlignment,
+      inSearchOrder: !areVersionsOfOneText,
+      requirements,
+      resultsPerDocument,
+    });
 
     return {
       bundle,

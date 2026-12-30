@@ -368,6 +368,7 @@ const filterQualifiedResults = (results, minimumScore, coverageOptions) =>
 const selectUsableResults = ({
   results,
   queryText = "",
+  anchorGroups = extractAnchorGroups(queryText),
   allowSemanticBypass = false,
   coverageOf = null,
   minCoverage = getMinQueryTermCoverage(),
@@ -378,7 +379,6 @@ const selectUsableResults = ({
     coverageOf,
     minCoverage,
   };
-  const anchorGroups = extractAnchorGroups(queryText);
   const strongAnchorAnalysis = analyzeAnchorCoverage(
     filterQualifiedResults(results, minimumScore, coverageOptions),
     anchorGroups
@@ -599,11 +599,25 @@ export const selectQaContext = ({ confidence, limit, minCoverage, queryText = ""
   return [...admitted, ...extras].slice(0, Math.max(limit, admitted.length));
 };
 
+/**
+ * The identifiers of the question that each compared document has to contain: "ABC-123". Not the name of one of them
+ * ("Self-RAG" is not in the paper it is compared with), and no plain word with a hyphen ("query-document").
+ */
+const listComparedAnchors = ({ perDocumentResults, queryText }) => {
+  const fileNames = [...perDocumentResults.values()].flatMap(([result]) => normalizeSearchText(result?.document.metadata?.fileName ?? ""));
+
+  return extractAnchorGroups(queryText).filter(
+    ({ label, normalizedValue, type }) =>
+      type !== "code" || (/[\dA-Z]/.test(label) && !fileNames.some((fileName) => fileName.includes(normalizedValue)))
+  );
+};
+
 export const assessComparisonConfidence = ({
   docIds,
   perDocumentResults,
   queryText = "",
 }) => {
+  const anchorGroups = listComparedAnchors({ perDocumentResults, queryText });
   const usableResultsByDoc = new Map();
   const selectionsByDoc = new Map();
   let coveredDocumentCount = 0;
@@ -613,6 +627,7 @@ export const assessComparisonConfidence = ({
     const selection = selectUsableResults({
       results,
       queryText,
+      anchorGroups,
       // Comparison opts in for every candidate (QA only for those a
       // cross-language rewrite found): see hasEnoughQueryCoverage for why the same
       // lexical measure means something different here than in single-document QA.

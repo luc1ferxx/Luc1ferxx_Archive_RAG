@@ -347,6 +347,35 @@ test("validateExecutionGraph rejects an output reference to a node whose skill h
   );
 });
 
+test("a step is asked what the user asked, not the answer of the step before it", () => {
+  const plan = (question) =>
+    validateExecutionGraph({
+      graph: createExecutionGraph({
+        nodes: [
+          {
+            nodeId: "compare",
+            skillId: "compare_documents",
+            dependsOn: [],
+            failurePolicy: EXECUTION_GRAPH_FAILURE_POLICIES.abstain,
+            inputBindings: { docIds: requestField("docIds"), question: requestField("question") },
+          },
+          {
+            nodeId: "risk",
+            skillId: "risk_review",
+            dependsOn: ["compare"],
+            failurePolicy: EXECUTION_GRAPH_FAILURE_POLICIES.abstain,
+            inputBindings: { docIds: requestField("docIds"), priorFindings: nodeOutput("compare", "text"), question },
+          },
+        ],
+      }),
+      ...baseContext(),
+    }).errors.map(({ code, message }) => [code, message]);
+
+  assert.deepEqual(plan(nodeOutput("compare", "text")), [
+    [EXECUTION_GRAPH_REASON_CODES.illegalOutputReference, "Node risk input question must bind to the request field question."],
+  ]);
+});
+
 test("validateExecutionGraph rejects an output field absent from the upstream outputSchema", () => {
   const graph = createExecutionGraph({
     nodes: [
