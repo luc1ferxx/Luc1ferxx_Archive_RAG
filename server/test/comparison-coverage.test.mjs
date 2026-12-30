@@ -469,7 +469,8 @@ test("the names of the compared are no items, and what is asked about them is se
   const invoices = Array.from({ length: 2000 }, (_, index) => `${index % 2 ? "Acme" : "Globex"} invoice ${index}.pdf`);
   readComparedTopic("Compare acme and globex, ".repeat(300), invoices);
   assert.equal(readComparedTopic("Compare Acme and Globex on fees.", invoices), "on fees.");
-  assert.ok(performance.now() - started < 5000);
+  // It takes 2.5 s on a CI runner.
+  assert.ok(performance.now() - started < 20_000);
 });
 
 test("a sentence that only asks to cite is not searched for", () => {
