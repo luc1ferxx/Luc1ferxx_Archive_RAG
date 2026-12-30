@@ -704,6 +704,12 @@ export const createReplanResult = async ({
     return refuse(REPLAN_REASON_CODES.budgetExhausted, "No skill budget remains.");
   }
 
+  // It has seen a difference that does not fit into its sources. Another
+  // search can miss it, and would then call the documents the same.
+  if (toArray(nodeRuns).some((run) => run?.result?.value?.comparisonAnalysisSummary?.differenceOutsideSources)) {
+    return refuse(REPLAN_REASON_CODES.noProgress, "The excerpts that differ exceed the comparison source limit.");
+  }
+
   const completedNodeRuns = toArray(nodeRuns).filter((run) => SETTLED_OK.has(run?.status));
   const settledNodeIds = new Set(
     completedNodeRuns.map((run) => normalizeText(run?.nodeId))

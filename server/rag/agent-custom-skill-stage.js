@@ -646,5 +646,14 @@ export const runCustomSkillStage = async ({
     status: run.status,
   });
 
-  return run.results;
+  // What a step said before it was read again is no part of the answer: the
+  // check of the final text would report its refusal as a gap.
+  const retry = replans.find(({ beforeNodeIds, choice }) => choice && beforeNodeIds);
+  const isReadAgain = retry && run.nodeRuns.some(({ dependsOn, nodeId, result }) =>
+    result?.ok && dependsOn.length === 0 && !retry.beforeNodeIds.includes(nodeId));
+
+  return isReadAgain
+    ? run.nodeRuns.flatMap(({ nodeId, result }) =>
+        result && nodeId !== retry.observation.nodeId ? [result] : [])
+    : run.results;
 };

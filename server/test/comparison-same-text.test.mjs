@@ -401,10 +401,12 @@ test("more documents than sources to show the difference with are not called the
   // With a source, the finalizer would put its own sentence in place of the advice.
   assert.deepEqual(differs.response.citations, []);
   assert.equal(differs.summary.shouldShortCircuitNoMaterialDifference, false);
+  assert.equal(differs.summary.differenceOutsideSources, true);
 
   const same = await compare(contracts(5, 5));
 
   assert.match(same.response.text, NO_DIFFERENCE);
+  assert.ok(!same.summary.differenceOutsideSources);
 });
 
 const WORSE_THAN_COMPLETE = /worded in another way at least in the passages below/;

@@ -46,7 +46,7 @@ const repair = ({ observation }) => ({
 // Run the real outer plan, LangGraph scheduler, Skill contracts, fenced
 // lifecycle and finalizer. Only planning and document answers are fixtures.
 const execute = async ({
-  covered = ["A"], repaired = covered, patch = repair, nodes = initial, maxCustomSkillCalls, refused = false,
+  covered = ["A"], repaired = covered, patch = repair, nodes = initial, maxCustomSkillCalls, refused = false, first = {},
 } = {}) => {
   const agentRunService = createAgentRunService({ agentRunStore: createInMemoryAgentRunStore() });
   const calls = [];
@@ -78,7 +78,7 @@ const execute = async ({
         const retry = comparing && calls.length > 0;
         const idsToCite = retry ? repaired : comparing ? covered : ids;
         const citations = idsToCite.map(docId => ({
-          docId, fileName: docId + ".pdf", pageNumber: 1, excerpt: "private passage",
+          docId, fileName: docId + ".pdf", pageNumber: 1, excerpt: "private passage. Supplemental evidence. Private finding.",
         }));
         const isRefused = refused && calls.length === 0;
         calls.push({ ids, phase: retrievalPlan?.phase, prompt });
@@ -86,8 +86,9 @@ const execute = async ({
           abstained: isRefused || !citations.length,
           citations,
           text: citations.length && !isRefused
-            ? (summary || retry ? "Supplemental evidence" : "Private finding") + " [Source 1]"
+            ? (summary || retry ? "Supplemental evidence" : "Private finding") + citations.map((_, i) => ` [Source ${i + 1}]`).join("")
             : "Insufficient evidence.",
+          ...(calls.length === 1 ? first : {}),
         };
       },
     },
@@ -97,7 +98,7 @@ const execute = async ({
   assert.equal(response.status, 200);
   const stored = await agentRunService.getRun({ accessScope, runId: response.body.agentRunId });
   const record = stored.events.find(event => event.type === "skill_graph_planned").payload;
-  return { calls, decisions, record, stored, used: response.body.agentObservability.budget.used.customSkillCalls };
+  return { body: response.body, calls, decisions, record, stored, used: response.body.agentObservability.budget.used.customSkillCalls };
 };
 
 test("a checked two-call option reuses the authorized bindings and records the model choice", async () => {
@@ -122,11 +123,15 @@ test("where the rules plan, a comparison without an answer is done again, once, 
 
   // An empty read, and a comparison refused although it had excerpts of both documents.
   for (const first of [{ covered: [] }, { covered: docIds, refused: true }]) {
-    const { calls, record } = await execute({ ...first, repaired: docIds, patch });
+    const { body, calls, record } = await execute({ ...first, repaired: docIds, patch });
     assert.equal(record.replans[0].decision, "applied");
     assert.deepEqual(record.graph.nodeIds, ["compare", "evidence_retry", "after_retry"]);
     assert.deepEqual(phases({ calls }), ["primary", "follow_up", "primary"]);
     assert.match(calls[2].prompt, /Supplemental evidence/u);
+    // The refusal is no part of the answer, so its check finds no gap.
+    assert.equal(body.ragAbstained, false);
+    assert.match(body.agentAnswer, /^Supplemental evidence[^]*Private finding/u);
+    assert.equal(body.agentTrace.find(({ type }) => type === "self_check").status, "completed");
   }
 
   // Nothing there either: no third search, and the review still runs.
@@ -140,6 +145,17 @@ test("where the rules plan, a comparison without an answer is done again, once, 
     assert.equal(kept.record.replans[0].reasonCode, "replan_no_progress");
     assert.deepEqual(phases(kept), ["primary", "primary"]);
   }
+});
+
+test("a comparison with no room for the difference it has seen is not done again", async () => {
+  const { calls, decisions, record } = await execute({
+    covered: docIds,
+    first: { abstained: true, citations: [], comparisonAnalysisSummary: { differenceOutsideSources: true }, text: "Select fewer documents." },
+    patch: () => ({ choice: "retry_read" }),
+  });
+  assert.equal(decisions.length, 0);
+  assert.equal(record.replans[0].reasonCode, "replan_no_progress");
+  assert.deepEqual(calls.map((call) => call.phase), ["primary", "primary"]);
 });
 
 test("a missing, declined or tampered option cannot authorize a repair", async () => {

@@ -53,7 +53,7 @@ export const getEmptyReadChoiceDescriptor = () => emptyReadDescriptor;
 
 // Without an answer there is no cited part to preserve. A validated two-call
 // option allows a small model to decide without also generating graph syntax:
-// a 7B model asked for a patch replaced the waiting step, not the read.
+// given the choice, a 7B model wrote a patch of its own, never a legal one.
 const chooseEmptyRead = async context => {
   const { goal, observation, repairOption, trigger } = context;
   const completion = await completePlannerText(
