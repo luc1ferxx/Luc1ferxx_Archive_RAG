@@ -753,10 +753,10 @@ const addRetrievalStep = (retrieval, step) => {
 // Direct RAG already searches the individual items. Never replay an existing
 // query, recurse on an unresolved item, or start another pass on a follow-up.
 const fillComparisonGaps = async ({
-  accessScope, agentRetrievalPlan, docIds, evidenceRequirements, perDocumentResults,
+  accessScope, agentRetrievalPlan, docIds, evidenceRequirements, isComparison, perDocumentResults,
   plannedRetrievalQueries, resolvedQuery, retrieval, retrievalOptions,
 }) => {
-  const assess = () => assessComparisonConfidence({ docIds, perDocumentResults, queryText: resolvedQuery });
+  const assess = () => assessComparisonConfidence({ docIds, isComparison, perDocumentResults, queryText: resolvedQuery });
   let confidence = assess();
   const searches = [];
   const queries = [...plannedRetrievalQueries];
@@ -849,7 +849,7 @@ const executeComparisonRag = async ({
       docIds,
     });
   const { confidence, queries, searches } = await fillComparisonGaps({
-    accessScope, agentRetrievalPlan, docIds, evidenceRequirements, perDocumentResults,
+    accessScope, agentRetrievalPlan, docIds, evidenceRequirements, isComparison, perDocumentResults,
     plannedRetrievalQueries, resolvedQuery, retrieval, retrievalOptions,
   });
   const evidenceSummary = buildComparisonEvidenceSummary({

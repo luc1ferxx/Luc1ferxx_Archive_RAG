@@ -16,6 +16,7 @@ import {
 import {
   buildDirectAnswerModes,
   buildSynthesisAnswer,
+  listMissingParts,
   shouldFinalizeAgentAnswer,
 } from "./agent-synthesis.js";
 import { buildAgentResponse } from "./agent-response-builder.js";
@@ -450,10 +451,30 @@ export const finalizeAgentRun = async ({
         claimSupport: finalizer.claimSupport,
       })
     : null;
+  const missingParts = listMissingParts({
+    finalizer,
+    plan,
+    question,
+    results: [
+      ...rebasedCustomSkillResults,
+      ...(verifyMixedResearchGraph ? [{ ...effectiveResearchBrief, ok: true, skillId: "research_brief" }] : []),
+    ],
+  });
+
+  // A goal is not complete without them.
+  if (missingParts.length > 0) {
+    recordWorkingMemoryGaps?.({
+      gaps: missingParts.map((part) => ({ ...part, type: "insufficient_evidence" })),
+      phase: "final",
+    });
+  }
+
   const publicFinalizer = finalizer
     ? {
         ...finalizer,
-        text: finalAnswerProjection.text,
+        text: [missingParts.map(({ message }) => message).join("\n"), finalAnswerProjection.text]
+          .filter(Boolean)
+          .join("\n\n"),
         claimSupport: finalAnswerProjection.claimSupport,
       }
     : null;

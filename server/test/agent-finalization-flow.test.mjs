@@ -5,6 +5,8 @@ import {
   selectPrimaryCustomResult,
   selectRagSources,
 } from "../rag/agent-finalization-flow.js";
+import { configureOpenAIProvider, resetOpenAIProvider } from "../rag/openai.js";
+import { resetClaimJudgeCache } from "../rag/self-check/claim-judge.js";
 
 test("finalization flow selects sources from research, document, then custom skills", () => {
   assert.deepEqual(
@@ -821,6 +823,147 @@ test("a Skill that refuses without sources keeps its own advice", async () => {
       { skillId: "risk_review", text: "CFO approval is required for every refund." }
     ),
     refusal
+  );
+});
+
+// The answer of a request with two parts, and the gaps it leaves open.
+const finalizeParts = async (customSkillResults, { question = "Compare the contracts, then review the risks.", researchBrief, ...plan } = {}) => {
+  const open = [];
+  const { body } = await finalizeAgentRun({
+    addTraceStep: () => {},
+    buildAgentObservability: ({ agentMode }) => ({ agentMode }),
+    customSkillGraphExecuted: true,
+    customSkillResults: customSkillResults.map((result) => ({ ok: true, skillVersion: "1.0.0", ...result })),
+    docIds: ["doc-1"],
+    getAgentSkills: () => [],
+    getBudgetSnapshot: () => ({}),
+    plan: { mode: "skill_chain", skillChain: ["compare_documents", "risk_review"], ...plan },
+    question,
+    recordAgentTrace: async () => {},
+    recordWorkingMemoryClaimSupport: () => {},
+    recordWorkingMemoryGaps: ({ gaps }) =>
+      open.push(...gaps.filter(({ type }) => type === "insufficient_evidence").map(({ message }) => message)),
+    researchBrief,
+    trace: [],
+    workingMemory: {},
+  });
+
+  assert.equal(body.ragAnswer, body.agentAnswer);
+  assert.deepEqual(open, body.agentAnswer.split("\n").filter((line) => /is missing: |^缺少/.test(line)));
+  return body.agentAnswer;
+};
+const REFUND_RULE = "Every refund requires CFO approval.";
+const answered = (skillId, text = `${REFUND_RULE} [Source 1]`) => ({
+  skillId, text, citations: [{ rank: 1, docId: "doc-1", excerpt: REFUND_RULE }],
+});
+const refused = (skillId, text = "Select fewer documents.") => ({ skillId, text, abstained: true, citations: [] });
+
+test("an answer says which part of the request it does not have, and why", async () => {
+  const [comparison, review] = ["compare_documents", "risk_review"].map((skillId) => answered(skillId));
+  const kept = `${REFUND_RULE} [Source 1]`;
+  const unconfirmed = "this step gave no answer that the selected documents confirm.";
+  const falls = "The supplier can cancel at any time. [Source 1]";
+
+  assert.equal(await finalizeParts([comparison, review]), `${kept}\n\n${REFUND_RULE} [Source 2]`);
+  // What a step refused with, in the language of the question. Of two attempts, the last.
+  const noComparison = `The comparison is missing: Select fewer documents.\n\n${kept}`;
+  assert.equal(await finalizeParts([refused("compare_documents", "No evidence."), refused("compare_documents"), review]), noComparison);
+  assert.equal(
+    await finalizeParts([refused("compare_documents"), review], { question: "Compare 采购合同.pdf and 供应商协议.pdf. Then review the risks." }),
+    noComparison
+  );
+  const inChinese = { question: "比较这两份合同，再审查风险。" };
+  assert.equal(await finalizeParts([refused("compare_documents"), review], inChinese), `缺少比较部分：这一步没有给出能用所选文档核实的答案。\n\n${kept}`);
+  assert.equal(await finalizeParts([refused("compare_documents", "请少选几份文档，例如 A-1。"), review], inChinese), `缺少比较部分：请少选几份文档，例如 A-1。\n\n${kept}`);
+  // The other part, which no source supports: the check has removed all of it.
+  assert.equal(await finalizeParts([comparison, answered("risk_review", falls)]), `The risk review is missing: ${unconfirmed}\n\n${kept}`);
+  assert.equal(
+    await finalizeParts([comparison, { ok: false, skillId: "risk_review" }]),
+    `The risk review is missing: this step could not be completed.\n\n${kept}`
+  );
+  // Nothing is left of the answer: its refusal says it all.
+  assert.equal(await finalizeParts([refused("compare_documents"), refused("risk_review")]), "Select fewer documents.");
+});
+
+test("only a part that was asked for and is not in the answer is called missing", async () => {
+  const kept = `${REFUND_RULE} [Source 1]`;
+  const falls = "The supplier can cancel at any time. [Source 1]";
+  const comparison = answered("compare_documents");
+
+  // A step that only the planner asked for, and one that it chose in place of the one asked for.
+  assert.equal(await finalizeParts([comparison, refused("risk_review")], { mode: "compare_documents", skillChain: [] }), kept);
+  assert.equal(await finalizeParts([comparison], { mode: "extract_timeline", skillChain: [] }), kept);
+  // A brief whose findings the check has removed, beside a step that the planner added.
+  const { citations } = comparison;
+  assert.equal(
+    await finalizeParts([answered("risk_review")], {
+      mode: "research_brief",
+      researchBrief: { text: falls, citations, findings: [{ status: "completed", text: falls, citations }] },
+      skillChain: [],
+    }),
+    `The research brief is missing: this step gave no answer that the selected documents confirm.\n\n${kept}`
+  );
+});
+
+test("a refused part does not cost the other one its list", async (t) => {
+  const rules = ["three", "two"].map((count) => `Remote work is allowed on ${count} days per week.`);
+  const differences = [
+    "Differences", ...rules.map((text, index) => `- handbook-${index + 1}.pdf: ${text} [Source ${index + 1}]`),
+  ].join("\n");
+
+  // Below a comparison that ends on its differences, a refusal was read as one more of them.
+  assert.equal(
+    await finalizeParts([
+      {
+        skillId: "compare_documents",
+        text: differences,
+        citations: rules.map((excerpt, index) => ({
+          rank: index + 1, docId: `doc-${index + 1}`, fileName: `handbook-${index + 1}.pdf`, excerpt,
+        })),
+      },
+      refused("risk_review"),
+    ]),
+    `The risk review is missing: Select fewer documents.\n\n${differences}`
+  );
+
+  t.after(() => {
+    resetOpenAIProvider();
+    resetClaimJudgeCache();
+  });
+  const confirm = (isConfirmed) => {
+    resetClaimJudgeCache();
+    configureOpenAIProvider({
+      completeText: async (prompt) =>
+        JSON.stringify({
+          verdicts: [...prompt.matchAll(/^Claim (\d+) \(.*?\): (.*(?:\n {2}.*)*)/gm)].map(([, claim, text]) => ({
+            claim: Number(claim), supported: isConfirmed(text),
+          })),
+        }),
+    });
+  };
+  const list = "- Nobody but the CFO can release a refund. [Source 1]\n- An absent CFO blocks refunds. [Source 1]";
+  const summaryAndReview = (review) =>
+    finalizeParts([answered("summarize_contract"), answered("risk_review", review)], {
+      question: "Summarize the contract, then review the risks.",
+      skillChain: ["summarize_contract", "risk_review"],
+    });
+
+  // Each item holds, but not as something said of the line above the list. A refusal was read as such a line.
+  confirm((claim) => !/(?:documents|approval)[.:]/.test(claim));
+  assert.equal(
+    await finalizeParts([refused("compare_documents"), answered("risk_review", list)]),
+    `The comparison is missing: Select fewer documents.\n\n${list}`
+  );
+  // The items hold, and none is in the answer.
+  assert.equal(
+    await summaryAndReview(list),
+    `The risk review is missing: this step gave no answer that the selected documents confirm.\n\n${REFUND_RULE} [Source 1]`
+  );
+  // Without a source of its own, a list is written with that of the line above it.
+  confirm(() => true);
+  assert.equal(
+    await summaryAndReview(list.replaceAll(" [Source 1]", "")),
+    `${REFUND_RULE} [Source 1]\n\n${list.replaceAll(" [Source 1]", "")}`
   );
 });
 

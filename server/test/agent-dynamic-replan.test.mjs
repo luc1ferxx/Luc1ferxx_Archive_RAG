@@ -135,10 +135,11 @@ test("where the rules plan, a comparison without an answer is done again, once, 
     assert.equal(body.agentTrace.find(({ type }) => type === "self_check").status, "completed");
   }
 
-  // Nothing there either: no third search, and the review still runs.
+  // Nothing there either: no third search, and the review still runs. The answer says what it does not have.
   const empty = await execute({ covered: [], repaired: [], patch });
   assert.deepEqual(phases(empty), ["primary", "follow_up", "primary"]);
   assert.equal(empty.used, 3);
+  assert.match(empty.body.agentAnswer, /^The comparison is missing: Insufficient evidence\.\n\nPrivate finding/u);
 
   // The caller's own limit leaves no call for it, and half a comparison stays as it is.
   for (const options of [{ covered: [], maxCustomSkillCalls: 2 }, { covered: ["A"] }]) {
@@ -158,11 +159,11 @@ test("an error in the repeat does not cancel the review", async () => {
   });
   assert.deepEqual(record.nodeRuns.map(({ status }) => status), ["reused", "failed", "completed"]);
   assert.equal(calls.at(-1).phase, "primary");
-  assert.match(body.agentAnswer, /Private finding/u);
+  assert.match(body.agentAnswer, /^The comparison is missing: [^]*Private finding/u);
 });
 
 test("a comparison with no room for the difference it has seen is not done again", async () => {
-  const { calls, decisions, record } = await execute({
+  const { body, calls, decisions, record } = await execute({
     covered: docIds,
     first: { abstained: true, citations: [], comparisonAnalysisSummary: { differenceOutsideSources: true }, text: "Select fewer documents." },
     patch: () => ({ choice: "retry_read" }),
@@ -170,6 +171,7 @@ test("a comparison with no room for the difference it has seen is not done again
   assert.equal(decisions.length, 0);
   assert.equal(record.replans[0].reasonCode, "replan_no_progress");
   assert.deepEqual(calls.map((call) => call.phase), ["primary", "primary"]);
+  assert.match(body.agentAnswer, /^The comparison is missing: Select fewer documents\.\n\nPrivate finding/u);
 });
 
 test("a missing, declined or tampered option cannot authorize a repair", async () => {

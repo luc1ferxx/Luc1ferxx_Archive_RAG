@@ -132,6 +132,9 @@ export const normalizeSearchText = (value = "") =>
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
     .trim();
 
+/** A request without its file names: an English one may name Chinese files. */
+export const removeFileNames = (value = "") => value.replace(/(?<!\S)\S+\.(?:pdf|docx|pptx|xlsx)\b/gi, "");
+
 export const tokenize = (value = "") =>
   (replaceHanRadicals(value).match(/\p{Script=Han}|(?:(?!\p{Script=Han})[\p{L}\p{M}\p{N}])+/gu) ?? [])
     .map((token) => normalizeToken(token))
