@@ -684,6 +684,7 @@ test("reading takes no longer when the answer is made of marks, spaces or repeat
     "1. a\n".repeat(8000),
     "terms are:\n\nfoo bar\n\n".repeat(4000),
     `${"Yes. ".repeat(4000)}\n1. a\n2. b`,
+    "source 1, ".repeat(50_000),
   ]) {
     readListsOut({ answerText, citations: PAPER });
   }

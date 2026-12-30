@@ -18,8 +18,9 @@ export const GROUPED_SOURCE_LABEL_PATTERN =
 export const ROUND_SOURCE_LABEL_PATTERN =
   /[(（]((?:source|来源)s?\s*\d+(?:\s*(?:[,，、;；&]|and|和|及)\s*(?:(?:source|来源)s?\s*)?\d+)*)\s*[)）]/gi;
 // The name of the file behind its number, as models copy it from the context: [Source 2: report.pdf; Source 1, notes.docx, page 3].
+// Read inside one pair of brackets: a lookbehind for the bracket takes minutes over a long run of spaces.
 export const NAMED_SOURCE_LABEL_PATTERN =
-  /(?<=\[(?:[^[\]]*[;；,，]\s*)?)((?:source|来源)\s*\d+)\s*[:：,，]\s*(?:(?!(?:source|来源)\s*\d)[^[\];；])+\.(?:pdf|docx|pptx|xlsx)(?:[,，]?\s*(?:pages?|p\.|第)\s*\d+\s*页?)?/gi;
+  /((?:^\[|[;；,，]\s*)(?:source|来源)\s*\d+)\s*[:：,，]\s*(?:(?!(?:source|来源)\s*\d)[^;；])+\.(?:pdf|docx|pptx|xlsx)(?:[,，]?\s*(?:pages?|p\.|第)\s*\d+\s*页?)?/gi;
 export const NUMBER_PATTERN =
   /(?<![\w.+-])[+-]?[$€£¥]?\d+(?:,\d{3})*(?:\.\d+)?%?(?![\w%]|\.\d)/g;
 export const NUMERIC_CONSTRAINT_PATTERNS = [

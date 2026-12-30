@@ -153,7 +153,7 @@ const joinSentenceParts = (claims, written) => {
       joined.fill({ supported: false }, start, end);
       joined[start] = {
         ...parts[0],
-        text: `${hasOwnHeading(parts[0]) ? `${parts[0].sectionLabel}: ` : ""}${wholeSentence.replace(/^[-*]\s+|\s*[.!?。！？]+$/g, "")}`,
+        text: `${hasOwnHeading(parts[0]) ? `${parts[0].sectionLabel}: ` : ""}${wholeSentence.replace(/^[-*]\s+/, "")}`,
       };
     }
   }
