@@ -26,8 +26,14 @@ import {
   hasCompatibleEvidenceIdentity,
 } from "./citations.js";
 
-export const selectPrimaryCustomResult = (customSkillResults = []) =>
-  customSkillResults.find((result) => result.ok);
+// A step that found nothing and was done again: the answer is no refusal when the second time found something.
+export const selectPrimaryCustomResult = (customSkillResults = []) => {
+  const first = customSkillResults.find((result) => result.ok);
+
+  return first?.abstained
+    ? customSkillResults.findLast(({ ok, skillId }) => ok && skillId === first.skillId)
+    : first;
+};
 
 const getComparisonAnalysisSummary = (result) =>
   result?.comparisonAnalysisSummary ??

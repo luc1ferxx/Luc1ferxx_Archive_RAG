@@ -995,6 +995,15 @@ test("finalization flow verifies and finalizes research brief answers", async ()
   assert.equal(gapRecords[0].phase, "final");
 });
 
+test("a step that found nothing and was done again does not mark the answer as a refusal", () => {
+  const empty = { abstained: true, ok: true, skillId: "compare_documents" };
+  const review = { ok: true, skillId: "risk_review" };
+  const again = { ok: true, skillId: "compare_documents" };
+
+  assert.equal(selectPrimaryCustomResult([empty, again, review]), again);
+  assert.equal(selectPrimaryCustomResult([empty, review]), empty);
+});
+
 test("finalization flow picks the first successful custom result", () => {
   assert.deepEqual(
     selectPrimaryCustomResult([
