@@ -469,6 +469,22 @@ export const runCustomSkillStage = async ({
     : null;
 
   const replans = [...(checkpoint?.replans ?? [])];
+  // The same revised graph must use the same strategy on restart.
+  // Finished nodes are reused by the scheduler and see no extra call.
+  const planSearches = () => {
+    const revision = replans.find(r => r.strategy === "focused_evidence");
+    if (!revision) return undefined;
+    const followUp = buildAgentRetrievalPlan({
+      docIds, plan, question, phase: "follow_up",
+      focus: { reasons: [`Find the missing source passages for ${question}`] },
+    });
+    // What the revision adds looks for the missing passages. A step that was
+    // still waiting has missed nothing and searches as it would have.
+    const isAdded = nodeId => !revision.beforeNodeIds.includes(nodeId);
+    const wasWaiting = ({ nodeId, dependsOn = [] }) =>
+      revision.observation && (!isAdded(nodeId) || dependsOn.some(isAdded));
+    return node => wasWaiting(node) ? retrievalPlan : followUp;
+  };
   const runGraph = (graph, settledRuns = [], deferUntilReplan = null) =>
     executeGraph({
       ...(langGraphRun
@@ -509,14 +525,8 @@ export const runCustomSkillStage = async ({
       recordSkillResult,
       recordSkippedSkill,
       registry,
-      // The same revised graph must use the same strategy on restart.
-      // Finished nodes are reused by the scheduler and see no extra call.
-      retrievalPlan: replans.some(r => r.strategy === "focused_evidence")
-        ? buildAgentRetrievalPlan({
-            docIds, plan, question, phase: "follow_up",
-            focus: { reasons: [`Find the missing source passages for ${question}`] },
-          })
-        : retrievalPlan,
+      retrievalPlan,
+      retrievalPlanFor: planSearches(),
       sessionId,
       stepLifecycle,
       userId,

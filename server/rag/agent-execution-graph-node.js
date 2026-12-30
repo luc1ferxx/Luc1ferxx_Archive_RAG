@@ -579,6 +579,8 @@ export const createExecutionGraphNodeContext = ({
   recordSkillResult = noop,
   recordSkippedSkill = noop,
   retrievalPlan,
+  // The steps of a revised graph do not all search with the same plan.
+  retrievalPlanFor = () => retrievalPlan,
   sessionId,
   stepLifecycle,
   userId,
@@ -603,14 +605,8 @@ export const createExecutionGraphNodeContext = ({
     recordSkillResult,
     recordSkippedSkill,
     requestedDocIdSet: new Set(docIds),
-    requestValues: {
-      docIds,
-      question,
-      // Null optional request values mean "not supplied", not a concrete value
-      // of the declared object/string type.
-      retrievalPlan: retrievalPlan ?? undefined,
-    },
-    retrievalPlan,
+    requestValues: { docIds, question },
+    retrievalPlanFor,
     sessionId,
     stepLifecycle: createExecutionGraphStepLifecycle({
       graphResumeClaimId,
@@ -663,11 +659,18 @@ export const prepareExecutionGraphNodeLaunch = ({ context, nodeOutputs, state })
     question,
     requestValues,
     requestedDocIdSet: requestedDocIds,
-    retrievalPlan,
+    retrievalPlanFor,
     sessionId,
     userId,
   } = context;
-  const resolvedInputs = resolveNodeInputs({ node, nodeOutputs, requestValues });
+  const retrievalPlan = retrievalPlanFor(node);
+  const resolvedInputs = resolveNodeInputs({
+    node,
+    nodeOutputs,
+    // Null optional request values mean "not supplied", not a concrete value
+    // of the declared object/string type.
+    requestValues: { ...requestValues, retrievalPlan: retrievalPlan ?? undefined },
+  });
   const boundDocIds = resolvedInputs.docIds ?? docIds;
   const nodeDocIds = resolveNodeDocIds({
     boundDocIds,

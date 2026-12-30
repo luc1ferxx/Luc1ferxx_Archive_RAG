@@ -7,6 +7,7 @@ import {
   createReplanAdapter,
 } from "../app-services.js";
 import { DAG_PLANNER_IDS } from "../rag/agent-dag-planner-adapter.js";
+import { REPLAN_ADAPTER_IDS } from "../rag/agent-replan-adapter.js";
 import { withEnvironmentOverrides } from "../evaluation/agent-eval-harness.js";
 import { createDraftEvalPlanners } from "../evaluation/run-answer-draft-eval.mjs";
 
@@ -44,14 +45,14 @@ test("createDraftEvalPlanners builds /chat's four planners, names the rollout, a
     assert.deepEqual(ids(planners), ["llm", "llm", DAG_PLANNER_IDS.llm]);
   });
 
-  // deterministic: the rules, as every run before this change, and no replanner.
+  // deterministic: the rules, as every run before this change, a replan included.
   await withEnvironmentOverrides({ AGENT_PLANNER_ROLLOUT: "deterministic" }, async () => {
     const { plannerRollout, planners } = await createDraftEvalPlanners();
 
     assert.equal(plannerRollout, "deterministic");
     assert.deepEqual(planners, appPlanners());
     assert.deepEqual(ids(planners), ["deterministic", "deterministic", DAG_PLANNER_IDS.deterministic]);
-    assert.equal(planners.replanAdapter, null);
+    assert.equal(planners.replanAdapter.id, REPLAN_ADAPTER_IDS.deterministic);
   });
 
   // A removed value refuses before the ingest, as it does /chat's start, and

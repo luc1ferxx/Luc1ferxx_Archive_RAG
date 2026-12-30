@@ -13,7 +13,7 @@ const paper = {
   expectedEvidence: [{ docKey: "a", pages: [1] }, { docKey: "b", pages: [2] }],
 };
 const sources = [{ docId: "a", pageNumber: 1 }, { docId: "b", pageNumber: 2 }];
-const [, task, interrupted] = paperTasks([paper]);
+const [, task, interrupted, refused] = paperTasks([paper]);
 const body = { agentAnswer: "A [Source 1] and B [Source 2]", ragSources: sources, ragAbstained: false };
 const reads = [
   { docIds: ["a", "b"], pages: sources, abstained: false, retrieved: 2 },
@@ -37,8 +37,10 @@ test("paper metrics separate available pages, cited evidence, dependent reads an
   assert.equal(measure({ body: { ...body, approvalGates: [{ capabilityId: "web.search" }] } }).grounded, false);
   assert.equal(measure({ graph: { nodeRuns: [root, { ...review, dependsOn: [] }] } }).chain, false);
   assert.equal(measure({ graph: { nodeRuns: [{ ...root, citationCount: 0 }, review] } }).chain, false);
-  assert.equal(measure({ task: interrupted }).evidenceAndSteps, false);
-  assert.equal(measure({ task: interrupted, injected: true }).evidenceAndSteps, true);
+  for (const faulty of [interrupted, refused]) {
+    assert.equal(measure({ task: faulty }).evidenceAndSteps, false);
+    assert.equal(measure({ task: faulty, injected: true }).evidenceAndSteps, true);
+  }
 });
 
 test("paper chain distinguishes an executed dependency from an answer even when refusal carries citations", () => {
@@ -115,29 +117,37 @@ test("a paper request that throws is an error row, the next one still runs, and 
 test("pinned paper CLI ingests scoped documents and exercises a dependent retry without a provider", { timeout: 60000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "paper-test-"));
   const output = join(dir, "report.json");
-  const run = () => runPapers(dir, ["--arms", "rules,llm-replan", "--kinds", "interrupted", "--output", output]);
+  const run = () => runPapers(dir, ["--arms", "rules,llm-replan", "--kinds", "interrupted,refused", "--output", output]);
   try {
     await run();
     const report = JSON.parse(await readFile(output, "utf8"));
     assert.equal(report.mode, "simulated");
     assert.equal(report.corpus.id, "arxiv-computer-science-rerank-seed");
-    assert.equal(report.rows.length, 2);
-    const [rules, dynamic] = report.rows;
-    assert.equal(rules.injected, true);
-    assert.equal(rules.replanApplied, false);
-    assert.equal(dynamic.injected, true);
-    assert.equal(dynamic.intervenedBeforeReview, true);
-    assert.equal(dynamic.replanApplied, true);
-    assert.equal(dynamic.retryReadChosen, true);
-    assert.equal(dynamic.reads.length, 3);
+    assert.equal(report.rows.length, 4);
+    const [rules, dynamic, ...afterRefusal] = report.rows;
+    // With and without a model to ask, the comparison reads again before the
+    // review, and the review searches as it would have.
+    for (const row of report.rows) {
+      assert.equal(row.injected, true);
+      assert.equal(row.intervenedBeforeReview, true);
+      assert.equal(row.replanApplied, true);
+      assert.equal(row.retryReadChosen, true);
+      assert.deepEqual(row.reads.map(read => read.phase), ["primary", "follow_up", "primary"]);
+    }
+    assert.equal(rules.graphPlanner, "deterministic_dag");
     assert.equal(dynamic.reads[0].pages.length, 0);
     assert.equal(dynamic.reads[0].abstained, true);
+    // The refusal kept its excerpts, and all three searches are accounted for.
+    for (const row of afterRefusal) {
+      assert.equal(row.reads[0].abstained, true);
+      assert.ok(row.reads[0].pages.length > 0);
+      assert.ok(Array.isArray(row.candidateHits));
+    }
     assert.equal(typeof dynamic.reads[1].confident, "boolean");
     assert.ok(dynamic.reads[1].retrieved >= dynamic.reads[1].usable);
     assert.ok(Array.isArray(dynamic.candidateHits));
     assert.equal(typeof dynamic.finalAbstained, "boolean");
     assert.ok(dynamic.reads[1].pages.length > 0);
-    assert.equal(dynamic.reads[1].phase, "follow_up");
     assert.equal(dynamic.askedForTool, false);
     await assert.rejects(run(), /Report already exists/);
   } finally {

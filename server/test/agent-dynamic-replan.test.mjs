@@ -8,6 +8,7 @@ import { createAgentSkillTracker } from "../rag/agent-skill-observability.js";
 import { runAgentRag } from "../rag/agent.js";
 import { createAgentRunService, createInMemoryAgentRunStore } from "../rag/agent-runs.js";
 import { AGENT_INTENT_IDS } from "../rag/agent-intent-rules.js";
+import { deterministicReplanAdapter } from "../rag/agent-replan-adapter.js";
 import { createReplanResult } from "../rag/agent-replanner.js";
 import { createExecutionGraph, validateExecutionGraph } from "../rag/agent-execution-graph.js";
 import { buildDagPlannerResponseFormat, buildDagPlanningContext } from "../rag/agent-dag-planner-adapter.js";
@@ -45,7 +46,7 @@ const repair = ({ observation }) => ({
 // Run the real outer plan, LangGraph scheduler, Skill contracts, fenced
 // lifecycle and finalizer. Only planning and document answers are fixtures.
 const execute = async ({
-  covered = ["A"], repaired = covered, patch = repair, nodes = initial, maxCustomSkillCalls,
+  covered = ["A"], repaired = covered, patch = repair, nodes = initial, maxCustomSkillCalls, refused = false,
 } = {}) => {
   const agentRunService = createAgentRunService({ agentRunStore: createInMemoryAgentRunStore() });
   const calls = [];
@@ -79,11 +80,12 @@ const execute = async ({
         const citations = idsToCite.map(docId => ({
           docId, fileName: docId + ".pdf", pageNumber: 1, excerpt: "private passage",
         }));
+        const isRefused = refused && calls.length === 0;
         calls.push({ ids, phase: retrievalPlan?.phase, prompt });
         return {
-          abstained: !citations.length,
+          abstained: isRefused || !citations.length,
           citations,
-          text: citations.length
+          text: citations.length && !isRefused
             ? (summary || retry ? "Supplemental evidence" : "Private finding") + " [Source 1]"
             : "Insufficient evidence.",
         };
@@ -109,8 +111,35 @@ test("a checked two-call option reuses the authorized bindings and records the m
   assert.equal(record.replans[0].decision, "applied");
   assert.equal(used, 3);
   assert.deepEqual(calls.map(c => c.ids), [docIds, docIds, docIds]);
-  assert.equal(calls[1].phase, "follow_up");
+  // The review was waiting and has missed nothing: it searches as it would have.
+  assert.deepEqual(calls.map(c => c.phase), ["primary", "follow_up", "primary"]);
   assert.match(calls[2].prompt, /Supplemental evidence/);
+});
+
+test("where the rules plan, a comparison without an answer is done again, once, before the review", async () => {
+  const patch = deterministicReplanAdapter.createPatch;
+  const phases = ({ calls }) => calls.map(call => call.phase);
+
+  // An empty read, and a comparison refused although it had excerpts of both documents.
+  for (const first of [{ covered: [] }, { covered: docIds, refused: true }]) {
+    const { calls, record } = await execute({ ...first, repaired: docIds, patch });
+    assert.equal(record.replans[0].decision, "applied");
+    assert.deepEqual(record.graph.nodeIds, ["compare", "evidence_retry", "after_retry"]);
+    assert.deepEqual(phases({ calls }), ["primary", "follow_up", "primary"]);
+    assert.match(calls[2].prompt, /Supplemental evidence/u);
+  }
+
+  // Nothing there either: no third search, and the review still runs.
+  const empty = await execute({ covered: [], repaired: [], patch });
+  assert.deepEqual(phases(empty), ["primary", "follow_up", "primary"]);
+  assert.equal(empty.used, 3);
+
+  // The caller's own limit leaves no call for it, and half a comparison stays as it is.
+  for (const options of [{ covered: [], maxCustomSkillCalls: 2 }, { covered: ["A"] }]) {
+    const kept = await execute({ ...options, patch });
+    assert.equal(kept.record.replans[0].reasonCode, "replan_no_progress");
+    assert.deepEqual(phases(kept), ["primary", "primary"]);
+  }
 });
 
 test("a missing, declined or tampered option cannot authorize a repair", async () => {
@@ -184,6 +213,7 @@ test("a redundant pending read can be deleted without deleting the risk review g
   assert.equal(result.decisions[0].context.trigger, "insufficient_evidence");
   assert.equal(result.record.replans[0].decision, "applied");
   assert.deepEqual(result.record.graph.nodeIds, ["compare", "risk"]);
+  assert.equal(result.calls[1].phase, "primary");
   assert.equal(result.used, 2);
 });
 
@@ -293,7 +323,7 @@ for (const accepted of [true, false]) {
     assert.equal(await run(), accepted ? 3 : 2);
     assert.equal(planningCalls, 1);
     assert.deepEqual(calls, accepted
-      ? [[docIds, undefined], [["B"], "follow_up"], [docIds, "follow_up"]]
+      ? [[docIds, undefined], [["B"], "follow_up"], [docIds, undefined]]
       : [[docIds, undefined], [docIds, undefined]]);
   });
 }

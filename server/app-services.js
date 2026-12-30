@@ -67,7 +67,7 @@ import {
   dagPlannerAdapter,
   deterministicDagPlannerAdapter,
 } from "./rag/agent-dag-planner-adapter.js";
-import { replanAdapter } from "./rag/agent-replan-adapter.js";
+import { deterministicReplanAdapter, replanAdapter } from "./rag/agent-replan-adapter.js";
 import { llmPlannerAdapter } from "./rag/agent-llm-planner-adapter.js";
 import {
   deterministicIntentPlannerAdapter,
@@ -158,17 +158,18 @@ export const createDagPlannerAdapter = () =>
   });
 
 /**
- * The replanner exists only where a model is already planning for real.
+ * A model decides on a replan only where a model is already planning for real.
  *
- * There is no deterministic replanner to fall back to, so wherever the operator
- * has pinned planning to the deterministic graph a replan would be the one path
- * that let a model shape an executed plan anyway. Reading the resolved
- * planner's id keeps that decision in one place instead of restating the
- * rollout branches here.
+ * Wherever the operator has pinned planning to the deterministic graph, asking
+ * it would be the one path that let a model shape an executed plan anyway; the
+ * rules decide there, and all they do is repeat a first step without an answer.
+ * Reading the resolved planner's id keeps that decision in one place instead of
+ * restating the rollout branches here.
  */
 export const createReplanAdapter = (
   resolvedDagPlannerAdapter = createDagPlannerAdapter()
-) => (resolvedDagPlannerAdapter?.id === DAG_PLANNER_IDS.llm ? replanAdapter : null);
+) =>
+  resolvedDagPlannerAdapter?.id === DAG_PLANNER_IDS.llm ? replanAdapter : deterministicReplanAdapter;
 
 export const buildChatResponse = async ({
   agentBudget,

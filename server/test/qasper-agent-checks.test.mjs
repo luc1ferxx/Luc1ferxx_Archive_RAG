@@ -8,7 +8,7 @@ import {
 } from "../app-services.js";
 import { runAgentRag } from "../rag/agent.js";
 import { DAG_PLANNER_IDS } from "../rag/agent-dag-planner-adapter.js";
-import { replanAdapter } from "../rag/agent-replan-adapter.js";
+import { deterministicReplanAdapter, replanAdapter } from "../rag/agent-replan-adapter.js";
 import { evaluateDocumentEvidence } from "../rag/self-check/evaluate.js";
 import {
   describeAgentChecks,
@@ -289,13 +289,13 @@ test("the agent surface gets the four planners /chat builds, as AGENT_PLANNER_RO
     assert.equal(planners.replanAdapter, replanAdapter);
   });
 
-  // deterministic: the rules, the earlier agent runs' planners, and no replanner.
+  // deterministic: the rules, the earlier agent runs' planners, a replan included.
   await withPlannerRollout("deterministic", async () => {
     const planners = await createAgentSurfacePlanners();
 
     assert.deepEqual(planners, appPlanners());
     assert.deepEqual(ids(planners), ["deterministic", "deterministic", DAG_PLANNER_IDS.deterministic]);
-    assert.equal(planners.replanAdapter, null);
+    assert.equal(planners.replanAdapter, deterministicReplanAdapter);
   });
 
   // A removed value refuses, as it does /chat's start.

@@ -620,7 +620,8 @@ test("createExecutionGraphNodeContext applies the scheduler's defaults and is fr
   assert.equal(Object.isFrozen(context), true);
   assert.deepEqual([...context.authorizedDocIdSet], ["doc-1", "doc-2"]);
   assert.deepEqual([...context.requestedDocIdSet], ["doc-1"]);
-  assert.deepEqual(context.requestValues, { docIds: ["doc-1"], question: "Q", retrievalPlan: undefined });
+  assert.deepEqual(context.requestValues, { docIds: ["doc-1"], question: "Q" });
+  assert.equal(context.retrievalPlanFor(), null);
   assert.equal(context.graphResumeClaimId, undefined);
   assert.deepEqual(
     context.buildSkillTraceDetail({ skillId: "s", skillVersion: "1" }, { nodeId: "n" }),

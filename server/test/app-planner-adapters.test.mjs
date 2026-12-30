@@ -59,14 +59,14 @@ test("a removed or mistyped rollout refuses the app services and the planners", 
 });
 
 /**
- * There is no deterministic replanner. Wherever the operator has kept a model
- * out of the primary plan, a replan would be the one path that let it back in
- * -- after the run has already produced evidence, which is the point where an
- * injected instruction has the most to work with.
+ * Wherever the operator has kept a model out of the primary plan, a model's
+ * replan would be the one path that let it back in -- after the run has already
+ * produced evidence, which is the point where an injected instruction has the
+ * most to work with. The rules decide there (agent-replan-adapter.test.mjs).
  */
-test("the replanner is withheld wherever a model is not already planning for real", async () => {
+test("no model is asked for a replan wherever a model is not already planning for real", async () => {
   await withEnv({ AGENT_PLANNER_ROLLOUT: "deterministic" }, () => {
-    assert.equal(createReplanAdapter(), null);
+    assert.equal(createReplanAdapter().id, REPLAN_ADAPTER_IDS.deterministic);
   });
 });
 
@@ -80,12 +80,15 @@ test("the replanner is available once the model plans the executed graph", async
 // the dials a second time, so an injected planner cannot be paired with a
 // replanner the caller never asked for.
 test("the replanner answers for the planner it is handed", () => {
-  assert.equal(createReplanAdapter({ id: DAG_PLANNER_IDS.deterministic }), null);
+  assert.equal(
+    createReplanAdapter({ id: DAG_PLANNER_IDS.deterministic }).id,
+    REPLAN_ADAPTER_IDS.deterministic
+  );
   assert.equal(
     createReplanAdapter({ id: DAG_PLANNER_IDS.llm }).id,
     REPLAN_ADAPTER_IDS.llm
   );
-  assert.equal(createReplanAdapter(null), null);
+  assert.equal(createReplanAdapter(null).id, REPLAN_ADAPTER_IDS.deterministic);
 });
 
 // What createAppServices resolves is only half the decision; the other half

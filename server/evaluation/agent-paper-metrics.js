@@ -4,10 +4,15 @@ import { EXECUTION_GRAPH_REASON_CODES } from "../rag/agent-execution-graph.js";
 const allowedCodes = new Set(Object.values(EXECUTION_GRAPH_REASON_CODES));
 const graphCodes = codes => [...new Set(codes.filter(code => allowedCodes.has(code)))];
 
+// Two kinds put a fault into the first document answer: "interrupted" makes it
+// empty, "refused" leaves its excerpts, as a comparison the check did not confirm.
+const FAULT_KINDS = ["interrupted", "refused"];
+export const PAPER_KINDS = ["compare", "review", ...FAULT_KINDS];
+
 // Use only page annotations that existed before the new tasks. The annotation
 // covers the comparison, not the added request for a review of limitations.
 export const paperTasks = cases => cases.filter(c => c.docKeys.length === 2 && !c.shouldAbstain)
-  .flatMap(c => ["compare", "review", "interrupted"].map(kind => ({
+  .flatMap(c => PAPER_KINDS.map(kind => ({
     id: c.id + "-" + kind, pair: c.id, kind, docIds: c.docKeys, expected: c.expectedEvidence,
     question: kind === "compare" ? c.question : c.question + " Then review risks and limitations of these approaches. Cite both papers.",
   })));
@@ -73,7 +78,6 @@ export const measurePaperTask = ({ task, body = {}, graph, reads, injected, stat
     reads.every(read => read.docIds.every(id => task.docIds.includes(id)) &&
       read.pages.every(p => read.docIds.includes(p.docId))) &&
     citedHits.length === task.docIds.length;
-  const interrupted = task.kind === "interrupted";
   return {
     id: task.id, kind: task.kind, status, injected, reads, states, askedForTool,
     candidateHits: candidateHits(task, events, reads), contextHits, citedHits, cited: uniquePages(cited), invalidLabels,
@@ -90,6 +94,6 @@ export const measurePaperTask = ({ task, body = {}, graph, reads, injected, stat
     intervenedBeforeReview: Boolean(graph?.replans?.some(item => item.observation?.pendingNodeIds?.length)),
     ...observeReplans(null, graph),
     comparisonAnswered, executedChain, chain, grounded,
-    evidenceAndSteps: grounded && (task.kind === "compare" ? comparisonAnswered : chain) && (!interrupted || injected),
+    evidenceAndSteps: grounded && (task.kind === "compare" ? comparisonAnswered : chain) && (!FAULT_KINDS.includes(task.kind) || injected),
   };
 };

@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { REPLAN_ADAPTER_IDS, replanAdapter } from "../rag/agent-replan-adapter.js";
+import {
+  REPLAN_ADAPTER_IDS,
+  deterministicReplanAdapter,
+  replanAdapter,
+} from "../rag/agent-replan-adapter.js";
 import { buildReplanContext } from "../rag/agent-replanner.js";
 import {
   configureOpenAIProvider,
@@ -160,22 +164,46 @@ test("an evidence pause uses a separate patch prompt and charges only retained a
   assert.doesNotMatch(settled, /pending nodes have NOT run/);
 });
 
-test("empty read with an offered option requests a bounded choice and rejects extra patch fields", async () => {
-  const context = createReplanContext({
-    observation: { nodeId: "compare", pendingNodeIds: ["next"], missingDocIds: ["doc-1"], remainingCustomSkillCalls: 2 },
-    nodeRuns: [{ nodeId: "compare", citationCount: 0, result: { abstained: true } }],
-  });
-  context.repairOption = { choice: "retry_read", skills: ["compare_documents", "risk_review"], calls: 2 };
-  const run = reply => withProvider(async prompt => {
-    assert.match(prompt, /Choose exactly one action/);
-    assert.doesNotMatch(prompt, /inputBindings|capabilities/);
-    return JSON.stringify(reply);
-  }, () => replanAdapter.createPatch(context));
-  for (const choice of ["decline", "retry_read"]) assert.deepEqual(await run({ choice }), { choice });
-  await assert.rejects(run({ choice: "retry_read", addNodes: [] }), /exactly one/);
-  await assert.rejects(run({ choice: "other" }), /exactly one/);
+const repairOption = { choice: "retry_read", skills: ["compare_documents", "risk_review"], calls: 2 };
+const afterComparison = (run) => createReplanContext({
+  nodeRuns: [{ nodeId: "compare", ...run }],
+  observation: { nodeId: "compare", pendingNodeIds: ["next"], missingDocIds: ["doc-1"], remainingCustomSkillCalls: 2 },
+});
+// An empty read, and a comparison refused although it had excerpts.
+const withoutAnswer = [0, 8].map((citationCount) => afterComparison({ citationCount, result: { abstained: true } }));
+
+test("a first step without an answer and with an offered option requests a bounded choice and rejects extra patch fields", async () => {
+  for (const context of withoutAnswer) {
+    const run = reply => withProvider(async prompt => {
+      assert.match(prompt, /Choose exactly one action/);
+      assert.doesNotMatch(prompt, /inputBindings|capabilities/);
+      return JSON.stringify(reply);
+    }, () => replanAdapter.createPatch({ ...context, repairOption }));
+    for (const choice of ["decline", "retry_read"]) assert.deepEqual(await run({ choice }), { choice });
+    await assert.rejects(run({ choice: "retry_read", addNodes: [] }), /exactly one/);
+    await assert.rejects(run({ choice: "other" }), /exactly one/);
+  }
 });
 
-test("the replan adapter is identifiable in a trace", () => {
+test("the rules do a first step without an answer again, ask no model and know no other repair", async () => {
+  const decide = deterministicReplanAdapter.createPatch;
+  const none = { addNodes: [] };
+
+  await withProvider(async () => assert.fail("a model was asked"), async () => {
+    for (const context of withoutAnswer) {
+      assert.deepEqual(await decide({ ...context, repairOption }), { choice: "retry_read" });
+      // The plan or the budget does not allow it.
+      assert.deepEqual(await decide(context), none);
+    }
+
+    // It answered from one of the documents.
+    assert.deepEqual(await decide({ ...afterComparison({ citationCount: 1, result: {} }), repairOption }), none);
+    // Every step has run.
+    assert.deepEqual(await decide(createReplanContext()), none);
+  });
+});
+
+test("the replan adapters are identifiable in a trace", () => {
   assert.equal(replanAdapter.id, REPLAN_ADAPTER_IDS.llm);
+  assert.equal(deterministicReplanAdapter.id, REPLAN_ADAPTER_IDS.deterministic);
 });
