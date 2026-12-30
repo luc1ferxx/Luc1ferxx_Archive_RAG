@@ -715,7 +715,7 @@ export const extractSourceRanks = (value = "") =>
 export const normalizeGroupedSourceLabels = (value = "") =>
   String(value ?? "")
     .replace(ROUND_SOURCE_LABEL_PATTERN, "[$1]")
-    .replace(NAMED_SOURCE_LABEL_PATTERN, "$1")
+    .replace(/\[[^[\]]*\]/g, (group) => group.replace(NAMED_SOURCE_LABEL_PATTERN, "$1"))
     .replace(GROUPED_SOURCE_LABEL_PATTERN, (group) =>
       // The pattern admits only source words, separators, and ranks, so every
       // number in the group is a rank, including the bare ones in [Sources 1, 3].
