@@ -1,4 +1,5 @@
 import { screenUntrustedText } from "./prompt-injection-screen.js";
+import { removeFileNames } from "./text-utils.js";
 
 // Building blocks of the `extract` patterns. Group 1 is always the figure. Any
 // later group is a unit the row cannot carry (30 business days are not 30
@@ -231,7 +232,7 @@ export const detectContractTask = ({ question, signals, docIds }) => {
     (conditional ? !condition : !(supportedAction(directAction) && !unknown)));
   // An English request may name a Chinese file. "对比甲.pdf和乙.pdf" without its names has no letter left: Chinese.
   // A name takes the Chinese words that touch it along: what is left counts as English only with a word beside "vs" and the clause.
-  const words = question.replace(/(?<!\S)\S+\.(?:pdf|docx|pptx|xlsx)\b/gi, "");
+  const words = removeFileNames(question);
   const han = /\p{Script=Han}/u;
   const language = han.test(words) ||
     (han.test(question) && !/[a-z]/i.test(words.replace(clauseNames, "").replace(/\b(?:vs|versus|and)\b/gi, ""))) ? "zh" : "en";

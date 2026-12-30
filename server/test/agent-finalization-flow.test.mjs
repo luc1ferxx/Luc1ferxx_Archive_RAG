@@ -869,7 +869,7 @@ test("an answer says which part of the request it does not have, and why", async
   const noComparison = `The comparison is missing: Select fewer documents.\n\n${kept}`;
   assert.equal(await finalizeParts([refused("compare_documents", "No evidence."), refused("compare_documents"), review]), noComparison);
   assert.equal(
-    await finalizeParts([refused("compare_documents"), review], { question: "Compare 采购合同.pdf with the lease, then review the risks." }),
+    await finalizeParts([refused("compare_documents"), review], { question: "Compare 采购合同.pdf and 供应商协议.pdf. Then review the risks." }),
     noComparison
   );
   const inChinese = { question: "比较这两份合同，再审查风险。" };
