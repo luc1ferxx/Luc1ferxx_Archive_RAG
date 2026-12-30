@@ -2,9 +2,8 @@ import { evaluateClaimSupport } from "./agent-self-check.js";
 import { filterCitationsToSourceRanks } from "./source-labels.js";
 import { isLabelOfSources, isStructuralSectionHeading } from "./self-check/attribution.js";
 import { splitAnswerStructure } from "./self-check/claims.js";
-import { normalizeStructuralClaimLabel } from "./self-check/text.js";
+import { normalizeStructuralClaimLabel, removeSourceLabels } from "./self-check/text.js";
 
-const SOURCE_LABEL_PATTERN = /\[(?:source|来源)\s*\d+\]/gi;
 const SENTENCE_END_PATTERN = /[.!?。！？]$/;
 // The full stop of a sentence that has none, by the script of its last letter.
 export const fullStopFor = (value) => (/\p{Script=Han}[^\p{L}]*$/u.test(value) ? "。" : ".");
@@ -43,9 +42,6 @@ const buildSourceLabelSuffix = (citations = [], allCitations = citations) =>
     )
     .filter(Boolean)
     .join(" ");
-
-const stripSourceLabels = (value = "") =>
-  String(value ?? "").replace(SOURCE_LABEL_PATTERN, "").trim();
 
 const normalizeHeadingText = (value = "") => normalizeStructuralClaimLabel(value);
 
@@ -86,7 +82,7 @@ const ensureTerminalPunctuation = (value = "") =>
 // Exported for answer drafts, so a streamed sentence reads exactly as the
 // finalizer would write it.
 export const formatSupportedClaim = ({ claim, citations }) => {
-  const stripped = stripSourceLabels(claim.text)
+  const stripped = removeSourceLabels(claim.text)
     .replace(/^[-*]\s+/, "")
     .trim();
 

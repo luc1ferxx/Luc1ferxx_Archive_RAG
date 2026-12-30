@@ -1,7 +1,7 @@
 import { normalizeTrimmedText as normalizeText } from "../../../lib/normalize-text.js";
 import { screenUntrustedText } from "../../prompt-injection-screen.js";
 import { COMPARE_DOCUMENTS_SIGNAL_PATTERN } from "../../query-router.js";
-import { stripSourceLabels } from "../../self-check/text.js";
+import { removeSourceLabels } from "../../self-check/text.js";
 import {
   SKILL_EFFECTS,
   SKILL_IDEMPOTENCY,
@@ -78,7 +78,7 @@ export const buildSelectedDocumentsSection = (documents = []) =>
 export const buildPriorFindingsSection = (priorFindings) => {
   // An answer quotes the documents and their file names. Its source numbers
   // are not the ones of this step.
-  const text = normalizeText(stripSourceLabels(screenUntrustedText(priorFindings).text).replace(/ +(?=[.;\n]|$)/g, ""));
+  const text = normalizeText(removeSourceLabels(screenUntrustedText(priorFindings).text));
 
   if (!text) {
     return "";

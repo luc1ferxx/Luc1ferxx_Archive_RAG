@@ -405,7 +405,7 @@ test("a comparison that fails as a whole keeps the whole sentences the judge con
     "Summary:",
     "- Both systems are the same. [Source 1, Source 2]",
     "Differences:",
-    "- The first system places calls to a calculator by itself and keeps the useful ones. [Source 1: alpha.pdf]",
+    "- The first system places calls to a calculator by itself and keeps the useful ones [Source 1: alpha.pdf].",
     "- The other system looks things up in an encyclopedia while it reasons. (Source 2)",
     "Gaps or uncertainty:",
     "- Neither excerpt says how much it costs. [Source 1, Source 2]",
@@ -439,6 +439,8 @@ test("a comparison that fails as a whole keeps the whole sentences the judge con
   );
   assert.equal(trace.modelRejectReason.fallback, "confirmed_statements");
   assertCodesAndCountsOnly(trace.modelRejectReason);
+
+  assert.equal((await write((claim) => /Both/.test(claim))).text, "Summary:\n- Both systems are the same. [Source 1] [Source 2]");
 
   // One document alone is no comparison.
   for (const isTrue of [(claim) => /first system/.test(claim), () => false]) {

@@ -695,6 +695,10 @@ export const stripNumericValueSurfaces = (value = "") => {
 export const stripSourceLabels = (value = "") =>
   String(value ?? "").replace(SOURCE_LABEL_PATTERN, "").trim();
 
+// For text that is read: without the space that the label leaves in "in two steps [Source 1]."
+export const removeSourceLabels = (value = "") =>
+  stripSourceLabels(value).replace(/(?<=\S)[^\S\n]+(?=[。，；：！？]|[.,;:!?]?(?:\s|$))/g, "");
+
 export const stripClaimLeadLabel = (value = "") =>
   stripSourceLabels(value)
     .replace(/^[-*]\s+/, "")

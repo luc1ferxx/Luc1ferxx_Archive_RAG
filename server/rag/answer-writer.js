@@ -24,8 +24,8 @@ import { createSelfCheckEvidenceContext } from "./self-check/evidence-context.js
 import {
   extractSourceRanks,
   normalizeGroupedSourceLabels,
+  removeSourceLabels,
   restoreProtectedPeriods,
-  stripSourceLabels,
 } from "./self-check/text.js";
 import { splitAnswerStructure, splitIntoSentences } from "./self-check/claims.js";
 import { OTHER_WORDING_CLAIMS, SENTENCE_SPLIT_PATTERN } from "./self-check/patterns.js";
@@ -831,7 +831,7 @@ const keepConfirmedStatements = async ({ analysis, bundle, text }) => {
     } else if (!ABOUT_THE_GAPS_PATTERN.test(section)) {
       splitIntoSentences(line.replace(/^\s*[-*+]\s+/, ""), SENTENCE_SPLIT_PATTERN).forEach((sentence) =>
         statements.add(
-          `${stripSourceLabels(restoreProtectedPeriods(sentence)).trim()} ${formatSourceLabels(extractSourceRanks(sentence))}`.trim()
+          `${removeSourceLabels(restoreProtectedPeriods(sentence))} ${formatSourceLabels(extractSourceRanks(sentence))}`.trim()
         )
       );
     }
@@ -861,16 +861,13 @@ const keepConfirmedStatements = async ({ analysis, bundle, text }) => {
   }
 
   const shared = linesOf((docIds) => docIds.size > 1);
+  const own = documents.flatMap(([docId, fileName]) => {
+    const lines = linesOf((docIds) => docIds.size === 1 && docIds.has(docId));
 
-  return [
-    ...(shared.length > 0 ? ["Summary:", ...shared] : []),
-    "Per document:",
-    ...documents.flatMap(([docId, fileName]) => {
-      const lines = linesOf((docIds) => docIds.size === 1 && docIds.has(docId));
+    return lines.length > 0 ? [`${fileName}:`, ...lines] : [];
+  });
 
-      return lines.length > 0 ? [`${fileName}:`, ...lines] : [];
-    }),
-  ].join("\n");
+  return [...(shared.length > 0 ? ["Summary:", ...shared] : []), ...(own.length > 0 ? ["Per document:", ...own] : [])].join("\n");
 };
 
 // The Differences section is found by the claim parser the self-check uses
