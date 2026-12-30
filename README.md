@@ -193,7 +193,7 @@ RAG_ANSWER_MAX_TOKENS=1024
 | 开关 | 作用 |
 | --- | --- |
 | `DOCCOMPARE_STANDALONE=1` | 不连 PostgreSQL 单机试用（必须写 `1`）：文档和本地向量索引存文件，运行记录、任务和会话只在内存里，重启就丢；没有行级安全，只适合单租户。 |
-| `AGENT_PLANNER_ROLLOUT=deterministic` | 意图、外层计划和 Skill DAG 都不调模型（意图取排第一的候选，经验记忆仍可能重排），重规划只剩一条规则：比较没有答出来就重读一次（默认 `llm`）。 |
+| `AGENT_PLANNER_ROLLOUT=deterministic` | 意图、外层计划和 Skill DAG 都不调模型（意图取排第一的候选，经验记忆仍可能重排），补救也由规则决定：两步链的第一步没有答出来就重读一次，合同条款任务里缺的字段再查一次（默认 `llm`）。 |
 | `RAG_INGEST_MODE=async` | 上传返回 202，由后台 worker 入库（默认跑在 API 进程里）。 [上传入库](docs/configuration.md#上传入库) |
 | `RAG_DOCUMENT_FORMATS=pdf` | 服务端只收 PDF；工作台的上传框不读这个设置，仍能选 Office 文件，开始上传时被服务端拒绝（400）。 [文档格式](docs/configuration.md#文档格式) |
 | `PDF_PARSER=auto` | pdf.js 先解析全部页，判为表格、扫描或乱码的页再交给 docling-serve；Docling 出错时默认保留 pdf.js 的文本。用 Docker Compose 时要写在命令前（`PDF_PARSER=auto docker compose ...`），写进 `server/.env` 会被 compose 的设置盖掉。 [版面解析](docs/deployment.md#版面解析可选) |

@@ -175,7 +175,7 @@ custom Skill DAG 由 LangGraph.js 调度：按 superstep 进入节点，进程�
 
 **动态选择：** 执行规划器能看到已授权的原子 Skill 候选的数量，因此 LLM 执行规划器可以在 Intent 没有选中 custom skill 时也加入 `custom_skills` 阶段；确定性规划器不会这样做。这一步仍受 custom skill 预算（每次运行 2 次）和授权 catalog 约束。
 
-DAG planner 和 intent、execution planner 共用一个灰度位（`AGENT_PLANNER_ROLLOUT`），不新增第二个模型开关；见 `createDagPlannerAdapter()`。模型的 replanner 只在解析后的 planner 确实是 LLM planner 时才接线，否则等于让模型绕过灰度位影响真实执行。其余情况由规则决定（`deterministicReplanAdapter`，2026-12-29），不调模型，也只会一种补救：两步链的第一步没有答出来就重读一次。
+DAG planner 和 intent、execution planner 共用一个灰度位（`AGENT_PLANNER_ROLLOUT`），不新增第二个模型开关；见 `createDagPlannerAdapter()`。模型的 replanner 只在解析后的 planner 确实是 LLM planner 时才接线，否则等于让模型绕过灰度位影响真实执行。其余情况由规则决定（`deterministicReplanAdapter`，2026-12-29），不调模型，在 Skill 图里只会一种补救：两步链的第一步没有答出来就重读一次。合同条款任务缺字段时的第二次查找只看有没有接 replanner，所以规则规划时现在也会做。
 
 Graph 的规划和执行结果以 agent run event `skill_graph_planned` 记录（`executed`、`fallback`、`mode`、`graph.nodeIds`、`nodeRuns`、`replans`、`status`、`errorCodes`），属于版本化的附加字段，不作为新的 `/chat` 顶层 graph 字段。`agentObservability.selectedSkills`、skill chain、trace 和最终合成会纳入真正执行的 graph Skill，而不会把 catalog 中仅有资格、未执行的 Skill 当作已选；feedback、前端和 recovery 合同保持向后兼容。Node run 事件只保留 `ok` / `abstained` 标记，不复制证据文本——citation 继续随 trace step 走。
 
