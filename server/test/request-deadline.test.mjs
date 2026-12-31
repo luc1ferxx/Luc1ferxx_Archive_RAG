@@ -19,6 +19,7 @@ import { completeText, resetOpenAIProvider } from "../rag/openai.js";
 import { requestCrossEncoderScores } from "../rag/reranker.js";
 import {
   CLIENT_CLOSED_REQUEST_STATUS,
+  DEFAULT_AGENT_REQUEST_TIMEOUT_MS,
   createRequestCancellation,
   getAgentRequestTimeoutMs,
   getRequestBudgetMs,
@@ -125,9 +126,9 @@ test("outside a bound request nothing is bound, and every budget is the caller's
   assert.equal(getServiceCallDeadline(), null);
   assert.equal(runWithServiceCallDeadline(null, () => getServiceCallBudgetMs(1234)), 1234);
 
-  // With neither AGENT_REQUEST_TIMEOUT_MS nor AGENT_CANCEL_ON_DISCONNECT the
-  // routes run the work unbound.
-  const env = {};
+  // With AGENT_REQUEST_TIMEOUT_MS=0 and AGENT_CANCEL_ON_DISCONNECT off the
+  // routes run the work unbound. Unset defaults to DEFAULT_AGENT_REQUEST_TIMEOUT_MS.
+  const env = { AGENT_REQUEST_TIMEOUT_MS: "0" };
   const res = new EventEmitter();
   const seen = await runAgentRequestWithCancellation({}, res, async () => ({
     deadline: getRequestDeadline(),
@@ -137,6 +138,7 @@ test("outside a bound request nothing is bound, and every budget is the caller's
   assert.deepEqual(seen, { deadline: null, signal: null });
   assert.equal(res.listenerCount("close"), 0);
   assert.equal(getAgentRequestTimeoutMs(env), 0);
+  assert.equal(getAgentRequestTimeoutMs({}), DEFAULT_AGENT_REQUEST_TIMEOUT_MS);
   assert.equal(isAgentCancelOnDisconnectEnabled(env), false);
 });
 
@@ -193,7 +195,8 @@ test("a bound deadline caps budgets, aborts its signal when it passes, and is a 
 test("the agent routes bind the calling tier's deadline or AGENT_REQUEST_TIMEOUT_MS, whichever comes first", () => {
   const arrivedAt = 1_000_000;
 
-  assert.equal(resolveAgentRequestDeadline({}, { arrivedAt, env: {} }), null);
+  assert.equal(resolveAgentRequestDeadline({}, { arrivedAt, env: { AGENT_REQUEST_TIMEOUT_MS: "0" } }), null);
+  assert.equal(resolveAgentRequestDeadline({}, { arrivedAt, env: {} }), arrivedAt + DEFAULT_AGENT_REQUEST_TIMEOUT_MS);
   assert.equal(
     resolveAgentRequestDeadline({}, { arrivedAt, env: { AGENT_REQUEST_TIMEOUT_MS: "250" } }),
     arrivedAt + 250
@@ -210,8 +213,9 @@ test("the agent routes bind the calling tier's deadline or AGENT_REQUEST_TIMEOUT
     arrivedAt + 250
   );
 
-  for (const value of ["", "0", "-5", "soon"]) {
-    assert.equal(getAgentRequestTimeoutMs({ AGENT_REQUEST_TIMEOUT_MS: value }), 0, value);
+  assert.equal(getAgentRequestTimeoutMs({ AGENT_REQUEST_TIMEOUT_MS: "0" }), 0);
+  for (const value of ["", "-5", "soon"]) {
+    assert.equal(getAgentRequestTimeoutMs({ AGENT_REQUEST_TIMEOUT_MS: value }), DEFAULT_AGENT_REQUEST_TIMEOUT_MS, value);
   }
 
   for (const value of ["on", "true", "1", "ON"]) {

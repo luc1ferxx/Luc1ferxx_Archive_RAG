@@ -293,14 +293,27 @@ export const runOutsideRequestDeadline = (callback) => storage.run(NO_REQUEST, c
 
 const DISCONNECT_ON_VALUES = new Set(["1", "on", "true", "yes"]);
 
+export const DEFAULT_AGENT_REQUEST_TIMEOUT_MS = 300_000;
+
 /**
  * AGENT_REQUEST_TIMEOUT_MS: the deadline of one agent request in this process,
- * in ms from its arrival. 0, empty or invalid means none (the default).
+ * in ms from its arrival. Unset defaults to 300000 ms (5 minutes); 0
+ * explicitly disables the local deadline.
  */
 export const getAgentRequestTimeoutMs = (env = process.env) => {
-  const parsed = Number(String(env.AGENT_REQUEST_TIMEOUT_MS ?? "").trim());
+  const raw = String(env.AGENT_REQUEST_TIMEOUT_MS ?? "").trim();
 
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
+  if (raw === "") {
+    return DEFAULT_AGENT_REQUEST_TIMEOUT_MS;
+  }
+
+  const parsed = Number(raw);
+
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    return DEFAULT_AGENT_REQUEST_TIMEOUT_MS;
+  }
+
+  return Math.floor(parsed);
 };
 
 /**

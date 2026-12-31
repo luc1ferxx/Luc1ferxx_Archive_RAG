@@ -191,6 +191,15 @@ test("built-in capabilities execute whitelisted adapters", async () => {
       },
     },
     workspaceArtifactService,
+    externalImportService: {
+      importExternal: async (args) => ({
+        docId: "doc-external-1",
+        fileName: "policy.pdf",
+        finalUrl: args.request.sourceUrl,
+        queued: false,
+        status: "imported",
+      }),
+    },
     ragService: {
       listDocuments: () => [
         {
@@ -398,7 +407,7 @@ test("built-in capabilities execute whitelisted adapters", async () => {
   assert.equal(summaryResult.task.status, "completed");
   assert.equal(summaryResult.task.id, "summary-task");
   assert.equal(summaryResult.summary.title, "Remote Work Summary");
-  assert.equal(externalImportResult.task.status, "queued");
+  assert.equal(externalImportResult.task.status, "completed");
   assert.equal(externalImportResult.importRequest.sourceUrl, "https://example.test/policy.pdf");
   assert.equal(
     registry.describe(CAPABILITY_IDS.arxivImportTopic).privacyPolicy.externalCall,
@@ -859,7 +868,7 @@ test("the task sentence names the task by its title, not by its idempotency key"
   });
 
   assert.equal(result.task.id, idempotencyKey);
-  assert.equal(result.text, "Task recorded: 合同条款复核.");
+  assert.equal(result.text, "已记录待办任务：合同条款复核。");
 });
 
 test("the task sentence does not add a period to a title the action Skill already ended", async () => {

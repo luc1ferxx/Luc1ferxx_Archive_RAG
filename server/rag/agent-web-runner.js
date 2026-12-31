@@ -2,6 +2,7 @@ import { consumeBudget } from "./agent-budget.js";
 import { serializeError } from "../lib/error-text.js";
 import { runLifecycleStep } from "./agent-step-lifecycle-runner.js";
 import { buildStepError } from "./agent-step-io.js";
+import { resolveQueryWithSessionMemory } from "./memory.js";
 import { buildSkippedSkillResult } from "./skills/registry.js";
 
 const noop = () => {};
@@ -14,11 +15,14 @@ export const runWebSearchSkill = async ({
   budgetState,
   buildSkillTraceDetail = (result) => result,
   capabilityRegistry,
+  docIds = [],
   executeObservedSkill,
   plannedWebSearchSkill,
   question,
+  ragService,
   recordSkippedSkill = noop,
   recordSkillResult = noop,
+  sessionId,
   shouldRunWeb,
   stepLifecycle,
   webChatService,
@@ -57,8 +61,26 @@ export const runWebSearchSkill = async ({
   // (agent-run-step-handlers/capability-steps.js). The result here is a failed
   // Skill: input the Capability's policy refused, no registry, or the Skill's
   // own invariant error (skills/built-ins.js).
+  let resolvedQuestion = question;
+
+  if (sessionId) {
+    const documents =
+      typeof ragService?.listDocuments === "function"
+        ? (ragService.listDocuments(accessScope) ?? []).filter((doc) => docIds.includes(doc.docId))
+        : [];
+    const rewritten = await resolveQueryWithSessionMemory({
+      accessScope,
+      documents,
+      query: question,
+      sessionId,
+    });
+    if (rewritten?.resolvedQuery) {
+      resolvedQuestion = rewritten.resolvedQuery;
+    }
+  }
+
   const webInput = {
-    question,
+    question: resolvedQuestion,
   };
   const webResult = await runLifecycleStep({
     buildError: (result) =>
@@ -70,7 +92,7 @@ export const runWebSearchSkill = async ({
           accessScope,
           capabilityRegistry,
           webChatService,
-          question,
+          question: resolvedQuestion,
         },
         {
           phase: plannedWebSearchSkill ? "primary" : "fallback",

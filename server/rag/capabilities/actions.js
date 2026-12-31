@@ -14,6 +14,10 @@ import {
 } from "./shared.js";
 import { ARTIFACT_TYPES } from "../workspace-artifacts/index.js";
 import { persistCapabilityArtifact } from "./artifacts.js";
+import { validateExternalUrl } from "../safe-url-fetch.js";
+
+const CJK_PATTERN = /[\u3400-\u9fff]/;
+const SUMMARY_GENERATION_TIMEOUT_MS = 90_000;
 
 export const ACTION_TASK_TYPE = "agent_action";
 
@@ -121,10 +125,124 @@ const persistActionTask = async ({
 // Names the task by its label (the title): this sentence ends the answer after
 // an approval, and there the id is an idempotency key of up to 180 characters.
 // The action Skill's titles already end their sentence (normalizeSentence): no second period.
-const buildTaskText = ({ action, label, task } = {}) => {
+const buildTaskText = ({ action, label, language = "en", task } = {}) => {
   const name = task?.label || task?.id || "unknown";
+  const punctuation = /[.!?。！？]$/.test(name) ? "" : language === "zh" ? "。" : ".";
 
-  return `${label || action} recorded: ${name}${/[.!?。！？]$/.test(name) ? "" : "."}`;
+  if (language === "zh") {
+    return `已记录${label || action}：${name}${punctuation}`;
+  }
+
+  return `${label || action} recorded: ${name}${punctuation}`;
+};
+
+const detectLanguage = (text) => (CJK_PATTERN.test(String(text ?? "")) ? "zh" : "en");
+
+const createActionError = (message, status = 400, code = "ACTION_CAPABILITY_ERROR") => {
+  const error = new Error(message);
+  error.status = status;
+  error.code = code;
+  error.expose = true;
+  return error;
+};
+
+const runWithTimeout = async (work, timeoutMs, message) => {
+  const controller = new AbortController();
+  let timer = null;
+
+  try {
+    return await Promise.race([
+      work(controller.signal),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(createActionError(message, 504, "ACTION_TIMEOUT"));
+        }, timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
+  }
+};
+
+const generateSummaryFromDocuments = async ({
+  accessScope,
+  docIds,
+  ragService,
+  request,
+  timeoutMs = SUMMARY_GENERATION_TIMEOUT_MS,
+}) => {
+  if (typeof ragService?.chat !== "function") {
+    throw createActionError(
+      "Document summarization service is unavailable.",
+      503,
+      "SUMMARY_SERVICE_UNAVAILABLE"
+    );
+  }
+
+  if (docIds.length === 0) {
+    throw createActionError(
+      detectLanguage(request) === "zh"
+        ? "请先选择至少一份要生成摘要的文档。"
+        : "Select at least one document before creating a summary.",
+      400,
+      "SUMMARY_DOCUMENTS_REQUIRED"
+    );
+  }
+
+  if (typeof ragService.getDocument === "function") {
+    const missingDocIds = docIds.filter((docId) => !ragService.getDocument(docId, accessScope));
+
+    if (missingDocIds.length > 0) {
+      throw createActionError(
+        detectLanguage(request) === "zh"
+          ? "所选文档不存在或当前无权访问。"
+          : "One or more selected documents could not be found or accessed.",
+        404,
+        "SUMMARY_DOCUMENT_NOT_FOUND"
+      );
+    }
+  }
+
+  const language = detectLanguage(request);
+  const summaryPrompt =
+    language === "zh"
+      ? `请基于所选文档生成简洁、准确、带页码引用的摘要。用户需求：${request || "总结关键内容、结论和重要条款。"}`
+      : `Generate a concise, accurate, cited summary grounded strictly in the selected documents. Request: ${request || "Summarize the key points, findings, and obligations."}`;
+
+  const result = await runWithTimeout(
+    (signal) =>
+      ragService.chat(docIds, summaryPrompt, {
+        accessScope,
+        includeRetrievedContexts: false,
+        memoryWrites: false,
+        signal,
+      }),
+    timeoutMs,
+    language === "zh"
+      ? "生成文档摘要超时，未保存任何内容。"
+      : "Document summary generation timed out before anything was saved."
+  );
+  const generatedText = normalizeText(result?.text);
+
+  if (!generatedText || result?.abstained === true) {
+    throw createActionError(
+      generatedText ||
+        (language === "zh"
+          ? "未能从所选文档中生成有依据的摘要，未保存任何内容。"
+          : "Could not generate a grounded summary from the selected documents."),
+      422,
+      "SUMMARY_NOT_GROUNDED"
+    );
+  }
+
+  return {
+    citations: toArray(result?.citations),
+    text: generatedText,
+  };
 };
 
 export const createTaskCreateCapability = ({ actionTaskService } = {}) => ({
@@ -206,11 +324,14 @@ export const createTaskCreateCapability = ({ actionTaskService } = {}) => ({
         normalizeText(services?.artifactExecution?.idempotencyKey),
     });
 
+    const language = detectLanguage(input.title || input.description);
+
     return {
       task,
       text: buildTaskText({
         action: CAPABILITY_IDS.taskCreate,
-        label: "Task",
+        label: language === "zh" ? "待办任务" : "Task",
+        language,
         task,
       }),
     };
@@ -347,6 +468,8 @@ export const createDocumentOrganizeCapability = ({
 
 export const createSummaryCreateCapability = ({
   actionTaskService,
+  ragService,
+  summaryTimeoutMs = SUMMARY_GENERATION_TIMEOUT_MS,
   workspaceArtifactService,
 } = {}) => ({
   id: CAPABILITY_IDS.summaryCreate,
@@ -354,7 +477,7 @@ export const createSummaryCreateCapability = ({
   label: "Create Summary",
   inputSchema: {
     type: "object",
-    required: ["title", "summary"],
+    required: ["title"],
     properties: {
       citations: {
         type: "array",
@@ -364,6 +487,9 @@ export const createSummaryCreateCapability = ({
       },
       metadata: {
         type: "object",
+      },
+      request: {
+        type: "string",
       },
       summary: {
         type: "string",
@@ -389,6 +515,7 @@ export const createSummaryCreateCapability = ({
     sanitizedInputFields: [
       "taskId",
       "title",
+      "request",
       "summary",
       "docIds",
       "citations",
@@ -397,11 +524,28 @@ export const createSummaryCreateCapability = ({
     storesResult: true,
   },
   execute: async ({ accessScope, input, services }) => {
+    const docIds = normalizeTextList(input.docIds);
+    const requestText = normalizeText(input.request);
+    const explicitSummary = normalizeText(input.summary);
+    const hasDistinctExplicitSummary =
+      Boolean(explicitSummary) && explicitSummary !== requestText;
+    const generated = hasDistinctExplicitSummary
+      ? {
+          citations: toArray(input.citations),
+          text: explicitSummary,
+        }
+      : await generateSummaryFromDocuments({
+          accessScope,
+          docIds,
+          ragService,
+          request: requestText,
+          timeoutMs: summaryTimeoutMs,
+        });
     const summary = {
-      citations: toArray(input.citations),
-      docIds: normalizeTextList(input.docIds),
+      citations: generated.citations,
+      docIds,
       metadata: normalizeRecord(input.metadata),
-      text: normalizeText(input.summary),
+      text: generated.text,
       title: normalizeText(input.title),
     };
     const { reference } = await persistCapabilityArtifact({
@@ -443,16 +587,20 @@ export const createSummaryCreateCapability = ({
         normalizeText(input.taskId) ||
         `artifact-action:${reference.artifactId}`,
     });
+    const language = detectLanguage(requestText || summary.title);
+    const header = buildTaskText({
+      action: CAPABILITY_IDS.summaryCreate,
+      label: language === "zh" ? "摘要" : "Summary",
+      language,
+      task,
+    });
 
     return {
       artifact: reference,
+      citations: summary.citations,
       summary,
       task,
-      text: buildTaskText({
-        action: CAPABILITY_IDS.summaryCreate,
-        label: "Summary",
-        task,
-      }),
+      text: hasDistinctExplicitSummary ? header : `${header}\n\n${summary.text}`,
     };
   },
 });
@@ -513,6 +661,22 @@ export const createExternalImportCapability = ({
       sourceUrl: normalizeText(input.sourceUrl),
       title: normalizeText(input.title),
     };
+    const language = detectLanguage(importRequest.title);
+
+    if (importRequest.provider === "url" || importRequest.sourceUrl) {
+      validateExternalUrl(importRequest.sourceUrl);
+    }
+
+    if (typeof externalImportService?.importExternal !== "function") {
+      throw createActionError(
+        language === "zh"
+          ? "外部链接导入服务未配置。"
+          : "External import service is not configured.",
+        503,
+        "EXTERNAL_IMPORT_UNAVAILABLE"
+      );
+    }
+
     // The task write may have committed before the previous attempt lost
     // its acknowledgement. Never repeat that import or reuse an unrelated ID.
     const existing = taskId && await actionTaskService?.getActionTask?.({ accessScope, taskId });
@@ -523,51 +687,88 @@ export const createExternalImportCapability = ({
         error.status = 409;
         throw error;
       }
+      const existingQueued = existing.status === TASK_STATUSES.queued;
       return {
         importRequest,
         importResult: existing.result.importResult,
         task: existing,
-        text: buildTaskText({ action: CAPABILITY_IDS.externalImport, label: "External import", task: existing }),
+        text: existingQueued
+          ? language === "zh"
+            ? `外部链接导入已加入队列：${existing.label || importRequest.title}。`
+            : `External import queued: ${existing.label || importRequest.title}.`
+          : buildTaskText({
+              action: CAPABILITY_IDS.externalImport,
+              label: language === "zh" ? "外部链接导入" : "External import",
+              language,
+              task: existing,
+            }),
       };
     }
-    const importResult = externalImportService?.importExternal
-      ? await externalImportService.importExternal({
-          accessScope,
-          request: importRequest,
-          ...(idempotencyKey ? { idempotencyKey } : {}),
-        })
-      : null;
+    const importResult = await externalImportService.importExternal({
+      accessScope,
+      request: importRequest,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+    });
+
+    if (!importResult) {
+      throw createActionError(
+        language === "zh"
+          ? "外部链接导入未返回结果。"
+          : "External import did not return a result.",
+        502,
+        "EXTERNAL_IMPORT_EMPTY_RESULT"
+      );
+    }
+
+    const isQueued = Boolean(
+      importResult.queued === true ||
+        importResult.status === TASK_STATUSES.queued ||
+        (importResult.ingestJobId && !importResult.docId && !importResult.documentId)
+    );
+    const label = normalizeText(importResult.fileName) || input.title;
+    const jobSuffix = importResult.ingestJobId ? ` (job ${importResult.ingestJobId})` : "";
     const task = await persistActionTask({
       accessScope,
       action: CAPABILITY_IDS.externalImport,
       actionTaskService,
       taskId,
       input,
-      label: input.title,
+      label,
       result: {
         importRequest,
         importResult,
       },
-      status: importResult ? TASK_STATUSES.completed : TASK_STATUSES.queued,
+      status: isQueued ? TASK_STATUSES.queued : TASK_STATUSES.completed,
       subject: {
+        ...(importResult.docId ? { docId: importResult.docId } : {}),
+        ...(importResult.ingestJobId ? { ingestJobId: importResult.ingestJobId } : {}),
         provider: importRequest.provider,
-        sourceUrl: importRequest.sourceUrl,
+        sourceUrl: importResult.finalUrl || importRequest.sourceUrl,
         type: "external_import",
       },
-      summary: importResult
-        ? `Imported ${importRequest.title}.`
-        : `Queued external import for ${importRequest.title}.`,
+      summary: isQueued
+        ? `Queued external import for ${label}${jobSuffix}.`
+        : importResult.duplicate
+          ? `Already indexed ${label}.`
+          : `Imported ${label}.`,
     });
+    const text = isQueued
+      ? language === "zh"
+        ? `外部链接已加入导入队列：${label}${jobSuffix}。`
+        : `External import queued for indexing: ${label}${jobSuffix}.`
+      : importResult.duplicate
+        ? language === "zh"
+          ? `该文档已存在于知识库中：${label}。`
+          : `External document already indexed: ${label}.`
+        : language === "zh"
+          ? `已导入外部链接文档：${label}。`
+          : `External import completed: ${label}.`;
 
     return {
       importRequest,
       importResult,
       task,
-      text: buildTaskText({
-        action: CAPABILITY_IDS.externalImport,
-        label: "External import",
-        task,
-      }),
+      text,
     };
   },
 });

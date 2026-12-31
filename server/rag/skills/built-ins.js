@@ -5,8 +5,13 @@ import {
 } from "../research-brief.js";
 import {
   DEFAULT_ARXIV_MAX_RESULTS,
+  MAX_ARXIV_RESULTS,
+  extractArxivIds,
+  hasSearchableArxivTopic,
   normalizeArxivMaxResults,
+  translateArxivTopicToEnglish,
 } from "../arxiv-client.js";
+import { validateExternalUrl } from "../safe-url-fetch.js";
 import { isAgentRunInterrupt } from "../agent-interrupts.js";
 import { toDependencyOutageError } from "../dependency-outage.js";
 import { CAPABILITY_IDS } from "../capabilities/index.js";
@@ -46,22 +51,38 @@ const buildInterruptStepDetail = (error = {}) => ({
   interruptType: error.type ?? null,
 });
 
+const CJK_PATTERN = /[\u3400-\u9fff]/;
+
 const ARXIV_COMMAND_PATTERN =
-  /\b(arxiv|paper|papers|pdfs?|publications?|preprints?|fetch|download|import|ingest|collect|search|topic|about|on|for|latest|recent|top)\b|论文|文章|预印本|抓取|下载|导入|收集|搜索|检索|主题|方向|关于|有关|最新|最近|篇/gi;
+  /\b(arxiv|paper|papers|pdfs?|publications?|preprints?|fetch|download|import|ingest|collect|search|topic|about|on|for|latest|recent|top|id|ids)\b|论文|文章|预印本|抓取|下载|导入|拉取|入库|收集|搜索|检索|主题|方向|关于|有关|最新|最近|编号|篇/gi;
 
 const extractRequestedPaperCount = (question) => {
-  const countMatch = normalizeText(question).match(
-    /(?:top\s*)?(\d{1,2})\s*(?:papers?|pdfs?|preprints?|篇|个)?/i
+  const normalized = normalizeText(question);
+  // Ignore digits inside arXiv identifiers (e.g. 2005.11401).
+  const withoutIds = normalized.replace(/(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?\/\d{7})(?:v\d+)?/gi, " ");
+  const countMatch = withoutIds.match(
+    /(?:top\s*)?(\d{1,3})\s*(?:papers?|pdfs?|preprints?|篇|个)/i
   );
+  const rawCount = countMatch ? Number.parseInt(countMatch[1], 10) : Number.NaN;
 
-  return normalizeArxivMaxResults(
-    countMatch?.[1],
-    DEFAULT_ARXIV_MAX_RESULTS
-  );
+  return {
+    capped: Number.isInteger(rawCount) && rawCount > MAX_ARXIV_RESULTS,
+    maxResults: normalizeArxivMaxResults(
+      countMatch?.[1],
+      DEFAULT_ARXIV_MAX_RESULTS
+    ),
+    requestedCount: Number.isInteger(rawCount) && rawCount > 0 ? rawCount : null,
+  };
 };
 
 const extractArxivTopic = (question) => {
   const normalizedQuestion = normalizeText(question);
+  const arxivIds = extractArxivIds(normalizedQuestion);
+
+  if (arxivIds.length > 0) {
+    return arxivIds.join(" ");
+  }
+
   const explicitTopicMatch = normalizedQuestion.match(
     /(?:topic|主题|方向|about|on|for|关于|有关)[:：]?\s*["“]?([^"”]+?)["”]?(?:\s*(?:papers?|论文|预印本))?$/i
   );
@@ -77,25 +98,60 @@ const extractArxivTopic = (question) => {
   return cleanedTopic || normalizedQuestion;
 };
 
-export const buildArxivImportSkillInput = (question) => ({
-  maxResults: extractRequestedPaperCount(question),
-  question: normalizeText(question),
-  topic: extractArxivTopic(question),
-});
+export const buildArxivImportSkillInput = (question) => {
+  const normalizedQuestion = normalizeText(question);
+  const arxivIds = extractArxivIds(normalizedQuestion);
+  const count = extractRequestedPaperCount(normalizedQuestion);
+  const maxResults =
+    arxivIds.length > 0
+      ? Math.min(MAX_ARXIV_RESULTS, arxivIds.length)
+      : count.maxResults;
+
+  return {
+    arxivIds,
+    maxResults,
+    maxResultsCapped: arxivIds.length > MAX_ARXIV_RESULTS || count.capped,
+    question: normalizedQuestion,
+    requestedCount: arxivIds.length > 0 ? arxivIds.length : count.requestedCount,
+    topic: extractArxivTopic(normalizedQuestion),
+  };
+};
 
 const URL_PATTERN = /https?:\/\/[^\s)]+/i;
 
 const ACTION_TASK_PATTERN =
   /(?:create|add|generate|make)\s+(?:a\s+)?(?:task|todo|to-do|follow[-\s]?up)(?:(?:\s+to\b|:)\s*(.+)|.+)$/i;
+const ZH_TASK_PREFIX_PATTERN =
+  /^(?:请|麻烦|帮我|给我|帮忙)?\s*(?:创建|生成|新增|添加|加|添|记|建|列|写|设|新建)(?:一)?(?:个|条|项)?\s*(?:待办(?:事项)?|任务|事项|提醒|备忘|todo|to-do)\s*(?:[:：]|为|是)?\s*(.+)$/i;
+const ZH_REMIND_PATTERN =
+  /^(?:请|麻烦|帮我)?\s*(?:提醒我|别忘了提醒我|记得提醒我)\s*[:：]?\s*(.+)$/;
+const ZH_NOTE_PATTERN =
+  /^(?:请|麻烦|帮我)?\s*(?:记一下|记下来|记录一下|帮我记)\s*[:：]?\s*(.+)$/;
+const ZH_PUT_INTO_TODO_PATTERN =
+  /^(?:请|麻烦|帮我)?\s*把\s*(.+?)\s*(?:加|放|添|写入?)(?:到|进|入)\s*(?:待办(?:事项)?|任务(?:清单|列表)?|提醒|todo)(?:\s*里|\s*中)?[。.!！]?$/i;
 
 const stripActionCommand = (question, capabilityId) => {
   const normalizedQuestion = normalizeText(question);
 
   if (capabilityId === CAPABILITY_IDS.taskCreate) {
-    const text = normalizedQuestion.match(ACTION_TASK_PATTERN)?.[1];
+    const englishText = normalizedQuestion.match(ACTION_TASK_PATTERN)?.[1];
+    if (/[\p{L}\p{N}]/u.test(englishText ?? "")) {
+      return englishText;
+    }
 
-    // Only what "to" or ":" introduces is a title: "create a task for me" and "create a task now." leave the request.
-    return /[\p{L}\p{N}]/u.test(text ?? "") ? text : normalizedQuestion;
+    for (const pattern of [
+      ZH_PUT_INTO_TODO_PATTERN,
+      ZH_TASK_PREFIX_PATTERN,
+      ZH_REMIND_PATTERN,
+      ZH_NOTE_PATTERN,
+    ]) {
+      const zhText = normalizedQuestion.match(pattern)?.[1]?.trim();
+      if (/[\p{L}\p{N}]/u.test(zhText ?? "")) {
+        return zhText;
+      }
+    }
+
+    return normalizedQuestion;
   }
 
   return normalizedQuestion;
@@ -106,7 +162,13 @@ const detectWorkspaceActionCapabilityId = ({ plan = {}, question = "" } = {}) =>
     return plan.actionCapabilityId;
   }
 
-  if (ACTION_TASK_PATTERN.test(question)) {
+  if (
+    ACTION_TASK_PATTERN.test(question) ||
+    ZH_TASK_PREFIX_PATTERN.test(question) ||
+    ZH_REMIND_PATTERN.test(question) ||
+    ZH_NOTE_PATTERN.test(question) ||
+    ZH_PUT_INTO_TODO_PATTERN.test(question)
+  ) {
     return CAPABILITY_IDS.taskCreate;
   }
 
@@ -127,6 +189,7 @@ const detectWorkspaceActionCapabilityId = ({ plan = {}, question = "" } = {}) =>
 
 export const buildWorkspaceActionSkillInput = ({
   docIds = [],
+  documents = [],
   plan = {},
   question = "",
 } = {}) => {
@@ -136,6 +199,7 @@ export const buildWorkspaceActionSkillInput = ({
   });
   const normalizedQuestion = normalizeText(question);
   const selectedDocIds = Array.isArray(docIds) ? docIds : [];
+  const isZh = CJK_PATTERN.test(normalizedQuestion);
 
   if (capabilityId === CAPABILITY_IDS.taskCreate) {
     if (plan.contractTask && plan.taskDraft) {
@@ -143,7 +207,7 @@ export const buildWorkspaceActionSkillInput = ({
     }
     const title = normalizeSentence(
       stripActionCommand(normalizedQuestion, capabilityId),
-      "Follow up"
+      isZh ? "跟进事项" : "Follow up"
     );
 
     return {
@@ -161,18 +225,34 @@ export const buildWorkspaceActionSkillInput = ({
       input: {
         docIds: selectedDocIds,
         strategy: "profile_tags",
-        title: "Workspace Document Organization",
+        title: isZh ? "工作区文档整理" : "Workspace Document Organization",
       },
     };
   }
 
   if (capabilityId === CAPABILITY_IDS.summaryCreate) {
+    const firstSelectedDoc =
+      selectedDocIds.length === 1
+        ? documents.find((document) => document?.docId === selectedDocIds[0])
+        : null;
+    const title = firstSelectedDoc?.fileName
+      ? isZh
+        ? `${firstSelectedDoc.fileName} 摘要`
+        : `Summary: ${firstSelectedDoc.fileName}`
+      : selectedDocIds.length > 1
+        ? isZh
+          ? `${selectedDocIds.length} 份文档摘要`
+          : `Summary (${selectedDocIds.length} documents)`
+        : isZh
+          ? "文档摘要"
+          : "Workspace Summary";
+
     return {
       capabilityId,
       input: {
         docIds: selectedDocIds,
-        summary: normalizedQuestion,
-        title: "Workspace Summary",
+        request: normalizedQuestion,
+        title,
       },
     };
   }
@@ -185,7 +265,7 @@ export const buildWorkspaceActionSkillInput = ({
       input: {
         provider: sourceUrl ? "url" : "manual",
         sourceUrl,
-        title: sourceUrl || "External Source",
+        title: sourceUrl || (isZh ? "外部链接资料" : "External Source"),
       },
     };
   }
@@ -233,28 +313,56 @@ const OFFICE_PAGE_UNITS = Object.freeze({
   xlsx: ["sheet", "sheets"],
 });
 
-const formatPageCount = (document, pageCount) => {
-  const units = OFFICE_PAGE_UNITS[getDocumentFormatForMimeType(document?.mimeType)];
+const OFFICE_PAGE_UNITS_ZH = Object.freeze({
+  docx: "节",
+  pptx: "页幻灯片",
+  xlsx: "个工作表",
+});
+
+const formatPageCount = (document, pageCount, language = "en") => {
+  const format = getDocumentFormatForMimeType(document?.mimeType);
+
+  if (language === "zh") {
+    const unit = OFFICE_PAGE_UNITS_ZH[format] ?? "页";
+    return `${pageCount} ${unit}`;
+  }
+
+  const units = OFFICE_PAGE_UNITS[format];
 
   return units ? `${pageCount} ${pageCount === 1 ? units[0] : units[1]}` : `${pageCount} pages`;
 };
 
-const getDocumentLabel = (document) => {
+const getDocumentLabel = (document, language = "en") => {
   const pageCount = Number.parseInt(document?.pageCount ?? "0", 10);
   const chunkCount = Number.parseInt(document?.chunkCount ?? "0", 10);
   const stats = [
-    Number.isFinite(pageCount) && pageCount > 0 ? formatPageCount(document, pageCount) : null,
-    Number.isFinite(chunkCount) && chunkCount > 0 ? `${chunkCount} chunks` : null,
+    Number.isFinite(pageCount) && pageCount > 0 ? formatPageCount(document, pageCount, language) : null,
+    Number.isFinite(chunkCount) && chunkCount > 0
+      ? language === "zh"
+        ? `${chunkCount} 个分块`
+        : `${chunkCount} chunks`
+      : null,
   ].filter(Boolean);
 
-  return `${document.fileName ?? "Untitled document"}${
-    stats.length > 0 ? ` (${stats.join(", ")})` : ""
+  return `${document.fileName ?? (language === "zh" ? "未命名文档" : "Untitled document")}${
+    stats.length > 0 ? ` (${stats.join(language === "zh" ? "，" : ", ")})` : ""
   }`;
 };
 
-const buildInventoryAnswer = (documents) => {
+const buildInventoryAnswer = (documents, question = "") => {
+  const language = CJK_PATTERN.test(String(question ?? "")) ? "zh" : "en";
+
   if (!documents.length) {
-    return "No documents are currently indexed in this workspace.";
+    return language === "zh"
+      ? "当前工作区尚未索引任何文档。"
+      : "No documents are currently indexed in this workspace.";
+  }
+
+  if (language === "zh") {
+    return [
+      `当前工作区共有 ${documents.length} 份已索引文档：`,
+      ...documents.map((document, index) => `${index + 1}. ${getDocumentLabel(document, "zh")}`),
+    ].join("\n");
   }
 
   return [
@@ -400,7 +508,26 @@ const createArxivImportSkill = () => ({
     capabilityRegistry,
     question,
   }) => {
-    const { maxResults, topic } = buildArxivImportSkillInput(question);
+    const parsed = buildArxivImportSkillInput(question);
+    let { maxResults, topic } = parsed;
+
+    if (parsed.arxivIds.length === 0 && !hasSearchableArxivTopic(topic)) {
+      const translatedTopic = await translateArxivTopicToEnglish({ topic });
+
+      if (!translatedTopic) {
+        const error = new Error(
+          CJK_PATTERN.test(question)
+            ? "arXiv 检索仅支持英文关键词或论文编号（如 2005.11401），当前未能将中文主题翻译为英文检索词，请直接输入英文主题或 arXiv 编号。"
+            : "An arXiv topic must contain at least one searchable English term or arXiv ID."
+        );
+        error.status = 400;
+        error.code = "ARXIV_TOPIC_UNSEARCHABLE";
+        error.expose = true;
+        throw error;
+      }
+
+      topic = translatedTopic;
+    }
 
     return executeGatedCapability(
       capabilityRegistry,
@@ -443,15 +570,40 @@ const createWorkspaceActionSkill = () => ({
     docIds,
     plan,
     question,
+    ragService,
   }) => {
+    const documents =
+      typeof ragService?.listDocuments === "function"
+        ? ragService.listDocuments(accessScope) ?? []
+        : [];
     const actionInput = buildWorkspaceActionSkillInput({
       docIds,
+      documents,
       plan,
       question,
     });
 
     if (!actionInput.capabilityId) {
       throw new Error("Workspace action capability could not be resolved.");
+    }
+
+    if (
+      actionInput.capabilityId === CAPABILITY_IDS.summaryCreate &&
+      (!Array.isArray(actionInput.input.docIds) || actionInput.input.docIds.length === 0)
+    ) {
+      const error = new Error(
+        CJK_PATTERN.test(question)
+          ? "请先选择至少一份要生成摘要的文档。"
+          : "Select at least one document before creating a summary."
+      );
+      error.status = 400;
+      error.code = "SUMMARY_DOCUMENTS_REQUIRED";
+      error.expose = true;
+      throw error;
+    }
+
+    if (actionInput.capabilityId === CAPABILITY_IDS.externalImport) {
+      validateExternalUrl(actionInput.input.sourceUrl);
     }
 
     return executeGatedCapability(
@@ -523,9 +675,9 @@ const createInventorySkill = () => ({
       summary: "Use indexed document metadata without running document RAG.",
     },
   ],
-  execute: async ({ ragService, accessScope }) => {
+  execute: async ({ ragService, accessScope, question }) => {
     const documents = ragService.listDocuments?.(accessScope) ?? [];
-    const text = buildInventoryAnswer(documents);
+    const text = buildInventoryAnswer(documents, question);
 
     return {
       value: {

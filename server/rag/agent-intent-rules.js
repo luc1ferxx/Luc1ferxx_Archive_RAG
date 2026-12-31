@@ -6,16 +6,19 @@ import { CAPABILITY_IDS } from "./capabilities/shared.js";
 import { CUSTOM_SKILL_IDS } from "./skills/registry.js";
 
 const WEB_SIGNAL_PATTERN =
-  /\b(latest|current|currently|today|now|recent|news|live|online|internet|web|search the web|real[-\s]?time)\b|最新|当前|现在|今天|近日|实时|联网|网页|网络|新闻/i;
+  /\b(?:search the web|web search|search online|look up online|news|real[-\s]?time|live updates?|internet|online)\b|\b(?:latest|current|today'?s|recent)\s+(?:news|headlines?|weather|stock|price|prices|exchange\s+rate|interest\s+rate|rate|rates|version|release|ceo|president|leader|status|score|scores|update|updates|guidance|regulations?|law|laws|policy|benchmark|benchmarks)\b|(?:联网|上网|网页搜索|网络搜索|网上搜索|网上搜|搜索网络|搜一下|查一下网上|新闻|头条|实时|今天的?(?:天气|新闻|股价|汇率|比分|价格|行情)|最新(?:消息|新闻|动态|行情|股价|汇率|政策|进展|动态|版本|价格|发布)|现在(?:几点|天气|股价|汇率|多少钱|最新))/i;
+
+const ARXIV_ID_MENTION_PATTERN =
+  /arxiv\.org\/(?:abs|pdf)\/(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?\/\d{7})(?:v\d+)?|\barxiv\s*(?::|id\s*:?\s*)?(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?\/\d{7})(?:v\d+)?\b/i;
 
 const ARXIV_IMPORT_SIGNAL_PATTERN =
-  /(?:\barxiv\b.*\b(fetch|download|import|ingest|collect|search)\b|\b(fetch|download|import|ingest|collect|search)\b.*\barxiv\b|\barxiv\b.*\b(papers?|pdfs?|preprints?)\b)|(?:arxiv|论文|预印本).*(?:抓取|下载|导入|收集|检索|搜索)|(?:抓取|下载|导入|收集|检索|搜索).*(?:arxiv|论文|预印本)/i;
+  /(?:\barxiv\b.*\b(?:fetch|download|import|ingest|collect|pull|grab|add)\b|\b(?:fetch|download|import|ingest|collect|pull|grab|add)\b.*\barxiv\b|\b(?:fetch|download|import|ingest|collect|pull|grab)\b.*\b(?:papers?|pdfs?|preprints?)\b)|(?:arxiv|论文|预印本).{0,20}(?:抓取|下载|导入|拉取|入库|收集)|(?:抓取|下载|导入|拉取|入库|收集).{0,20}(?:arxiv|论文|预印本)|(?:从|在)\s*arxiv\s*(?:上)?(?:搜索|检索|搜|查|找)/i;
 
 const ACTION_SIGNAL_PATTERNS = [
   {
     capabilityId: CAPABILITY_IDS.taskCreate,
     pattern:
-      /\b(create|add|generate|make)\b.*\b(task|todo|to-do|follow[-\s]?up)\b|\b(task|todo|to-do|follow[-\s]?up)\b.*\b(create|add|generate|make)\b|(?:创建|生成|新增|添加|建(?:一)?个).*(?:任务|待办|事项)|(?:任务|待办|事项).*(?:创建|生成|新增|添加)/i,
+      /\b(create|add|generate|make|schedule|set)\b.{0,24}\b(task|todo|to-do|follow[-\s]?up|reminder)\b|\b(task|todo|to-do|follow[-\s]?up|reminder)\b.{0,24}\b(create|add|generate|make)\b|\bremind\s+me\b|(?:创建|生成|新增|添加|加|添|记|建|列|写|设|新建)(?:一)?(?:个|条|项)?\s*(?:待办(?:事项)?|任务|事项|提醒|备忘|todo|to-do)|(?:待办(?:事项)?|任务|事项|提醒).{0,10}(?:创建|生成|新增|添加|记录|记一下|记下来)|(?:提醒我|别忘了提醒我|记得提醒我)|(?:记一下|记下来|记录一下|帮我记)|把.{1,40}(?:加|放|添|写入?)(?:到|进|入)(?:待办|任务|提醒|todo)/i,
   },
   {
     capabilityId: CAPABILITY_IDS.documentOrganize,
@@ -25,17 +28,49 @@ const ACTION_SIGNAL_PATTERNS = [
   {
     capabilityId: CAPABILITY_IDS.summaryCreate,
     pattern:
-      /\b(create|save|record|store)\b.*\b(summary|summaries)\b|\b(summary|summaries)\b.*\b(create|save|record|store)\b|(?:创建|保存|记录).*(?:摘要|总结)|(?:摘要|总结).*(?:创建|保存|记录)/i,
+      /\b(create|save|record|store)\b.*\b(summary|summaries)\b|\b(summary|summaries)\b.*\b(create|save|record|store)\b|(?:创建|保存|记录|生成并保存).*(?:摘要|总结)|(?:摘要|总结).*(?:创建|保存|记录)/i,
   },
   {
     capabilityId: CAPABILITY_IDS.externalImport,
     pattern:
-      /\b(import|ingest|add)\b.*\b(external|url|source|link|web document)\b|\b(external|url|source|link|web document)\b.*\b(import|ingest|add)\b|导入.*(?:外部|链接|资料|来源)|(?:外部|链接|资料|来源).*导入/i,
+      /\b(import|ingest|add|fetch)\b.*\b(external|url|source|link|web document)\b|\b(external|url|source|link|web document)\b.*\b(import|ingest|add|fetch)\b|\b(?:import|ingest|add)\b.*https?:\/\/|(?:导入|抓取|拉取|入库).*(?:外部|链接|网址|网页|资料|来源|https?:\/\/)|(?:外部|链接|网址|网页|https?:\/\/).*(?:导入|入库)/i,
   },
 ];
 
+const ACTION_NEGATION_PATTERNS = {
+  [CAPABILITY_IDS.taskCreate]:
+    /(?:不要|不用|无需|不必|不需要|别|勿|请勿|切勿|取消).{0,10}(?:创建|生成|新增|添加|加|添|记|建|设|新建|写|记录)?(?:一)?(?:个|条|项)?\s*(?:待办|任务|事项|提醒|备忘|todo|to-do)|\b(?:don'?t|do\s+not|never|no\s+need\s+to|without|avoid)\s+(?:creat(?:e|ing)|add(?:ing)?|mak(?:e|ing)|generat(?:e|ing)|schedul(?:e|ing)|set(?:ting)?|remind(?:ing)?)\b.{0,24}\b(?:task|todo|to-do|follow[-\s]?up|reminder|me)\b/i,
+  [CAPABILITY_IDS.documentOrganize]:
+    /(?:不要|不用|无需|不必|不需要|别|勿).{0,8}整理|\b(?:don'?t|do\s+not|never|no\s+need\s+to|without)\s+(?:organiz|organis|arrang|group|folder|cluster)/i,
+  [CAPABILITY_IDS.summaryCreate]:
+    /(?:不要|不用|无需|不必|不需要|别|勿).{0,10}(?:创建|保存|记录|生成).{0,8}(?:摘要|总结)|\b(?:don'?t|do\s+not|never|no\s+need\s+to|without)\s+(?:creat|sav|record|stor)\w*\b.{0,20}\b(?:summary|summaries)\b/i,
+  [CAPABILITY_IDS.externalImport]:
+    /(?:不要|不用|无需|不必|不需要|别|勿).{0,10}(?:导入|抓取|拉取|入库)|\b(?:don'?t|do\s+not|never|no\s+need\s+to|without)\s+(?:import|ingest|fetch|add)/i,
+  arxiv_import:
+    /(?:不要|不用|无需|不必|不需要|别|勿).{0,10}(?:导入|下载|抓取|拉取|入库).{0,16}(?:arxiv|论文|预印本)|\b(?:don'?t|do\s+not|never|no\s+need\s+to|without)\s+(?:import|download|fetch|ingest|collect|pull|grab)/i,
+};
+
+const isTaskClauseQuestion = (question) =>
+  /(?:提醒|待办|任务)(?:条款|规定|义务|要求|机制|是什么|怎么写|如何|有哪些|在哪)/.test(question) &&
+  !/^(?:请|麻烦|帮我|给我)?\s*(?:创建|新增|添加|加|建|记|设|提醒我|把)/.test(question.trim());
+
+const splitClauses = (question) =>
+  String(question ?? "")
+    .split(/[，,；;。!！?？\n]+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+const isActionNegated = (question, capabilityId) => {
+  const negation = ACTION_NEGATION_PATTERNS[capabilityId];
+  if (!negation) {
+    return false;
+  }
+
+  return splitClauses(question).some((clause) => negation.test(clause));
+};
+
 const INVENTORY_SIGNAL_PATTERN =
-  /\b(what documents|which documents|list documents|show documents|workspace documents|uploaded documents|what files|which files|list files)\b|有哪些(?:文档|资料|文件)|列出.*(?:文档|资料|文件)|当前.*(?:文档|资料|文件)|上传.*(?:文档|资料|文件)/i;
+  /\b(what documents|which documents|list (?:all |the )?documents|show (?:all |the )?documents|workspace documents|uploaded documents|what files|which files|list (?:all |the )?files|show (?:all |the )?files)\b|(?:当前|目前|工作区|库里|系统里|已上传|现在)?\s*(?:都)?有哪些(?:文档|资料|文件)(?:[?？。\s]|$)|列出(?:所有|全部|当前|已上传)*(?:的)?(?:文档|资料|文件)|上传了哪些(?:文档|资料|文件)|(?:文档|文件)(?:清单|列表)/i;
 
 const DISCOVERY_SIGNAL_PATTERN =
   /\b(which document|which file|what document|what file|find document|find file|document covers|file covers|covers .*document|about)\b|哪份(?:文档|资料|文件)|哪个(?:文档|资料|文件)|(?:文档|资料|文件).*?(讲|包含|关于|提到)/i;
@@ -121,12 +156,30 @@ const narrowSingleDocumentSignals = ({ question, docIds, signals }) => {
   };
 };
 
-const detectActionCapabilityId = (question) =>
-  ACTION_SIGNAL_PATTERNS.find(({ pattern }) => pattern.test(question))
-    ?.capabilityId ?? null;
+const detectActionCapabilityId = (question) => {
+  for (const { capabilityId, pattern } of ACTION_SIGNAL_PATTERNS) {
+    if (!pattern.test(question)) {
+      continue;
+    }
+
+    if (isActionNegated(question, capabilityId)) {
+      continue;
+    }
+
+    if (capabilityId === CAPABILITY_IDS.taskCreate && isTaskClauseQuestion(question)) {
+      continue;
+    }
+
+    return capabilityId;
+  }
+
+  return null;
+};
 
 export const detectPlanSignals = ({ question = "", docIds = [] } = {}) => {
-  const wantsArxivImport = ARXIV_IMPORT_SIGNAL_PATTERN.test(question);
+  const wantsArxivImport =
+    (ARXIV_IMPORT_SIGNAL_PATTERN.test(question) || ARXIV_ID_MENTION_PATTERN.test(question)) &&
+    !isActionNegated(question, "arxiv_import");
   const actionCapabilityId = detectActionCapabilityId(question);
   const riskDeclined = /(?:不用|不要|无需).{0,7}(?:风险|隐患|坑)|\b(?:no|without|do not|don't)\b[^.,;]{0,18}\brisks?\b/i.test(question);
   const wantsResearch = !riskDeclined && RESEARCH_SIGNAL_PATTERN.test(question);
@@ -442,7 +495,7 @@ export const buildIntentPlanCandidates = ({ question = "", docIds = [] } = {}) =
     );
   }
 
-  if (signals.wantsInventory && !signals.hasDocuments) {
+  if (signals.wantsInventory) {
     addCandidate(
       AGENT_INTENT_IDS.inventory,
       "The request asks to list workspace documents."

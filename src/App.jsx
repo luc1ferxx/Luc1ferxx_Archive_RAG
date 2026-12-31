@@ -14,7 +14,10 @@ import LocaleSwitch from "./components/LocaleSwitch";
 import AuthStatus from "./auth/AuthStatus";
 import WorkspaceSwitcher from "./auth/WorkspaceSwitcher";
 import { useAuth } from "./auth/AuthProvider";
+import { getActiveWorkspaceId } from "./auth/workspaceSelection";
 import {
+  fetchAgentRun,
+  fetchPendingApprovalRuns,
   requestAnswerFeedback,
   requestTaskAction,
 } from "./archiveApi";
@@ -57,7 +60,8 @@ const App = () => {
   const [pendingHomeTask, setPendingHomeTask] = useState(null);
   const [selectedHomeSkillId, setSelectedHomeSkillId] = useState("document_rag");
   const mainRef = useRef(null);
-  const { can: canUseCapability, status: authStatus } = useAuth();
+  const { can: canUseCapability, me: authMe, status: authStatus } = useAuth();
+  const chatStorageKey = `${getActiveWorkspaceId() || authMe?.workspaceId || "default"}:${authMe?.userId || "anon"}`;
   const canUpload = canUseCapability("upload");
   const canDelete = canUseCapability("delete");
   const canAdmin = canUseCapability("admin");
@@ -80,13 +84,14 @@ const App = () => {
     conversation,
     currentTurn,
     isLoading,
+    mergePendingApprovalTurns,
     resetConversation,
     rotateSession,
     sessionId,
     setActiveTurnIndex,
     setIsLoading,
     updateTurnByRunId,
-  } = useChatSession();
+  } = useChatSession({ storageKey: chatStorageKey });
   const {
     activeDocuments,
     clearDocuments: clearWorkspaceDocuments,
@@ -293,6 +298,65 @@ const App = () => {
     () => activeDocuments.map((document) => document.docId).join("\n"),
     [activeDocuments]
   );
+
+  useEffect(() => {
+    if (conversation.length > 0) {
+      setIsWorkbenchOpen(true);
+    }
+    // Restores the workbench view when a refreshed tab reloads a saved chat.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    const restorePendingApprovals = async () => {
+      try {
+        const response = await fetchPendingApprovalRuns(controller.signal);
+        const summaries = Array.isArray(response)
+          ? response
+          : Array.isArray(response?.runs)
+            ? response.runs
+            : [];
+
+        if (summaries.length === 0 || controller.signal.aborted) {
+          return;
+        }
+
+        const detailedRuns = (
+          await Promise.all(
+            summaries.slice(0, 10).map(async (entry) => {
+              if (!entry?.runId) {
+                return null;
+              }
+
+              if (Array.isArray(entry.approvalGates) && entry.approvalGates.length > 0) {
+                return entry;
+              }
+
+              try {
+                return await fetchAgentRun(entry.runId, controller.signal);
+              } catch {
+                return null;
+              }
+            })
+          )
+        ).filter(Boolean);
+
+        if (!controller.signal.aborted && detailedRuns.length > 0) {
+          mergePendingApprovalTurns(detailedRuns);
+        }
+      } catch {
+        // Ignore missing/unauthorized run listings during bootstrap.
+      }
+    };
+
+    void restorePendingApprovals();
+
+    return () => {
+      controller.abort();
+    };
+  }, [chatStorageKey, mergePendingApprovalTurns]);
 
   useEffect(() => {
     if (!activeDocumentIdsKey) {

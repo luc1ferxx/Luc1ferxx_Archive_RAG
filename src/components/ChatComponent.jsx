@@ -7,6 +7,7 @@ import {
   PaperClipOutlined,
   SendOutlined,
   SoundOutlined,
+  StopOutlined,
 } from "@ant-design/icons";
 import SpeechRecognition, {
   useSpeechRecognition,
@@ -58,6 +59,35 @@ const ChatComponent = (props) => {
   const [liveProgress, setLiveProgress] = useState(null);
   const localRequestRef = useRef(null);
   const abortControllerRef = chatRequestRef ?? localRequestRef;
+  const activeQuestionRef = useRef("");
+  const onStop = useCallback(() => {
+    const controller = abortControllerRef.current;
+
+    if (!controller) {
+      return;
+    }
+
+    abortControllerRef.current = null;
+    controller.abort();
+    setIsLoading(false);
+    setLiveProgress(null);
+
+    const stoppedQuestion = activeQuestionRef.current;
+    activeQuestionRef.current = "";
+
+    if (stoppedQuestion) {
+      handleResp(stoppedQuestion, {
+        agentAnswer: t("chat.stopped"),
+        agentMode: "canceled",
+        agentRunStatus: "canceled",
+        agentTrace: [],
+        mcpAnswer: "",
+        ragAnswer: t("chat.stoppedNote"),
+        ragGapPlan: null,
+        ragSources: [],
+      });
+    }
+  }, [abortControllerRef, handleResp, setIsLoading, t]);
   const isUnmountingRef = useRef(false);
   const speechRef = useRef(null);
   const initPromiseRef = useRef(null);
@@ -171,6 +201,7 @@ const ChatComponent = (props) => {
       }
 
       setSearchValue("");
+      activeQuestionRef.current = trimmedQuestion;
 
       abortControllerRef.current?.abort();
       const controller = new AbortController();
@@ -250,6 +281,7 @@ const ChatComponent = (props) => {
       } finally {
         if (isCurrent()) {
           abortControllerRef.current = null;
+          activeQuestionRef.current = "";
           setIsLoading(false);
           setLiveProgress(null);
         }
@@ -607,27 +639,51 @@ const ChatComponent = (props) => {
                 >
                   <AudioOutlined aria-hidden="true" />
                 </button>
-                <button
-                  type="button"
-                  className="archive-composer-submit"
-                  aria-label={t("chat.ask")}
-                  disabled={isLoading || !searchValue.trim()}
-                  onClick={() => void onSearch(searchValue)}
-                >
-                  <SendOutlined aria-hidden="true" />
-                </button>
+                {isLoading ? (
+                  <button
+                    type="button"
+                    className="archive-composer-submit is-stop"
+                    aria-label={t("chat.stop")}
+                    onClick={onStop}
+                  >
+                    <StopOutlined aria-hidden="true" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="archive-composer-submit"
+                    aria-label={t("chat.ask")}
+                    disabled={!searchValue.trim()}
+                    onClick={() => void onSearch(searchValue)}
+                  >
+                    <SendOutlined aria-hidden="true" />
+                  </button>
+                )}
               </div>
             ) : (
-              <button
-                type="button"
-                className="archive-composer-tools-trigger"
-                aria-expanded={isToolsOpen}
-                aria-label={t("chat.composerTools")}
-                onClick={() => setIsToolsOpen((isOpen) => !isOpen)}
-              >
-                <AppstoreOutlined />
-                {t("chat.tools")}
-              </button>
+              <div className="archive-composer-end-actions">
+                {isLoading ? (
+                  <button
+                    type="button"
+                    className="archive-composer-quick-action is-stop"
+                    aria-label={t("chat.stop")}
+                    onClick={onStop}
+                  >
+                    <StopOutlined aria-hidden="true" />
+                    {t("chat.stop")}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="archive-composer-tools-trigger"
+                  aria-expanded={isToolsOpen}
+                  aria-label={t("chat.composerTools")}
+                  onClick={() => setIsToolsOpen((isOpen) => !isOpen)}
+                >
+                  <AppstoreOutlined />
+                  {t("chat.tools")}
+                </button>
+              </div>
             )}
           </div>
 

@@ -72,9 +72,27 @@ const getProfile = (document = {}) =>
         entities: document.entities ?? [],
       };
 
-const buildDiscoveryAnswer = (matches) => {
+const buildDiscoveryAnswer = (matches, question = "") => {
+  const language = CJK_PATTERN.test(String(question ?? "")) ? "zh" : "en";
+
   if (matches.length === 0) {
-    return "I could not find a strong matching document from the current workspace metadata.";
+    return language === "zh"
+      ? "根据当前工作区的文档元数据，未找到明显匹配的文档。"
+      : "I could not find a strong matching document from the current workspace metadata.";
+  }
+
+  if (language === "zh") {
+    return [
+      `找到 ${matches.length} 份可能匹配的文档：`,
+      ...matches.map(({ document }) => {
+        const profile = getProfile(document);
+        const tags = (profile.tags ?? []).slice(0, 4);
+        const tagText = tags.length > 0 ? ` 标签：${tags.join("、")}。` : "";
+        const summaryText = profile.summary ? ` ${profile.summary}` : "";
+
+        return `- ${document.fileName}。${tagText}${summaryText}`;
+      }),
+    ].join("\n");
   }
 
   return [
@@ -117,7 +135,7 @@ const CAPABILITY_ANSWERS = new Map([
   // docIds; no docIds keeps every match.
   [
     CAPABILITY_IDS.documentDiscovery,
-    ({ input, result }) => {
+    ({ input, question, result }) => {
       const selectedDocIds = new Set(toArray(input.docIds));
       const matches = (result.matches ?? []).filter(
         ({ document }) =>
@@ -127,7 +145,7 @@ const CAPABILITY_ANSWERS = new Map([
       return {
         abstained: false,
         citations: [],
-        text: buildDiscoveryAnswer(matches),
+        text: buildDiscoveryAnswer(matches, question),
       };
     },
   ],

@@ -1105,4 +1105,45 @@ describe("RenderQA", () => {
     expect(screen.getByText("还没有对话")).toBeInTheDocument();
     expect(screen.getByText("提出一个关于文档的问题即可开始。")).toBeInTheDocument();
   });
+
+  test("labels a pending approval gate as awaiting approval instead of clarification", () => {
+    const conversation = [
+      {
+        question: "导入链接",
+        answer: {
+          agentAnswer: "External Import requires approval before execution.",
+          agentMode: "clarification",
+          agentRunId: "run-approval-1",
+          agentRunStatus: "waiting_for_user",
+          approvalGates: [
+            {
+              capabilityId: "external.import",
+              capabilityLabel: "External Import",
+              id: "gate-1",
+              inputPreview: { sourceUrl: "https://example.com/doc.pdf" },
+              status: "pending",
+            },
+          ],
+          clarification: {
+            detail: { approvalGates: [] },
+            needed: true,
+            reason: "capability_approval_required",
+          },
+          mcpAnswer: "",
+          ragAnswer: "",
+          ragSources: [],
+        },
+      },
+    ];
+
+    render(
+      <RenderQA
+        conversation={conversation}
+        t={createTranslator("zh")}
+      />
+    );
+
+    expect(screen.getByText("等待批准")).toBeInTheDocument();
+    expect(screen.queryByText("澄清")).not.toBeInTheDocument();
+  });
 });

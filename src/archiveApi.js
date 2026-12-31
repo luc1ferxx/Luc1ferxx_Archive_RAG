@@ -85,6 +85,9 @@ export const requestTaskAction = async (taskId, action, payload = {}) => {
 
 export const fetchAgentRuns = (signal) => apiGet("/agent-runs?view=summary", { signal });
 
+export const fetchPendingApprovalRuns = (signal) =>
+  apiGet("/agent-runs?status=waiting_for_user&view=summary", { signal });
+
 export const fetchAgentRun = async (runId, signal) => {
   const path = `/agent-runs/${encodeURIComponent(runId)}`;
   return signal ? apiGet(path, { signal }) : apiGet(path);

@@ -11,6 +11,7 @@ import {
 } from "./skills/built-ins.js";
 import { toDependencyOutageError } from "./dependency-outage.js";
 import { buildSkippedSkillResult } from "./skills/registry.js";
+import { resolveQueryWithSessionMemory } from "./memory.js";
 import { normalizeText } from "../lib/normalize-text.js";
 
 const noop = () => {};
@@ -129,24 +130,47 @@ export const runWorkspaceActionSkill = async ({
   executeObservedSkill,
   plan,
   question,
+  ragService,
   recordSkillResult = noop,
+  sessionId,
   workspaceActionSkill,
 } = {}) => {
   if (!workspaceActionSkill) {
     return null;
   }
 
+  const documents =
+    typeof ragService?.listDocuments === "function"
+      ? ragService.listDocuments(accessScope) ?? []
+      : [];
+  const selectedDocuments = documents.filter((document) => docIds.includes(document.docId));
+  let resolvedQuestion = question;
+
+  if (sessionId && !plan?.contractTask) {
+    const rewritten = await resolveQueryWithSessionMemory({
+      accessScope,
+      documents: selectedDocuments,
+      query: question,
+      sessionId,
+    });
+    if (rewritten?.resolvedQuery) {
+      resolvedQuestion = rewritten.resolvedQuery;
+    }
+  }
+
   const actionInput = buildWorkspaceActionSkillInput({
     docIds,
+    documents,
     plan,
-    question,
+    question: resolvedQuestion,
   });
   const actionResult = await executeObservedSkill(workspaceActionSkill, {
     accessScope,
     capabilityRegistry,
     docIds,
     plan,
-    question,
+    question: resolvedQuestion,
+    ragService,
   });
   recordSkillResult(actionResult);
   const failure = serializeError(
@@ -309,6 +333,7 @@ export const runInventorySkill = async ({
   capabilityRegistry,
   executeObservedSkill,
   inventorySkill,
+  question,
   ragService,
   recordSkillResult = noop,
   stepLifecycle,
@@ -329,6 +354,7 @@ export const runInventorySkill = async ({
     execute: () =>
       executeObservedSkill(inventorySkill, {
         capabilityRegistry,
+        question,
         ragService,
         accessScope,
       }),

@@ -11,6 +11,7 @@ import {
 } from "./agent-execution-graph-runner.js";
 import { normalizeExecutionGraphNodes } from "./agent-dag-planner-adapter.js";
 import { serializePlannerError } from "./agent-intent-validator.js";
+import { getRequestDeadline } from "./request-deadline.js";
 import {
   SKILL_EFFECTS,
   SKILL_VALUE_TYPES,
@@ -37,6 +38,7 @@ import { normalizeTrimmedText as normalizeText } from "../lib/normalize-text.js"
 const MAX_RATIONALE_LENGTH = 400;
 
 export const DEFAULT_MAX_REPLANS = 1;
+export const MIN_RETRY_READ_REMAINING_MS = 30_000;
 
 export const REPLAN_TRIGGERS = Object.freeze({
   insufficientEvidence: "insufficient_evidence",
@@ -703,6 +705,14 @@ export const createReplanResult = async ({
 
   if (!hasSpendableBudget({ budgetRemaining, registry, selectedSkills })) {
     return refuse(REPLAN_REASON_CODES.budgetExhausted, "No skill budget remains.");
+  }
+
+  const deadlineAt = getRequestDeadline();
+  if (deadlineAt !== null && deadlineAt - Date.now() < MIN_RETRY_READ_REMAINING_MS) {
+    return refuse(
+      REPLAN_REASON_CODES.budgetExhausted,
+      "Not enough request time remains to retry the read before the waiting step."
+    );
   }
 
   // It has seen a difference that does not fit into its sources. Another

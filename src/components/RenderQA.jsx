@@ -461,6 +461,14 @@ const RenderQA = (props) => {
         const agentTrace = each.answer?.agentTrace ?? [];
         const agentRunSteps = getAgentRunSteps(each.answer);
         const approvalGates = getApprovalGates(each.answer);
+        const canDecide =
+          !each.answer?.agentRunStatus ||
+          each.answer.agentRunStatus === "waiting_for_user";
+        const hasPendingApproval = canDecide && approvalGates.some(isPendingGate);
+        const modeLabel =
+          hasPendingApproval && each.answer.agentMode === "clarification"
+            ? t("mode.awaitingApproval")
+            : formatAgentMode(each.answer.agentMode, t);
         const evidenceSummary = each.answer?.ragEvidenceSummary;
         const researchBrief = each.answer?.researchBrief;
         const ragSourceCount = Array.isArray(each.answer?.ragSources)
@@ -503,7 +511,7 @@ const RenderQA = (props) => {
                   <div className="archive-answer-label-wrap">
                     <div className="archive-answer-label">{t("answer.agent")}</div>
                     <span className="archive-answer-chip archive-answer-chip-agent">
-                      {formatAgentMode(each.answer.agentMode, t)}
+                      {modeLabel}
                     </span>
                   </div>
 

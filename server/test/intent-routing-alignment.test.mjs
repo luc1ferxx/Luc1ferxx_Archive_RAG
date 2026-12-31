@@ -56,8 +56,34 @@ test("between, across, 之间 and 类似 alone leave a fact question a fact ques
 
 test("Chinese requests for a task or a research brief survive question phrasing", () => {
   assert.equal(buildPlan({ question: "帮我建个待办" }).wantsAction, true);
+  assert.equal(buildPlan({ question: "加个待办：周五交周报" }).actionCapabilityId, "task.create");
+  assert.equal(buildPlan({ question: "提醒我周五开会" }).actionCapabilityId, "task.create");
+  assert.equal(buildPlan({ question: "帮我记一下联系法务" }).actionCapabilityId, "task.create");
+  assert.equal(buildPlan({ question: "把续签合同加到待办" }).actionCapabilityId, "task.create");
   assert.equal(buildPlan({ question: "能写一份研究简报吗？", docIds: ["a"] }).mode, "research_brief");
   assert.equal(buildPlan({ question: "这份研究简报的结论是什么？", docIds: ["a"] }).mode, "document");
+});
+
+test("ordinary questions, negations, and document-scoped web/inventory wording route accurately", () => {
+  const docIds = ["a", "b"];
+
+  // #5 False-positive action triggers
+  assert.equal(buildPlan({ question: "这篇论文的检索方法是什么？", docIds }).mode, "document");
+  assert.equal(buildPlan({ question: "不要创建待办，直接告诉我付款日期", docIds }).mode, "document");
+  assert.equal(buildPlan({ question: "Don't create a task, just tell me the payment date.", docIds }).mode, "document");
+  assert.equal(buildPlan({ question: "这个提醒条款怎么写？", docIds }).mode, "document");
+  assert.equal(buildPlan({ question: "导入 arXiv 2005.11401", docIds }).mode, "arxiv_import");
+
+  // #6 Excess web search approvals
+  assert.equal(buildPlan({ question: "现在的违约金比例是多少？", docIds }).mode, "document");
+  assert.equal(buildPlan({ question: "当前合同的网络延迟指标是什么？", docIds }).mode, "document");
+  assert.equal(buildPlan({ question: "联网搜索今天的最新新闻", docIds }).mode, "document_web");
+  assert.equal(buildPlan({ question: "search the web for latest release notes" }).mode, "web");
+
+  // #7 Inventory works even when documents are selected by default
+  assert.equal(buildPlan({ question: "有哪些文件？", docIds }).mode, "inventory");
+  assert.equal(buildPlan({ question: "有哪些文档？", docIds: [] }).mode, "inventory");
+  assert.equal(buildPlan({ question: "列出所有已上传的文件", docIds }).mode, "inventory");
 });
 
 test("preparation asks to narrow a comparison before retrieval uses the source budget", (t) => {

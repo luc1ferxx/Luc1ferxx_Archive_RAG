@@ -525,4 +525,46 @@ describe("ChatComponent", () => {
     );
     expect(screen.getByTitle("全部：3 个文档")).toBeInTheDocument();
   });
+
+  test("renders a Stop button while loading and aborts the active request", async () => {
+    let seenSignal = null;
+    mockStreamChatAnswer.mockImplementation(({ signal }) => {
+      seenSignal = signal;
+      return new Promise(() => {});
+    });
+    const chatRequestRef = { current: null };
+    const { rerender } = render(
+      <ChatComponent
+        chatRequestRef={chatRequestRef}
+        docIds={["doc-1"]}
+        handleResp={handleResp}
+        isLoading={false}
+        setIsLoading={setIsLoading}
+        showQuickActions
+        t={createTranslator("zh")}
+      />
+    );
+
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "总结这份文档" } });
+    fireEvent.click(screen.getByRole("button", { name: "提问" }));
+    expect(seenSignal.aborted).toBe(false);
+
+    rerender(
+      <ChatComponent
+        chatRequestRef={chatRequestRef}
+        docIds={["doc-1"]}
+        handleResp={handleResp}
+        isLoading
+        setIsLoading={setIsLoading}
+        showQuickActions
+        t={createTranslator("zh")}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "停止" }));
+    expect(seenSignal.aborted).toBe(true);
+    expect(handleResp).toHaveBeenCalledWith(
+      "总结这份文档",
+      expect.objectContaining({ agentAnswer: "已停止生成。", agentMode: "canceled" })
+    );
+  });
 });
