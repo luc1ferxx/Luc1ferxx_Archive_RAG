@@ -85,7 +85,7 @@ critical 表示现在就要有人处理，warning 进工单队列。
 2. **检索和数据库**：`histogram_quantile(0.95, sum by (le, route) (rate(archive_rag_retrieval_route_duration_seconds_bucket[5m])))`、候选数 `archive_rag_retrieval_route_candidates`、`archive_rag_postgres_pool_clients{state="waiting"}`、`nodejs_eventloop_delay_p99_seconds`。
 3. **负载和循环**：`sum by (role, instance) (archive_rag_http_requests_in_flight)`；`sum by (type) (rate(archive_rag_agent_steps_total[5m]))` 除以运行数，看补检索循环是否让每次运行的模型调用变多。慢烧时和一周前比较（`offset 7d`）。
 
-命令：`cd server && npm run eval:load-test` 在假模型上复现并发下的 `/chat` 延迟；`cd server && npm run bench:pgvector-scale` 单独测数据库检索。`RAG_LLM_MAX_CONCURRENCY` 和 `RAG_LLM_REQUEST_TIMEOUT_MS` 限制模型排队；`AGENT_REQUEST_TIMEOUT_MS` 可以给每个 Agent 请求设上限（超时返回 504，会计入可用性 SLI）。
+命令：`cd server && npm run eval:load-test` 在假模型上复现并发下的 `/chat` 延迟；`cd server && npm run bench:pgvector-scale` 单独测数据库检索。`RAG_LLM_MAX_CONCURRENCY` 和 `RAG_LLM_REQUEST_TIMEOUT_MS` 限制模型排队；提问默认最多 5 分钟，`AGENT_REQUEST_TIMEOUT_MS` 改这个上限，设了以后批准、重试等动作也受它限制（超时返回 504，会计入可用性 SLI）。
 
 ### `ArchiveRagIngestDeadLetters`
 

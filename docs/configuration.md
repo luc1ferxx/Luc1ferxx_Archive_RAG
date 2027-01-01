@@ -626,7 +626,7 @@ API_AUTH_TOKENS={"admin-token":{"userId":"admin","workspaceId":"workspace-a","ro
 | `RBAC_POLICY_JSON` | 空 | 覆盖或新增角色：`{"roles":{"<role>":["perm",...]}}`、扁平 `{"<role>":[...]}` 或 `{"<role>":{"permissions":[...]}}`。未知权限 id 或非法 JSON 拒绝启动。 |
 | `RBAC_POLICY_FILE` | 空 | 同上，从文件读取；与 `RBAC_POLICY_JSON` 只能设一个。 |
 
-权限：`documents.read`、`documents.write`、`documents.delete`、`chat.ask`、`tasks.run`、`memory.read`、`memory.write`、`quality.feedback`，加上全部 `admin.*` 权限（例如 `admin.status.read`、`admin.audit.read`、`admin.actions.*`、`agent_runs.recovery.action`、`agent_tasks.action`）。角色：`workspace.viewer`（read、chat）、`workspace.member`（再加 write、tasks、memory、feedback）、`workspace.admin`（再加 delete；作为全局角色时还有 `admin.status.read`），以及原有的 `admin.viewer`、`admin.quality_operator`、`admin.recovery_operator`、`admin.operator`、`admin.owner`（全部权限）。
+权限：`documents.read`、`documents.write`、`documents.delete`、`chat.ask`、`tasks.run`、`memory.read`、`memory.write`、`quality.feedback`，加上全部 `admin.*` 权限（例如 `admin.status.read`、`admin.audit.read`、`admin.actions.*`、`agent_runs.recovery.action`、`agent_tasks.action`）。批准只要 `tasks.run`：有它的角色可以经批准写入待办、摘要，也可以导入 arXiv 论文和链接，不需要 `documents.write`。角色：`workspace.viewer`（read、chat）、`workspace.member`（再加 write、tasks、memory、feedback）、`workspace.admin`（再加 delete；作为全局角色时还有 `admin.status.read`），以及原有的 `admin.viewer`、`admin.quality_operator`、`admin.recovery_operator`、`admin.operator`、`admin.owner`（全部权限）。
 
 有效权限 = 全局 roles/permissions 的权限 ∪ 当前 workspace 的 `workspaceRoles` 的权限（只取 workspace 类权限，`admin.*` 只能来自全局角色或权限）∪ 默认角色（仅在前两者没有任何 workspace 权限时）。RBAC 只决定能做什么动作，不改变文档可见性：文档仍按 owner/workspace 过滤。`GET /auth/me` 返回 `{userId, workspaceId, workspaceIds, roles, permissions, authProvider, rbacMode}`（当前 workspace 的有效权限，`no-store`，不含 token）。拒绝时返回 403 `{"code":"RBAC_PERMISSION_DENIED","error":"Forbidden.","permission":<id>|null}`，并写入 admin audit（只含 id）。
 
@@ -742,12 +742,12 @@ RBAC_MODE=enforce
 
 ## 截止时间、取消和依赖故障
 
-单体和拆分部署都适用。两个开关默认都关，单体里什么都不绑定，行为和以前一样；拆分部署的 agent 层总是带着公网入口的截止时间（`AGENT_SERVICE_TIMEOUT_MS`）。
+单体和拆分部署都适用。提问（`/chat`、`/chat/stream`）默认最多 5 分钟，批准、重试等动作默认不限；拆分部署的 agent 层总是带着公网入口的截止时间（`AGENT_SERVICE_TIMEOUT_MS`），不再加这个默认值。客户端断开时默认照常跑完，但工作台的提问都要求断开就取消。
 
 | 变量 | 默认值 | 作用 |
 | --- | --- | --- |
-| `AGENT_REQUEST_TIMEOUT_MS` | `0` | 本进程里一个 Agent 请求（`/chat`、`/chat/stream`、`POST /agent-runs/:runId/actions/:action`）从到达起的截止时间，单位毫秒；`0`、空或无效值表示不限。拆分部署的 agent 层同时收到上游的截止时间时，取较早的那个。可以设很大的值：超过 `setTimeout` 上限（约 24.8 天）时分段计时，不会立即触发。 |
-| `AGENT_CANCEL_ON_DISCONNECT` | `off` | 设为 `on`/`true`/`1`/`yes` 时，客户端断开（包括在路由绑定之前就断开）会取消这次运行，运行以 `canceled` 结束。关闭时客户端断开后运行照常跑完。 |
+| `AGENT_REQUEST_TIMEOUT_MS` | 未设置 | 本进程里一个 Agent 请求（`/chat`、`/chat/stream`、`POST /agent-runs/:runId/actions/:action`）从到达起的截止时间，单位毫秒；`0` 表示不限。没设或值无效时，提问用 `300000`（5 分钟），动作不限；本地模型慢、一次回答超过 5 分钟时要调大。拆分部署的 agent 层同时收到上游的截止时间时，取较早的那个。可以设很大的值：超过 `setTimeout` 上限（约 24.8 天）时分段计时，不会立即触发。 |
+| `AGENT_CANCEL_ON_DISCONNECT` | `off` | 设为 `on`/`true`/`1`/`yes` 时，客户端断开（包括在路由绑定之前就断开）会取消这次运行，运行以 `canceled` 结束。关闭时客户端断开后运行照常跑完，除非这次提问的请求体带了 `cancelOnDisconnect: true`。工作台总是带着它，所以“停止”按钮和重新加载页面都会结束正在进行的回答。 |
 
 - **取消什么**：绑定后，请求里的出站调用预算取 min(自身超时, 剩余时间)，并带上取消信号：远程检索、模型网关客户端、直连模型的 chat 和 embedding（重试的退避也可中断，中断后不再重试）、交叉编码器重排、Web 搜索。自定义 provider 的 `completeText` 能收到信号，`embedTexts` / `embedQuery` 收不到。
 - **在哪里停**：运行只在安全点停下：每个执行阶段开始前、每个步骤或图节点启动前、Skill 执行入口、finalize 之前。会写工作区的 Capability（`approvalPolicy.writesWorkspace`）一旦开始就脱离取消信号跑完，步骤记为完成，副作用保留，运行在下一个安全点结束。数据库语句不读取消信号，所以每个步骤的结果都会被记录。后台任务不继承请求的截止时间或取消信号；agent 任务的每次迭代自己绑定一个取消，任务被取消（或失去认领）时触发：run 在下一个安全点结束，记为已取消（`AGENT_CLIENT_CANCELLED`），已批准的产物在下一项开始前停下，正在写的那项写完。

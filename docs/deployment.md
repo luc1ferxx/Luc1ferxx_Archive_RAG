@@ -458,7 +458,8 @@ AGENT_REQUEST_TIMEOUT_MS=120000     # 一个 Agent 请求最多 120 秒，到点
 AGENT_CANCEL_ON_DISCONNECT=on       # 客户端断开时取消运行（运行记为 canceled）
 ```
 
-- 两个开关默认都关，单体行为不变。拆分部署的 agent 层总是带着入口的 `AGENT_SERVICE_TIMEOUT_MS`。
+- 不设时，提问（`/chat`、`/chat/stream`）最多 5 分钟，批准、重试等动作不限；设了就对两者都生效，`0` 表示都不限。拆分部署的 agent 层总是带着入口的 `AGENT_SERVICE_TIMEOUT_MS`，不再加 5 分钟的默认值。
+- 断开时取消默认关，但请求体带 `cancelOnDisconnect: true` 的提问自己要求取消；工作台的提问都带着它。
 - 到点后，进行中的模型和检索调用被中止，运行在下一个安全点（阶段、步骤、图节点开始前，finalize 前）停下。已经开始的写工作区的 Capability 会跑完，不会被打断。
 - 客户端看到的：超时 504 `AGENT_DEADLINE_EXCEEDED`；依赖故障 503/504 `AGENT_DEPENDENCY_*` 带 `Retry-After`；`/chat/stream` 以 `error` 和 `done` 结束。细节和已知边界见 [configuration.md](configuration.md#截止时间取消和依赖故障)。
 - 依赖故障返回 503 是默认行为，不需要开关：以前模型或检索不可用时 `/chat` 返回 200 并请用户批准 Web 搜索。
