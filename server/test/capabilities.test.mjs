@@ -868,7 +868,7 @@ test("the task sentence names the task by its title, not by its idempotency key"
   });
 
   assert.equal(result.task.id, idempotencyKey);
-  assert.equal(result.text, "已记录待办任务：合同条款复核。");
+  assert.equal(result.text, "Task recorded: 合同条款复核.");
 });
 
 test("the task sentence does not add a period to a title the action Skill already ended", async () => {

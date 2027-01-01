@@ -970,6 +970,11 @@ const runAgentRagInScope = async ({
       webChatService,
     });
 
+    // The last safe point: every step has settled, and finalization may call
+    // the claim judge. A request cancelled by now ends here: nobody is left to
+    // read the answer, or the question the run stopped with.
+    throwIfRequestCancelled();
+
     if (executionResult.response) {
       const response = attachAgentRunId(executionResult.response, agentRunId);
 
@@ -984,10 +989,6 @@ const runAgentRagInScope = async ({
         userId,
       });
     }
-
-    // The last safe point: every step has settled, and finalization may call
-    // the claim judge. A request cancelled by now ends here.
-    throwIfRequestCancelled();
 
     if (executionResult.contract) {
       const { taskPlan, ragResult, draft } = executionResult.contract;
@@ -1075,6 +1076,9 @@ const runAgentRagInScope = async ({
         response.body.agentObservability.taskPlan = contract.taskPlan;
         response.body.agentAnswer = contract.ragResult.value.text;
       }
+      // The summary to approve, as it will be saved.
+      const draft = error.agentExecutionState?.actionDraft?.ragResult;
+      if (draft) response.body.agentAnswer = draft.value.text;
 
       return completeRecordedRunAndExperience({
         accessScope,

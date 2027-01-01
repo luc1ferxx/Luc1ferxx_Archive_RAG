@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildIntentPlanCandidates, buildPlan, detectPlanSignals } from "../rag/agent-intent-rules.js";
+import { asksForWeb, buildIntentPlanCandidates, buildPlan, detectPlanSignals } from "../rag/agent-intent-rules.js";
 import { classifyAgentQueryIntent } from "../rag/agent-query-planner.js";
 import { buildPreExecutionClarification } from "../rag/agent-planner.js";
 import { routeQuery } from "../rag/query-router.js";
@@ -60,30 +60,50 @@ test("Chinese requests for a task or a research brief survive question phrasing"
   assert.equal(buildPlan({ question: "提醒我周五开会" }).actionCapabilityId, "task.create");
   assert.equal(buildPlan({ question: "帮我记一下联系法务" }).actionCapabilityId, "task.create");
   assert.equal(buildPlan({ question: "把续签合同加到待办" }).actionCapabilityId, "task.create");
+  // Its own words name a contract and a condition: no comparison of two contracts.
+  for (const docIds of [[], ["a"], ["a", "b"]]) {
+    for (const question of ["Remind me when the contract expires", "如果合同到期，提醒我续签", "提醒我周五前比较两份合同", "Create a task to renew the contract when it expires"]) {
+      const plan = buildPlan({ question, docIds });
+      assert.deepEqual([plan.mode, plan.actionCapabilityId], ["workspace_action", "task.create"], question);
+    }
+  }
+  // A comparison asked for first still needs its two contracts.
+  const compared = { question: "比较两份合同的解约通知期，并提醒我复核", docIds: ["a"] };
+  assert.equal(buildPreExecutionClarification({ ...compared, plan: buildPlan(compared) }).reason, "contract_pair_required");
   assert.equal(buildPlan({ question: "能写一份研究简报吗？", docIds: ["a"] }).mode, "research_brief");
   assert.equal(buildPlan({ question: "这份研究简报的结论是什么？", docIds: ["a"] }).mode, "document");
 });
 
-test("ordinary questions, negations, and document-scoped web/inventory wording route accurately", () => {
-  const docIds = ["a", "b"];
+test("a question to the documents stays one, whatever words of an action, a list or the Web it holds", () => {
+  const docIds = ["a"];
+  const modeOf = (question, selected = docIds) => buildPlan({ question, docIds: selected }).mode;
 
-  // #5 False-positive action triggers
-  assert.equal(buildPlan({ question: "这篇论文的检索方法是什么？", docIds }).mode, "document");
-  assert.equal(buildPlan({ question: "不要创建待办，直接告诉我付款日期", docIds }).mode, "document");
-  assert.equal(buildPlan({ question: "Don't create a task, just tell me the payment date.", docIds }).mode, "document");
-  assert.equal(buildPlan({ question: "这个提醒条款怎么写？", docIds }).mode, "document");
-  assert.equal(buildPlan({ question: "导入 arXiv 2005.11401", docIds }).mode, "arxiv_import");
+  for (const question of [
+    "这篇论文的检索方法是什么？", "这个提醒条款怎么写？", "谁负责创建任务？", "不要创建待办，直接告诉我付款日期",
+    "Don't create a task, just tell me the payment date.", "What tasks does the paper evaluate?",
+    // The words are what the document is about.
+    "当前合同的网络延迟指标是什么？", "网络安全条款要求什么？", "What does the policy say about internet use? Do not search the web.",
+    "Which documents must the tenant provide?", "列出文档里的付款条款", "合同要求提交哪些文件？",
+    "Can I pay the rent online?", "合同允许网上付款吗？", "设备需要联网吗？", "新闻稿由谁批准？", "What does the web application do?",
+  ]) {
+    assert.notEqual(modeOf(question), "workspace_action", question);
+    assert.notEqual(modeOf(question), "inventory", question);
+    assert.equal(asksForWeb(question) && detectPlanSignals({ question, docIds }).wantsWeb, false, question);
+  }
 
-  // #6 Excess web search approvals
-  assert.equal(buildPlan({ question: "现在的违约金比例是多少？", docIds }).mode, "document");
-  assert.equal(buildPlan({ question: "当前合同的网络延迟指标是什么？", docIds }).mode, "document");
-  assert.equal(buildPlan({ question: "联网搜索今天的最新新闻", docIds }).mode, "document_web");
-  assert.equal(buildPlan({ question: "search the web for latest release notes" }).mode, "web");
+  for (const question of ["联网搜索今天的最新新闻", "上网查一下这家公司", "What is the notice period? Also search the web.", "Look it up online",
+    "What is the monthly rent? Use the web to check the market rent too.", "Compare the monthly rent with web results", "Find the current market rent online",
+    "Go online and check whether the monthly rent is still usual", "What is the latest news about this landlord?", "联网核实一下月租金是否合理",
+    "月租金是多少？结合网络信息回答", "查询网络上的最新租金，和合同的月租金比较"]) {
+    assert.equal(asksForWeb(question), true, question);
+    assert.equal(modeOf(question), "document_web", question);
+  }
 
-  // #7 Inventory works even when documents are selected by default
-  assert.equal(buildPlan({ question: "有哪些文件？", docIds }).mode, "inventory");
-  assert.equal(buildPlan({ question: "有哪些文档？", docIds: [] }).mode, "inventory");
-  assert.equal(buildPlan({ question: "列出所有已上传的文件", docIds }).mode, "inventory");
+  // The list of files, with documents selected as without.
+  for (const question of ["有哪些文件？", "列出所有已上传的文件", "我一共上传了多少份文档？", "What files do I have?", "List my documents"]) {
+    assert.equal(modeOf(question), "inventory", question);
+    assert.equal(modeOf(question, []), "inventory", question);
+  }
 });
 
 test("preparation asks to narrow a comparison before retrieval uses the source budget", (t) => {

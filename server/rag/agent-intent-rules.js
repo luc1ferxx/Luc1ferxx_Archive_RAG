@@ -1,3 +1,4 @@
+import { ARXIV_IMPORT_ACTION, readActionOrder } from "./action-request.js";
 import { COMPARE_DOCUMENTS_SIGNAL_PATTERN } from "./query-router.js";
 import { detectContractTask } from "./contract-task-plan.js";
 import { documentBoundQuestion } from "./agent-clause-fact.js";
@@ -5,72 +6,48 @@ import { SKILL_CHAIN_MODE } from "./agent-planner.js";
 import { CAPABILITY_IDS } from "./capabilities/shared.js";
 import { CUSTOM_SKILL_IDS } from "./skills/registry.js";
 
+// The Web itself: "use the web", "查询网络上的最新租金". Not what a document says of it: "can I pay online?", "网上付款".
+const WEB_REQUEST_PATTERN = new RegExp(
+  [
+    String.raw`\b(?:search|browse|check|look(?:\s+\w+){0,3})\s+(?:on\s+)?(?:the\s+)?(?:web|internet|online)\b`,
+    String.raw`\b(?:on|from|use|using|consult|via|through|with|against|does) the (?:web|internet)\b(?!\s+(?:app|application|page|site|portal|services?|hosting|server|interface|team|address|connection|access)\b)`,
+    String.raw`\bweb (?:search|results?|sources?)\b|\binternet search\b|\bonline (?:search|sources?)\b|\bgo online\b|^\s*(?:google\s|web\s*:)`,
+    String.raw`\b(?:find|search|look|check|compare|verify)\b(?:(?!\b(?:whether|if|pay|paid|payments?|orders?)\b)[^.?!\n]){0,60}\bonline\b`,
+    String.raw`\b(?:latest|recent|any) news\b|\bnews (?:about|on|of)\b`,
+    "(?:^|[\\s,，。;；]|请|帮我|再|并|先)联网|联网[^,，。]{0,3}(?:搜|查|检索|看|找|核|确认|验证|回答)",
+    "(?:上网|网上|网络|网页)[^,，。]{0,3}(?:搜|查|找|检索)|(?:搜|百度|谷歌)一下",
+    "(?:搜索?|查询?|检索|看看|找)(?:一下)?(?:互联网|网上|网页|网络(?=上|$|[,，。?？]))",
+    "(?:互联网|网络|网)上(?:怎么说|有没有|有什么|有哪些|的?(?:说法|评价|信息|资料|消息|报道|讨论))|网络(?:资料|搜索|信息(?!安全|系统))",
+    "(?:最新|最近|近期|今天|今日|相关|什么|哪些|有没有)的?新闻",
+  ].join("|"),
+  "i"
+);
+
+// Said of the world and of a document alike ("the current price", "当前合同").
 const WEB_SIGNAL_PATTERN =
-  /\b(?:search the web|web search|search online|look up online|news|real[-\s]?time|live updates?|internet|online)\b|\b(?:latest|current|today'?s|recent)\s+(?:news|headlines?|weather|stock|price|prices|exchange\s+rate|interest\s+rate|rate|rates|version|release|ceo|president|leader|status|score|scores|update|updates|guidance|regulations?|law|laws|policy|benchmark|benchmarks)\b|(?:联网|上网|网页搜索|网络搜索|网上搜索|网上搜|搜索网络|搜一下|查一下网上|新闻|头条|实时|今天的?(?:天气|新闻|股价|汇率|比分|价格|行情)|最新(?:消息|新闻|动态|行情|股价|汇率|政策|进展|动态|版本|价格|发布)|现在(?:几点|天气|股价|汇率|多少钱|最新))/i;
+  /\b(latest|current|currently|today|now|recent|news|live|online|internet|web|search the web|real[-\s]?time)\b|最新|当前|现在|今天|近日|实时|联网|网页|网络|新闻/i;
 
-const ARXIV_ID_MENTION_PATTERN =
-  /arxiv\.org\/(?:abs|pdf)\/(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?\/\d{7})(?:v\d+)?|\barxiv\s*(?::|id\s*:?\s*)?(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?\/\d{7})(?:v\d+)?\b/i;
-
-const ARXIV_IMPORT_SIGNAL_PATTERN =
-  /(?:\barxiv\b.*\b(?:fetch|download|import|ingest|collect|pull|grab|add)\b|\b(?:fetch|download|import|ingest|collect|pull|grab|add)\b.*\barxiv\b|\b(?:fetch|download|import|ingest|collect|pull|grab)\b.*\b(?:papers?|pdfs?|preprints?)\b)|(?:arxiv|论文|预印本).{0,20}(?:抓取|下载|导入|拉取|入库|收集)|(?:抓取|下载|导入|拉取|入库|收集).{0,20}(?:arxiv|论文|预印本)|(?:从|在)\s*arxiv\s*(?:上)?(?:搜索|检索|搜|查|找)/i;
-
-const ACTION_SIGNAL_PATTERNS = [
-  {
-    capabilityId: CAPABILITY_IDS.taskCreate,
-    pattern:
-      /\b(create|add|generate|make|schedule|set)\b.{0,24}\b(task|todo|to-do|follow[-\s]?up|reminder)\b|\b(task|todo|to-do|follow[-\s]?up|reminder)\b.{0,24}\b(create|add|generate|make)\b|\bremind\s+me\b|(?:创建|生成|新增|添加|加|添|记|建|列|写|设|新建)(?:一)?(?:个|条|项)?\s*(?:待办(?:事项)?|任务|事项|提醒|备忘|todo|to-do)|(?:待办(?:事项)?|任务|事项|提醒).{0,10}(?:创建|生成|新增|添加|记录|记一下|记下来)|(?:提醒我|别忘了提醒我|记得提醒我)|(?:记一下|记下来|记录一下|帮我记)|把.{1,40}(?:加|放|添|写入?)(?:到|进|入)(?:待办|任务|提醒|todo)/i,
-  },
-  {
-    capabilityId: CAPABILITY_IDS.documentOrganize,
-    pattern:
-      /\b(organize|organise|arrange|group|folder|cluster)\b.*\b(documents?|files?|workspace)\b|\b(documents?|files?|workspace)\b.*\b(organize|organise|arrange|group|folder|cluster)\b|整理.*(?:文档|文件|资料)|(?:文档|文件|资料).*整理/i,
-  },
-  {
-    capabilityId: CAPABILITY_IDS.summaryCreate,
-    pattern:
-      /\b(create|save|record|store)\b.*\b(summary|summaries)\b|\b(summary|summaries)\b.*\b(create|save|record|store)\b|(?:创建|保存|记录|生成并保存).*(?:摘要|总结)|(?:摘要|总结).*(?:创建|保存|记录)/i,
-  },
-  {
-    capabilityId: CAPABILITY_IDS.externalImport,
-    pattern:
-      /\b(import|ingest|add|fetch)\b.*\b(external|url|source|link|web document)\b|\b(external|url|source|link|web document)\b.*\b(import|ingest|add|fetch)\b|\b(?:import|ingest|add)\b.*https?:\/\/|(?:导入|抓取|拉取|入库).*(?:外部|链接|网址|网页|资料|来源|https?:\/\/)|(?:外部|链接|网址|网页|https?:\/\/).*(?:导入|入库)/i,
-  },
-];
-
-const ACTION_NEGATION_PATTERNS = {
-  [CAPABILITY_IDS.taskCreate]:
-    /(?:不要|不用|无需|不必|不需要|别|勿|请勿|切勿|取消).{0,10}(?:创建|生成|新增|添加|加|添|记|建|设|新建|写|记录)?(?:一)?(?:个|条|项)?\s*(?:待办|任务|事项|提醒|备忘|todo|to-do)|\b(?:don'?t|do\s+not|never|no\s+need\s+to|without|avoid)\s+(?:creat(?:e|ing)|add(?:ing)?|mak(?:e|ing)|generat(?:e|ing)|schedul(?:e|ing)|set(?:ting)?|remind(?:ing)?)\b.{0,24}\b(?:task|todo|to-do|follow[-\s]?up|reminder|me)\b/i,
-  [CAPABILITY_IDS.documentOrganize]:
-    /(?:不要|不用|无需|不必|不需要|别|勿).{0,8}整理|\b(?:don'?t|do\s+not|never|no\s+need\s+to|without)\s+(?:organiz|organis|arrang|group|folder|cluster)/i,
-  [CAPABILITY_IDS.summaryCreate]:
-    /(?:不要|不用|无需|不必|不需要|别|勿).{0,10}(?:创建|保存|记录|生成).{0,8}(?:摘要|总结)|\b(?:don'?t|do\s+not|never|no\s+need\s+to|without)\s+(?:creat|sav|record|stor)\w*\b.{0,20}\b(?:summary|summaries)\b/i,
-  [CAPABILITY_IDS.externalImport]:
-    /(?:不要|不用|无需|不必|不需要|别|勿).{0,10}(?:导入|抓取|拉取|入库)|\b(?:don'?t|do\s+not|never|no\s+need\s+to|without)\s+(?:import|ingest|fetch|add)/i,
-  arxiv_import:
-    /(?:不要|不用|无需|不必|不需要|别|勿).{0,10}(?:导入|下载|抓取|拉取|入库).{0,16}(?:arxiv|论文|预印本)|\b(?:don'?t|do\s+not|never|no\s+need\s+to|without)\s+(?:import|download|fetch|ingest|collect|pull|grab)/i,
-};
-
-const isTaskClauseQuestion = (question) =>
-  /(?:提醒|待办|任务)(?:条款|规定|义务|要求|机制|是什么|怎么写|如何|有哪些|在哪)/.test(question) &&
-  !/^(?:请|麻烦|帮我|给我)?\s*(?:创建|新增|添加|加|建|记|设|提醒我|把)/.test(question.trim());
-
-const splitClauses = (question) =>
-  String(question ?? "")
-    .split(/[，,；;。!！?？\n]+/)
-    .map((part) => part.trim())
-    .filter(Boolean);
-
-const isActionNegated = (question, capabilityId) => {
-  const negation = ACTION_NEGATION_PATTERNS[capabilityId];
-  if (!negation) {
-    return false;
-  }
-
-  return splitClauses(question).some((clause) => negation.test(clause));
-};
+/** Whether the question asks for the web itself, not only with a word such as "current" or "最新". */
+export const asksForWeb = (question) => WEB_REQUEST_PATTERN.test(question);
 
 const INVENTORY_SIGNAL_PATTERN =
-  /\b(what documents|which documents|list (?:all |the )?documents|show (?:all |the )?documents|workspace documents|uploaded documents|what files|which files|list (?:all |the )?files|show (?:all |the )?files)\b|(?:当前|目前|工作区|库里|系统里|已上传|现在)?\s*(?:都)?有哪些(?:文档|资料|文件)(?:[?？。\s]|$)|列出(?:所有|全部|当前|已上传)*(?:的)?(?:文档|资料|文件)|上传了哪些(?:文档|资料|文件)|(?:文档|文件)(?:清单|列表)/i;
+  /\b(what documents|which documents|list documents|show documents|workspace documents|uploaded documents|what files|which files|list files)\b|有哪些(?:文档|资料|文件)|列出.*(?:文档|资料|文件)|当前.*(?:文档|资料|文件)|上传.*(?:文档|资料|文件)/i;
+
+// With documents selected the whole request has to ask for the list: "Which documents must the tenant provide?" and
+// "列出文档里的付款条款" are questions to them.
+const INVENTORY_REQUEST_PATTERNS = [
+  /^(?:请|帮我|给我|麻烦|你|我)*\s*(?:(?:现在|目前|当前|工作区|库|系统)(?:里|中)?\s*(?:面)?)*\s*(?:一共|总共|都|已经?)?\s*(?:有|上传(?:了|过)?|能看到)\s*(?:哪些|什么|多少[个份]?|几[个份])\s*(?:文档|资料|文件)\s*(?:可以用|可用|了)?[呢啊呀]?[?？。!！]?$/,
+  /^(?:请|帮我|给我|麻烦|你)*\s*(?:列出|列一下|显示|看看|查看|展示)(?:一下)?\s*(?:我的?|所有|全部|当前|工作区|已?上传|里|的)*\s*(?:文档|资料|文件)(?:清单|列表)?[。!！]?$/,
+  /^[把将]?(?:所有|全部|我的)?(?:文档|资料|文件)(?:都)?(?:清单|列表|(?:列|显示)(?:一下|出来))[?？。!！]?$/,
+  /^(?:please |can you |could you )*(?:list|show)(?: me)?(?: (?:all|my|the|of|list|uploaded|workspace|indexed|available))* (?:documents?|files?)(?: (?:in (?:the|my|this) workspace|i(?:'ve| have)? uploaded))?[?.!]?$/i,
+  /^(?:what|which|how many) (?:uploaded )?(?:documents?|files?) (?:(?:did|have) i upload(?:ed)?|do (?:i|you|we) have|are (?:there|uploaded|available|indexed)|(?:are )?in (?:the|my|this) workspace|are (?:there )?in (?:the|my|this) workspace)[?.!]?$/i,
+  /^what (?:have i|did i) upload(?:ed)?[?.!]?$/i,
+];
+const asksForInventory = (question, hasDocuments) => {
+  const text = question.trim().replace(/\s+/g, " ");
+  return INVENTORY_REQUEST_PATTERNS.some((pattern) => pattern.test(text)) ||
+    (!hasDocuments && INVENTORY_SIGNAL_PATTERN.test(question));
+};
 
 const DISCOVERY_SIGNAL_PATTERN =
   /\b(which document|which file|what document|what file|find document|find file|document covers|file covers|covers .*document|about)\b|哪份(?:文档|资料|文件)|哪个(?:文档|资料|文件)|(?:文档|资料|文件).*?(讲|包含|关于|提到)/i;
@@ -156,36 +133,15 @@ const narrowSingleDocumentSignals = ({ question, docIds, signals }) => {
   };
 };
 
-const detectActionCapabilityId = (question) => {
-  for (const { capabilityId, pattern } of ACTION_SIGNAL_PATTERNS) {
-    if (!pattern.test(question)) {
-      continue;
-    }
-
-    if (isActionNegated(question, capabilityId)) {
-      continue;
-    }
-
-    if (capabilityId === CAPABILITY_IDS.taskCreate && isTaskClauseQuestion(question)) {
-      continue;
-    }
-
-    return capabilityId;
-  }
-
-  return null;
-};
-
 export const detectPlanSignals = ({ question = "", docIds = [] } = {}) => {
-  const wantsArxivImport =
-    (ARXIV_IMPORT_SIGNAL_PATTERN.test(question) || ARXIV_ID_MENTION_PATTERN.test(question)) &&
-    !isActionNegated(question, "arxiv_import");
-  const actionCapabilityId = detectActionCapabilityId(question);
+  const order = readActionOrder(question)?.action ?? null;
+  const wantsArxivImport = order === ARXIV_IMPORT_ACTION;
+  const actionCapabilityId = wantsArxivImport ? null : order;
   const riskDeclined = /(?:不用|不要|无需).{0,7}(?:风险|隐患|坑)|\b(?:no|without|do not|don't)\b[^.,;]{0,18}\brisks?\b/i.test(question);
   const wantsResearch = !riskDeclined && RESEARCH_SIGNAL_PATTERN.test(question);
-  const wantsInventory = INVENTORY_SIGNAL_PATTERN.test(question);
+  const wantsInventory = asksForInventory(question, docIds.length > 0);
   const wantsDiscovery = DISCOVERY_SIGNAL_PATTERN.test(question);
-  const wantsWeb = WEB_SIGNAL_PATTERN.test(question) && !documentBoundQuestion(question);
+  const wantsWeb = (WEB_SIGNAL_PATTERN.test(question) || asksForWeb(question)) && !documentBoundQuestion(question);
   const wantsTimeline = TIMELINE_SIGNAL_PATTERN.test(question);
   const wantsRiskReview = !riskDeclined &&
     (RISK_REVIEW_SIGNAL_PATTERN.test(question) || /有(?:什么|哪些)坑|有何隐患|需要当心/.test(question));
@@ -253,7 +209,7 @@ const buildIntentPlan = ({ intentId, signals = {} } = {}) => {
       mode: "workspace_action",
       actionCapabilityId: signals.actionCapabilityId,
       wantsAction: true,
-      requiresDocuments: false,
+      requiresDocuments: signals.actionCapabilityId === CAPABILITY_IDS.summaryCreate,
       summary: "Execute a scoped workspace action through the capability registry.",
     });
   }
@@ -435,7 +391,6 @@ export const buildIntentPlanCandidates = ({ question = "", docIds = [] } = {}) =
     signals.wantsProjectChangeChain;
 
   if (
-    !signals.wantsArxivImport &&
     signals.wantsAction &&
     !actionConflictsWithProjectChangeChain
   ) {

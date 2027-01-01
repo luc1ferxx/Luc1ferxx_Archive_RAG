@@ -603,7 +603,7 @@ test("execution plan runner preserves the default skill execution order", async 
     selectedSkills,
   });
 
-  const result = await runAgentExecutionPlan(harness.args);
+  const result = await runAgentExecutionPlan({ ...harness.args, question: "What does remote work require? Search the web as well." });
 
   assert.equal(result.response, null);
   assert.deepEqual(callOrder, [

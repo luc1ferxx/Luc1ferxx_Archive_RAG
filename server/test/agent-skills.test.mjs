@@ -1837,6 +1837,9 @@ test("agent rag asks for clarification when too many documents are selected", as
     response.body.agentTrace.map((step) => step.type),
     ["plan", "clarification_gate"]
   );
+
+  const comparison = await runAgentRag({ accessScope: {}, docIds, question: "对比这些合同的违约责任", ragService, sessionId: "session-2", userId: "alice" });
+  assert.match(comparison.body.agentAnswer, /^当前选择了 13 份文档，最多可以对比 \d+ 份/);
 });
 
 test("agent rag executes whitelisted custom compare documents skill with access scope", async () => {

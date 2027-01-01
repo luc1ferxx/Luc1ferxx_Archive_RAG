@@ -5,13 +5,9 @@ import {
   buildStepError,
   buildTextCitationStepOutput,
 } from "./agent-step-io.js";
-import {
-  buildArxivImportSkillInput,
-  buildWorkspaceActionSkillInput,
-} from "./skills/built-ins.js";
+import { buildWorkspaceActionSkillInput } from "./skills/built-ins.js";
 import { toDependencyOutageError } from "./dependency-outage.js";
 import { buildSkippedSkillResult } from "./skills/registry.js";
-import { resolveQueryWithSessionMemory } from "./memory.js";
 import { normalizeText } from "../lib/normalize-text.js";
 
 const noop = () => {};
@@ -38,6 +34,7 @@ export const runArxivImportSkill = async ({
   addTraceStep = noop,
   arxivImportService,
   arxivImportSkill,
+  arxivInput,
   budgetState,
   buildSkillTraceDetail = (result) => result,
   capabilityRegistry,
@@ -68,7 +65,6 @@ export const runArxivImportSkill = async ({
     return null;
   }
 
-  const arxivInput = buildArxivImportSkillInput(question);
   const arxivResult = await runLifecycleStep({
     buildError: buildResultStepError("Unable to import arXiv papers."),
     execute: () =>
@@ -77,6 +73,7 @@ export const runArxivImportSkill = async ({
         {
           accessScope,
           arxivImportService,
+          arxivInput,
           capabilityRegistry,
           question,
         },
@@ -130,47 +127,24 @@ export const runWorkspaceActionSkill = async ({
   executeObservedSkill,
   plan,
   question,
-  ragService,
   recordSkillResult = noop,
-  sessionId,
   workspaceActionSkill,
 } = {}) => {
   if (!workspaceActionSkill) {
     return null;
   }
 
-  const documents =
-    typeof ragService?.listDocuments === "function"
-      ? ragService.listDocuments(accessScope) ?? []
-      : [];
-  const selectedDocuments = documents.filter((document) => docIds.includes(document.docId));
-  let resolvedQuestion = question;
-
-  if (sessionId && !plan?.contractTask) {
-    const rewritten = await resolveQueryWithSessionMemory({
-      accessScope,
-      documents: selectedDocuments,
-      query: question,
-      sessionId,
-    });
-    if (rewritten?.resolvedQuery) {
-      resolvedQuestion = rewritten.resolvedQuery;
-    }
-  }
-
   const actionInput = buildWorkspaceActionSkillInput({
     docIds,
-    documents,
     plan,
-    question: resolvedQuestion,
+    question,
   });
   const actionResult = await executeObservedSkill(workspaceActionSkill, {
     accessScope,
     capabilityRegistry,
     docIds,
     plan,
-    question: resolvedQuestion,
-    ragService,
+    question,
   });
   recordSkillResult(actionResult);
   const failure = serializeError(

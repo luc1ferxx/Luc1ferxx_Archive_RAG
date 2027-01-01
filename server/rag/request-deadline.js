@@ -293,27 +293,18 @@ export const runOutsideRequestDeadline = (callback) => storage.run(NO_REQUEST, c
 
 const DISCONNECT_ON_VALUES = new Set(["1", "on", "true", "yes"]);
 
-export const DEFAULT_AGENT_REQUEST_TIMEOUT_MS = 300_000;
+/** One question's limit when AGENT_REQUEST_TIMEOUT_MS is not set: the edge of a split deployment has always had the same. */
+export const DEFAULT_CHAT_TIMEOUT_MS = 300_000;
 
 /**
  * AGENT_REQUEST_TIMEOUT_MS: the deadline of one agent request in this process,
- * in ms from its arrival. Unset defaults to 300000 ms (5 minutes); 0
- * explicitly disables the local deadline.
+ * in ms from its arrival. 0 means none; empty or invalid means `fallbackMs`.
  */
-export const getAgentRequestTimeoutMs = (env = process.env) => {
+export const getAgentRequestTimeoutMs = (env = process.env, fallbackMs = 0) => {
   const raw = String(env.AGENT_REQUEST_TIMEOUT_MS ?? "").trim();
-
-  if (raw === "") {
-    return DEFAULT_AGENT_REQUEST_TIMEOUT_MS;
-  }
-
   const parsed = Number(raw);
 
-  if (!Number.isFinite(parsed) || parsed < 0) {
-    return DEFAULT_AGENT_REQUEST_TIMEOUT_MS;
-  }
-
-  return Math.floor(parsed);
+  return raw && Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : fallbackMs;
 };
 
 /**
@@ -327,11 +318,15 @@ export const isAgentCancelOnDisconnectEnabled = (env = process.env) =>
  * The deadline of an agent request: the calling tier's (the service deadline
  * requireServiceIdentity fixed at arrival) and this process's
  * AGENT_REQUEST_TIMEOUT_MS from `arrivedAt`, whichever comes first; null when
- * neither applies.
+ * neither applies. `defaultTimeoutMs` stands in for the variable only without a
+ * calling tier: it must not cut the time an operator gave the edge.
  */
-export const resolveAgentRequestDeadline = (req, { arrivedAt = Date.now(), env = process.env } = {}) => {
+export const resolveAgentRequestDeadline = (
+  req,
+  { arrivedAt = Date.now(), defaultTimeoutMs = 0, env = process.env } = {}
+) => {
   const serviceDeadlineAt = toDeadlineAt(req?.serviceIdentity?.deadlineAt);
-  const timeoutMs = getAgentRequestTimeoutMs(env);
+  const timeoutMs = getAgentRequestTimeoutMs(env, serviceDeadlineAt === null ? defaultTimeoutMs : 0);
   const localDeadlineAt = timeoutMs > 0 ? arrivedAt + timeoutMs : null;
   const candidates = [serviceDeadlineAt, localDeadlineAt].filter((value) => value !== null);
 
@@ -340,18 +335,22 @@ export const resolveAgentRequestDeadline = (req, { arrivedAt = Date.now(), env =
 
 /**
  * Runs one agent request's work (`work()`, which may return a promise) under
- * its deadline and, with AGENT_CANCEL_ON_DISCONNECT on, a cancellation that
- * fires when `res` closes before the answer was written. Without either the
- * work runs unbound, exactly as before.
+ * its deadline and, with `cancelOnDisconnect` (AGENT_CANCEL_ON_DISCONNECT, or
+ * the request asked for it), a cancellation that fires when `res` closes before
+ * the answer was written. Without either the work runs unbound.
  */
 export const runAgentRequestWithCancellation = (
   req,
   res,
   work,
-  { arrivedAt = Date.now(), env = process.env } = {}
+  {
+    arrivedAt = Date.now(),
+    defaultTimeoutMs = 0,
+    env = process.env,
+    cancelOnDisconnect = isAgentCancelOnDisconnectEnabled(env),
+  } = {}
 ) => {
-  const deadlineAt = resolveAgentRequestDeadline(req, { arrivedAt, env });
-  const cancelOnDisconnect = isAgentCancelOnDisconnectEnabled(env);
+  const deadlineAt = resolveAgentRequestDeadline(req, { arrivedAt, defaultTimeoutMs, env });
 
   if (deadlineAt === null && !cancelOnDisconnect) {
     return work();

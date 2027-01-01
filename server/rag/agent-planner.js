@@ -1,18 +1,16 @@
+import { CAPABILITY_IDS } from "./capabilities/shared.js";
 import { getComparisonSourceBudget } from "./comparison-coverage.js";
 import { routeQuery } from "./query-router.js";
+import { getLanguage } from "./query-translation.js";
 import { contractTaskClarification } from "./contract-task-plan.js";
 
 export const SKILL_CHAIN_MODE = "skill_chain";
 
 const MAX_CLARIFICATION_DOCUMENTS = 12;
 
-const CJK_PATTERN = /[\u3400-\u9fff]/;
-
-const isZh = (text) => CJK_PATTERN.test(String(text ?? ""));
-
 export const buildPreExecutionClarification = ({ plan, docIds = [], question = "" } = {}) => {
   if (plan.contractTask) return contractTaskClarification(plan.contractTask, docIds);
-  const zh = isZh(question);
+  const zh = getLanguage(question) === "zh";
 
   if (plan.wantsCompareDocuments && docIds.length < 2) {
     return {
@@ -46,7 +44,9 @@ export const buildPreExecutionClarification = ({ plan, docIds = [], question = "
     };
   }
 
+  // A summary of several documents reads each of them, as a comparison does.
   const comparing = plan.wantsCompareDocuments ||
+    (plan.actionCapabilityId === CAPABILITY_IDS.summaryCreate && docIds.length > 1) ||
     (plan.requiresDocuments && routeQuery({ query: question, docIds }).mode === "compare");
   const budget = comparing ? getComparisonSourceBudget(docIds) : null;
   if (budget?.exceeded && budget.limit <= MAX_CLARIFICATION_DOCUMENTS) {
@@ -55,7 +55,9 @@ export const buildPreExecutionClarification = ({ plan, docIds = [], question = "
       summary: zh
         ? "对比请求需要为每份文档至少保留一个来源片段。"
         : "The comparison needs at least one source per document.",
-      question: budget.reason,
+      question: zh
+        ? `当前选择了 ${budget.required} 份文档，最多可以对比 ${budget.limit} 份。请少选几份，或分几组对比。`
+        : budget.reason,
       detail: { selectedDocumentCount: budget.required, maxDocumentCount: budget.limit },
     };
   }

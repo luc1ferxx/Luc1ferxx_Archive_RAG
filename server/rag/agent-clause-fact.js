@@ -30,7 +30,7 @@ export const clauseExpansion = question => {
 
 export const documentBoundQuestion = question =>
   Boolean(clauseFactField(question)) ||
-  /(?:仅|只)(?:限|能)?(?:依据|根据|用|看|参考|从).{0,18}(?:文档|文件|合同|资料)|(?:不要|禁止|严禁|无需)(?:联网|搜索网页|上网)|\b(?:only (?:use|using|from|according to)|(?:based )?(?:solely|exclusively) on) (?:the |my |these )?(?:(?:selected|uploaded|attached) )?(?:documents?|files?|contracts?|pdfs?)\b|\b(?:do not|don't|never) (?:search|use) the web\b/i.test(question);
+  /(?:仅|只)(?:限|能)?(?:依据|根据|用|看|参考|从).{0,18}(?:文档|文件|合同|资料)|(?:不要|不用|不必|不需要|别|禁止|严禁|无需)(?:联网|搜索网页|上网|搜一下)|\b(?:only (?:use|using|from|according to)|(?:based )?(?:solely|exclusively) on) (?:the |my |these )?(?:(?:selected|uploaded|attached) )?(?:documents?|files?|contracts?|pdfs?)\b|\b(?:do not|don['’]t|never|no need to) (?:search|use|go|look|check) (?:on )?(?:the )?(?:web|internet|online)\b/i.test(question);
 
 // Reuse the same document/page/unit checks as a comparison. Extract only from
 // retrieved text after the QA gate, never from model output or an excerpt.

@@ -63,7 +63,8 @@ export const hasSearchableArxivTopic = (topic) => {
   return (
     extractArxivIds(normalizedTopic).length > 0 ||
     ARXIV_RAW_QUERY_PATTERN.test(normalizedTopic) ||
-    extractSearchableArxivTerms(normalizedTopic).length > 0
+    // "RAG 幻觉检测" would be searched as "RAG" alone.
+    (!CJK_PATTERN.test(normalizedTopic) && extractSearchableArxivTerms(normalizedTopic).length > 0)
   );
 };
 

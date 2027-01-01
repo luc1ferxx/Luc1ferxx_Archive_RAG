@@ -1,5 +1,6 @@
 import { CAPABILITY_IDS } from "../capabilities/index.js";
 import { normalizeTrimmedText } from "../../lib/normalize-text.js";
+import { getLanguage } from "../query-translation.js";
 import { toArray } from "./shared.js";
 
 // The answers of the gated Capabilities that return data instead of text. A
@@ -8,8 +9,6 @@ import { toArray } from "./shared.js";
 // and answers from its result here, in the words the Skill used when it ran
 // the Capability itself. Each answer is { text, citations, abstained }; a
 // Capability without an entry answers with its own text (capability-steps.js).
-
-const CJK_PATTERN = /[\u3400-\u9fff]/;
 
 const formatPaperLine = (paper, index, language) => {
   const id = paper.arxivId ? `arXiv:${paper.arxivId}` : "arXiv";
@@ -23,7 +22,7 @@ const formatPaperLine = (paper, index, language) => {
 };
 
 const formatArxivImportAnswer = ({ question, result }) => {
-  const language = CJK_PATTERN.test(question) ? "zh" : "en";
+  const language = getLanguage(question);
   const completedPapers = [
     ...(result.importedPapers ?? []),
     ...(result.skippedPapers ?? []),
@@ -73,7 +72,7 @@ const getProfile = (document = {}) =>
       };
 
 const buildDiscoveryAnswer = (matches, question = "") => {
-  const language = CJK_PATTERN.test(String(question ?? "")) ? "zh" : "en";
+  const language = getLanguage(question);
 
   if (matches.length === 0) {
     return language === "zh"
@@ -110,7 +109,53 @@ const buildDiscoveryAnswer = (matches, question = "") => {
   ].join("\n");
 };
 
+// "Task recorded: Call Bob." of the Capability itself, in Chinese for a request in Chinese.
+const RECORDED_ZH = {
+  [CAPABILITY_IDS.documentOrganize]: "已记录文档整理方案",
+  [CAPABILITY_IDS.summaryCreate]: "已保存",
+  [CAPABILITY_IDS.taskCreate]: "已记录待办",
+};
+const formatRecordedLine = (capabilityId, { question, result }) => {
+  const name = normalizeTrimmedText(result.task?.label);
+
+  return name && getLanguage(question) === "zh"
+    ? `${RECORDED_ZH[capabilityId]}：${name}${/[.!?。！？]$/.test(name) ? "" : "。"}`
+    : normalizeTrimmedText(result.text);
+};
+
+const formatExternalImportAnswer = ({ question, result }) => {
+  const { duplicate, fileName } = result.importResult ?? {};
+  const name = fileName || result.importRequest?.sourceUrl;
+
+  if (getLanguage(question) === "zh") {
+    return duplicate ? `这份内容已经在工作区里：${name}。` : `已导入：${name}。现在可以选中它提问。`;
+  }
+
+  return duplicate ? `Already in the workspace: ${name}.` : `Imported ${name}. You can select it and ask about it now.`;
+};
+
 const CAPABILITY_ANSWERS = new Map([
+  ...[CAPABILITY_IDS.taskCreate, CAPABILITY_IDS.documentOrganize].map((capabilityId) => [
+    capabilityId,
+    (call) => ({ abstained: false, citations: [], text: formatRecordedLine(capabilityId, call) }),
+  ]),
+  // The summary the user approved stays on the page, with its sources.
+  [
+    CAPABILITY_IDS.summaryCreate,
+    (call) => ({
+      abstained: false,
+      citations: toArray(call.result.summary?.citations),
+      text: [formatRecordedLine(CAPABILITY_IDS.summaryCreate, call), call.result.summary?.text].filter(Boolean).join("\n\n"),
+    }),
+  ],
+  [
+    CAPABILITY_IDS.externalImport,
+    ({ question, result }) => ({
+      abstained: false,
+      citations: [{ docId: result.importResult?.docId, fileName: result.importResult?.fileName, url: result.importRequest?.sourceUrl }],
+      text: formatExternalImportAnswer({ question, result }),
+    }),
+  ],
   // The importer's counts and paper lists (arxiv-importer.js), in the language
   // of the user's question. The imported and already indexed papers are the
   // sources; an import that found nothing abstains.

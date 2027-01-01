@@ -100,7 +100,6 @@ export const createBuiltInCapabilities = ({
       }),
       createSummaryCreateCapability({
         actionTaskService,
-        ragService,
         workspaceArtifactService,
       }),
       createExternalImportCapability({

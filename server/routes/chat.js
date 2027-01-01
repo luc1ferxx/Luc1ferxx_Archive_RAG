@@ -10,7 +10,11 @@ import {
 import { describeAgentRequestFailure } from "../rag/dependency-outage.js";
 import { streamAgentRun, toAgentStreamFrame } from "../rag/langgraph/agent-stream.js";
 import { toDatabaseTenant } from "../rag/postgres-tenant.js";
-import { runAgentRequestWithCancellation } from "../rag/request-deadline.js";
+import {
+  DEFAULT_CHAT_TIMEOUT_MS,
+  isAgentCancelOnDisconnectEnabled,
+  runAgentRequestWithCancellation,
+} from "../rag/request-deadline.js";
 import { recordTenantUsage, TENANT_USAGE_METRICS } from "../rag/tenant-usage.js";
 
 import { parseDocIds, resolveScopedUserId, serializeError, toErrorStatus } from "./helpers.js";
@@ -36,6 +40,8 @@ const chatRequestSchema = z.object({
   }),
   docId: optionalBoundedString("docId", { maxLength: getChatMaxIdChars }),
   sessionId: optionalBoundedString("sessionId", { maxLength: getChatMaxIdChars }),
+  // The page's Stop button closes the connection: true makes that end the run.
+  cancelOnDisconnect: z.boolean("cancelOnDisconnect must be true or false.").optional(),
 });
 
 /**
@@ -100,6 +106,7 @@ export const createChatRouter = (services) => {
 
     return {
       accessScope,
+      cancelOnDisconnect: parsed.cancelOnDisconnect === true,
       docIds: parseDocIds(payload.docIds, payload.docId),
       question: parsed.question,
       sessionId: payload.sessionId?.trim() || null,
@@ -117,7 +124,7 @@ export const createChatRouter = (services) => {
     return answerRequest(request);
   };
 
-  const answerRequest = (request) =>
+  const answerRequest = ({ cancelOnDisconnect, ...request }) =>
     buildChatResponse({
       agentBudget,
       agentRunService,
@@ -134,15 +141,21 @@ export const createChatRouter = (services) => {
     });
 
   // Each request runs under its deadline (the calling tier's, in a split
-  // deployment, or AGENT_REQUEST_TIMEOUT_MS) and, with
-  // AGENT_CANCEL_ON_DISCONNECT on, is cancelled when its client leaves
-  // (rag/request-deadline.js). Without either it runs exactly as before.
+  // deployment, AGENT_REQUEST_TIMEOUT_MS, or five minutes) and is cancelled
+  // when its client leaves if the client asked for that or
+  // AGENT_CANCEL_ON_DISCONNECT is on (rag/request-deadline.js).
+  const runBound = (req, res, request, work) =>
+    runAgentRequestWithCancellation(req, res, work, {
+      cancelOnDisconnect: request.cancelOnDisconnect || isAgentCancelOnDisconnectEnabled(),
+      defaultTimeoutMs: DEFAULT_CHAT_TIMEOUT_MS,
+    });
+
   const handleChatRequest = async (req, res) => {
     const request = parseChatRequest(req, res);
     if (!request) return;
 
     try {
-      const response = await runAgentRequestWithCancellation(req, res, () => answer(request));
+      const response = await runBound(req, res, request, () => answer(request));
 
       return res.status(response.status).json(response.body);
     } catch (error) {
@@ -155,9 +168,9 @@ export const createChatRouter = (services) => {
   // A run that ends in a cancellation or a dependency outage sends an error
   // event with the stable code (and retryable, retryAfterSeconds for an
   // outage) instead, then done. A client that disconnects stops receiving
-  // events; the run itself finishes unless AGENT_CANCEL_ON_DISCONNECT is on,
-  // in which case it stops at its next safe point and ends canceled -- never
-  // half-written, since every step it started settles first.
+  // events; the run itself finishes, or with cancelOnDisconnect stops at its
+  // next safe point and ends canceled -- never half-written, since every step
+  // it started settles first.
   const handleChatStreamRequest = async (req, res) => {
     const request = parseChatRequest(req, res);
     if (!request) return;
@@ -201,7 +214,7 @@ export const createChatRouter = (services) => {
       // before the run exists. The outer plan graph relays its stages' events
       // (a custom-Skill DAG's among them) through LangGraph's custom stream
       // into that sink.
-      await runAgentRequestWithCancellation(req, res, async () => {
+      await runBound(req, res, request, async () => {
         const events = streamAgentRun({
           answer: () => answer(request),
           describeError: describeAgentRouteError,

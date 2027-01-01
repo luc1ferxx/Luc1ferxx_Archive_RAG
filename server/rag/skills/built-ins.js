@@ -3,20 +3,14 @@ import {
   buildResearchPlan,
   formatResearchBrief,
 } from "../research-brief.js";
-import {
-  DEFAULT_ARXIV_MAX_RESULTS,
-  MAX_ARXIV_RESULTS,
-  extractArxivIds,
-  hasSearchableArxivTopic,
-  normalizeArxivMaxResults,
-  translateArxivTopicToEnglish,
-} from "../arxiv-client.js";
-import { validateExternalUrl } from "../safe-url-fetch.js";
+import { readActionOrder, readLinks, readPaperRequest, readTaskText } from "../action-request.js";
+import { normalizeArxivMaxResults } from "../arxiv-client.js";
 import { isAgentRunInterrupt } from "../agent-interrupts.js";
 import { toDependencyOutageError } from "../dependency-outage.js";
 import { CAPABILITY_IDS } from "../capabilities/index.js";
 import { attachRetrievedEvidence } from "../citations.js";
 import { getDocumentFormatForMimeType } from "../document-formats.js";
+import { getLanguage } from "../query-translation.js";
 import { OTHER_WORDING_CLAIMS } from "../self-check/patterns.js";
 import { rebaseEvidenceResults } from "../source-labels.js";
 import { serializeError } from "../../lib/error-text.js";
@@ -39,11 +33,12 @@ export const AGENT_SKILL_IDS = {
 
 export const BUILT_IN_SKILL_VERSION = "1.0.0";
 
-const normalizeSentence = (value, fallback = "Workspace action") => {
-  const text = normalizeText(value).replace(/\s+/g, " ") || fallback;
+// A Chinese title takes no period; the sentence that names it adds its own.
+const toTitle = (value) => {
+  const text = normalizeText(value).replace(/\s+/g, " ");
   const capitalized = `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 
-  return /[.!?。！？]$/.test(capitalized) ? capitalized : `${capitalized}.`;
+  return /\p{Script=Han}/u.test(text) || /[.!?]$/.test(capitalized) ? capitalized : `${capitalized}.`;
 };
 
 const buildInterruptStepDetail = (error = {}) => ({
@@ -51,229 +46,56 @@ const buildInterruptStepDetail = (error = {}) => ({
   interruptType: error.type ?? null,
 });
 
-const CJK_PATTERN = /[\u3400-\u9fff]/;
-
-const ARXIV_COMMAND_PATTERN =
-  /\b(arxiv|paper|papers|pdfs?|publications?|preprints?|fetch|download|import|ingest|collect|search|topic|about|on|for|latest|recent|top|id|ids)\b|论文|文章|预印本|抓取|下载|导入|拉取|入库|收集|搜索|检索|主题|方向|关于|有关|最新|最近|编号|篇/gi;
-
-const extractRequestedPaperCount = (question) => {
-  const normalized = normalizeText(question);
-  // Ignore digits inside arXiv identifiers (e.g. 2005.11401).
-  const withoutIds = normalized.replace(/(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?\/\d{7})(?:v\d+)?/gi, " ");
-  const countMatch = withoutIds.match(
-    /(?:top\s*)?(\d{1,3})\s*(?:papers?|pdfs?|preprints?|篇|个)/i
-  );
-  const rawCount = countMatch ? Number.parseInt(countMatch[1], 10) : Number.NaN;
-
-  return {
-    capped: Number.isInteger(rawCount) && rawCount > MAX_ARXIV_RESULTS,
-    maxResults: normalizeArxivMaxResults(
-      countMatch?.[1],
-      DEFAULT_ARXIV_MAX_RESULTS
-    ),
-    requestedCount: Number.isInteger(rawCount) && rawCount > 0 ? rawCount : null,
-  };
-};
-
-const extractArxivTopic = (question) => {
-  const normalizedQuestion = normalizeText(question);
-  const arxivIds = extractArxivIds(normalizedQuestion);
-
-  if (arxivIds.length > 0) {
-    return arxivIds.join(" ");
-  }
-
-  const explicitTopicMatch = normalizedQuestion.match(
-    /(?:topic|主题|方向|about|on|for|关于|有关)[:：]?\s*["“]?([^"”]+?)["”]?(?:\s*(?:papers?|论文|预印本))?$/i
-  );
-  const topicCandidate = explicitTopicMatch?.[1] ?? normalizedQuestion;
-  const cleanedTopic = topicCandidate
-    .replace(ARXIV_COMMAND_PATTERN, " ")
-    .replace(/(?:方面|相关|一些|几篇|的)/g, " ")
-    .replace(/\b\d{1,2}\b/g, " ")
-    .replace(/[，。！？、,.!?;；:："'“”()[\]{}<>]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-
-  return cleanedTopic || normalizedQuestion;
-};
-
 export const buildArxivImportSkillInput = (question) => {
-  const normalizedQuestion = normalizeText(question);
-  const arxivIds = extractArxivIds(normalizedQuestion);
-  const count = extractRequestedPaperCount(normalizedQuestion);
-  const maxResults =
-    arxivIds.length > 0
-      ? Math.min(MAX_ARXIV_RESULTS, arxivIds.length)
-      : count.maxResults;
+  const { count, topic } = readPaperRequest(question);
 
-  return {
-    arxivIds,
-    maxResults,
-    maxResultsCapped: arxivIds.length > MAX_ARXIV_RESULTS || count.capped,
-    question: normalizedQuestion,
-    requestedCount: arxivIds.length > 0 ? arxivIds.length : count.requestedCount,
-    topic: extractArxivTopic(normalizedQuestion),
-  };
+  return { maxResults: normalizeArxivMaxResults(count), question: normalizeText(question), topic };
 };
 
-const URL_PATTERN = /https?:\/\/[^\s)]+/i;
-
-const ACTION_TASK_PATTERN =
-  /(?:create|add|generate|make)\s+(?:a\s+)?(?:task|todo|to-do|follow[-\s]?up)(?:(?:\s+to\b|:)\s*(.+)|.+)$/i;
-const ZH_TASK_PREFIX_PATTERN =
-  /^(?:请|麻烦|帮我|给我|帮忙)?\s*(?:创建|生成|新增|添加|加|添|记|建|列|写|设|新建)(?:一)?(?:个|条|项)?\s*(?:待办(?:事项)?|任务|事项|提醒|备忘|todo|to-do)\s*(?:[:：]|为|是)?\s*(.+)$/i;
-const ZH_REMIND_PATTERN =
-  /^(?:请|麻烦|帮我)?\s*(?:提醒我|别忘了提醒我|记得提醒我)\s*[:：]?\s*(.+)$/;
-const ZH_NOTE_PATTERN =
-  /^(?:请|麻烦|帮我)?\s*(?:记一下|记下来|记录一下|帮我记)\s*[:：]?\s*(.+)$/;
-const ZH_PUT_INTO_TODO_PATTERN =
-  /^(?:请|麻烦|帮我)?\s*把\s*(.+?)\s*(?:加|放|添|写入?)(?:到|进|入)\s*(?:待办(?:事项)?|任务(?:清单|列表)?|提醒|todo)(?:\s*里|\s*中)?[。.!！]?$/i;
-
-const stripActionCommand = (question, capabilityId) => {
-  const normalizedQuestion = normalizeText(question);
-
-  if (capabilityId === CAPABILITY_IDS.taskCreate) {
-    const englishText = normalizedQuestion.match(ACTION_TASK_PATTERN)?.[1];
-    if (/[\p{L}\p{N}]/u.test(englishText ?? "")) {
-      return englishText;
-    }
-
-    for (const pattern of [
-      ZH_PUT_INTO_TODO_PATTERN,
-      ZH_TASK_PREFIX_PATTERN,
-      ZH_REMIND_PATTERN,
-      ZH_NOTE_PATTERN,
-    ]) {
-      const zhText = normalizedQuestion.match(pattern)?.[1]?.trim();
-      if (/[\p{L}\p{N}]/u.test(zhText ?? "")) {
-        return zhText;
-      }
-    }
-
-    return normalizedQuestion;
-  }
-
-  return normalizedQuestion;
-};
-
-const detectWorkspaceActionCapabilityId = ({ plan = {}, question = "" } = {}) => {
-  if (plan.actionCapabilityId) {
-    return plan.actionCapabilityId;
-  }
-
-  if (
-    ACTION_TASK_PATTERN.test(question) ||
-    ZH_TASK_PREFIX_PATTERN.test(question) ||
-    ZH_REMIND_PATTERN.test(question) ||
-    ZH_NOTE_PATTERN.test(question) ||
-    ZH_PUT_INTO_TODO_PATTERN.test(question)
-  ) {
-    return CAPABILITY_IDS.taskCreate;
-  }
-
-  if (/\b(organize|organise|arrange|group|folder|cluster)\b|整理/i.test(question)) {
-    return CAPABILITY_IDS.documentOrganize;
-  }
-
-  if (/\b(create|save|record|store)\b.*\b(summary|summaries)\b|(?:创建|保存|记录).*(?:摘要|总结)/i.test(question)) {
-    return CAPABILITY_IDS.summaryCreate;
-  }
-
-  if (/\b(import|ingest|add)\b.*\b(external|url|source|link|web document)\b|导入.*(?:外部|链接|资料|来源)/i.test(question)) {
-    return CAPABILITY_IDS.externalImport;
-  }
-
-  return null;
-};
-
+/**
+ * The action a request orders, with its input: from `plan.actionInput` when it was drafted (agent-action-draft.js:
+ * the text of a summary, what "this" stands for), else what the request says by itself.
+ */
 export const buildWorkspaceActionSkillInput = ({
   docIds = [],
-  documents = [],
   plan = {},
   question = "",
 } = {}) => {
-  const capabilityId = detectWorkspaceActionCapabilityId({
-    plan,
-    question,
-  });
-  const normalizedQuestion = normalizeText(question);
-  const selectedDocIds = Array.isArray(docIds) ? docIds : [];
-  const isZh = CJK_PATTERN.test(normalizedQuestion);
+  const capabilityId = plan.actionCapabilityId ?? readActionOrder(question)?.action ?? null;
+  const request = normalizeText(question);
 
   if (capabilityId === CAPABILITY_IDS.taskCreate) {
-    if (plan.contractTask && plan.taskDraft) {
-      return { capabilityId, input: { title: plan.taskDraft.title, description: plan.taskDraft.description } };
-    }
-    const title = normalizeSentence(
-      stripActionCommand(normalizedQuestion, capabilityId),
-      isZh ? "跟进事项" : "Follow up"
-    );
-
-    return {
-      capabilityId,
-      input: {
-        description: normalizedQuestion,
-        title,
-      },
+    const { description, title } = (plan.contractTask ? plan.taskDraft : plan.actionInput) ?? {
+      description: request,
+      title: readTaskText(request) || request,
     };
+
+    return { capabilityId, input: { description, title: plan.contractTask ? title : toTitle(title) } };
+  }
+
+  if (plan.actionInput) {
+    return { capabilityId, input: plan.actionInput };
   }
 
   if (capabilityId === CAPABILITY_IDS.documentOrganize) {
     return {
       capabilityId,
       input: {
-        docIds: selectedDocIds,
+        docIds,
         strategy: "profile_tags",
-        title: isZh ? "工作区文档整理" : "Workspace Document Organization",
-      },
-    };
-  }
-
-  if (capabilityId === CAPABILITY_IDS.summaryCreate) {
-    const firstSelectedDoc =
-      selectedDocIds.length === 1
-        ? documents.find((document) => document?.docId === selectedDocIds[0])
-        : null;
-    const title = firstSelectedDoc?.fileName
-      ? isZh
-        ? `${firstSelectedDoc.fileName} 摘要`
-        : `Summary: ${firstSelectedDoc.fileName}`
-      : selectedDocIds.length > 1
-        ? isZh
-          ? `${selectedDocIds.length} 份文档摘要`
-          : `Summary (${selectedDocIds.length} documents)`
-        : isZh
-          ? "文档摘要"
-          : "Workspace Summary";
-
-    return {
-      capabilityId,
-      input: {
-        docIds: selectedDocIds,
-        request: normalizedQuestion,
-        title,
+        title: getLanguage(request) === "zh" ? "工作区文档整理" : "Workspace Document Organization",
       },
     };
   }
 
   if (capabilityId === CAPABILITY_IDS.externalImport) {
-    const sourceUrl = normalizedQuestion.match(URL_PATTERN)?.[0] ?? "";
+    const [sourceUrl = ""] = readLinks(request);
 
-    return {
-      capabilityId,
-      input: {
-        provider: sourceUrl ? "url" : "manual",
-        sourceUrl,
-        title: sourceUrl || (isZh ? "外部链接资料" : "External Source"),
-      },
-    };
+    return { capabilityId, input: { provider: "url", sourceUrl, title: sourceUrl } };
   }
 
-  return {
-    capabilityId: null,
-    input: {},
-  };
+  // The text of a summary is written first; without it the Capability refuses the input.
+  return { capabilityId, input: capabilityId ? { docIds } : {} };
 };
 
 const requireCapabilityRegistry = (capabilityRegistry, capabilityId) => {
@@ -350,7 +172,7 @@ const getDocumentLabel = (document, language = "en") => {
 };
 
 const buildInventoryAnswer = (documents, question = "") => {
-  const language = CJK_PATTERN.test(String(question ?? "")) ? "zh" : "en";
+  const language = getLanguage(question);
 
   if (!documents.length) {
     return language === "zh"
@@ -505,29 +327,11 @@ const createArxivImportSkill = () => ({
   ],
   execute: async ({
     accessScope,
+    arxivInput,
     capabilityRegistry,
     question,
   }) => {
-    const parsed = buildArxivImportSkillInput(question);
-    let { maxResults, topic } = parsed;
-
-    if (parsed.arxivIds.length === 0 && !hasSearchableArxivTopic(topic)) {
-      const translatedTopic = await translateArxivTopicToEnglish({ topic });
-
-      if (!translatedTopic) {
-        const error = new Error(
-          CJK_PATTERN.test(question)
-            ? "arXiv 检索仅支持英文关键词或论文编号（如 2005.11401），当前未能将中文主题翻译为英文检索词，请直接输入英文主题或 arXiv 编号。"
-            : "An arXiv topic must contain at least one searchable English term or arXiv ID."
-        );
-        error.status = 400;
-        error.code = "ARXIV_TOPIC_UNSEARCHABLE";
-        error.expose = true;
-        throw error;
-      }
-
-      topic = translatedTopic;
-    }
+    const { maxResults, topic } = arxivInput ?? buildArxivImportSkillInput(question);
 
     return executeGatedCapability(
       capabilityRegistry,
@@ -570,40 +374,15 @@ const createWorkspaceActionSkill = () => ({
     docIds,
     plan,
     question,
-    ragService,
   }) => {
-    const documents =
-      typeof ragService?.listDocuments === "function"
-        ? ragService.listDocuments(accessScope) ?? []
-        : [];
     const actionInput = buildWorkspaceActionSkillInput({
       docIds,
-      documents,
       plan,
       question,
     });
 
     if (!actionInput.capabilityId) {
       throw new Error("Workspace action capability could not be resolved.");
-    }
-
-    if (
-      actionInput.capabilityId === CAPABILITY_IDS.summaryCreate &&
-      (!Array.isArray(actionInput.input.docIds) || actionInput.input.docIds.length === 0)
-    ) {
-      const error = new Error(
-        CJK_PATTERN.test(question)
-          ? "请先选择至少一份要生成摘要的文档。"
-          : "Select at least one document before creating a summary."
-      );
-      error.status = 400;
-      error.code = "SUMMARY_DOCUMENTS_REQUIRED";
-      error.expose = true;
-      throw error;
-    }
-
-    if (actionInput.capabilityId === CAPABILITY_IDS.externalImport) {
-      validateExternalUrl(actionInput.input.sourceUrl);
     }
 
     return executeGatedCapability(

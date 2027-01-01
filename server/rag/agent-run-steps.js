@@ -40,6 +40,7 @@ const TOOL_TRACE_TYPES = new Set([
   "follow_up_retrieval",
   "inventory",
   "research_question",
+  "summary_draft",
   "web_search",
 ]);
 

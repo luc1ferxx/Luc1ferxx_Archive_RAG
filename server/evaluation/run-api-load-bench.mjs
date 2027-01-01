@@ -265,7 +265,7 @@ const FAKE_EMBEDDING_MODEL = "text-embedding-3-small";
 
 export const DEFAULT_LOAD_TEST_OPTIONS = Object.freeze({
   // AGENT_REQUEST_TIMEOUT_MS of every app process (null: unset, the app's
-  // default of no request deadline).
+  // default of five minutes for a question).
   agentRequestTimeoutMs: null,
   // The scheduler of the custom-Skill DAG, recorded in the report: always
   // LangGraph since ADR 0001 phase 6 removed the native graph scheduler and

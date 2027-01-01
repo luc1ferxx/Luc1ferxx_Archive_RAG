@@ -3,6 +3,7 @@ import { getChatMaxQuestionChars } from "./config.js";
 import { completeRewrite, sanitizeRewriteQueryText } from "./memory.js";
 import { screenUntrustedText } from "./prompt-injection-screen.js";
 import { definePrompt, PROMPT_IDS } from "./prompt-registry.js";
+import { removeFileNames } from "./text-utils.js";
 
 // Cross-language retrieval. Without a reranker the QA gate admits a chunk by
 // the share of a retrieval query's terms it contains, and a Chinese question
@@ -64,6 +65,15 @@ export const detectScript = (text) => {
   const [script, count] = [...counts].reduce((best, entry) => (entry[1] > best[1] ? entry : best));
 
   return count > 0 ? script : null;
+};
+
+/** The language to answer a request in: "zh" or "en". An English one may name Chinese files, a Chinese one hold a link. */
+export const getLanguage = (text) => {
+  const words = removeFileNames(String(text ?? "").replace(/https?:\S+/gi, " "));
+  const script = detectScript(words) ?? detectScript(text);
+
+  // "导入论文 Attention Is All You Need": more English words than Chinese characters, and a Chinese request.
+  return script === "han" || (script === "latin" && /^\P{L}*\p{Script=Han}/u.test(words)) ? "zh" : "en";
 };
 
 const MAX_TRANSLATION_SCRIPTS = 3;

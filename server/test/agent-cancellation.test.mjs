@@ -405,9 +405,9 @@ const startMonolith = async (t, { env = {}, ragService } = {}) => {
   return { agentRunService, baseUrl: `http://127.0.0.1:${server.address().port}` };
 };
 
-const postChat = (baseUrl, path = "/chat", init = {}) =>
+const postChat = (baseUrl, path = "/chat", { body, ...init } = {}) =>
   fetch(`${baseUrl}${path}`, {
-    body: JSON.stringify({ docId: "doc-1", question: QUESTION }),
+    body: JSON.stringify({ docId: "doc-1", question: QUESTION, ...body }),
     headers: { "content-type": "application/json" },
     method: "POST",
     ...init,
@@ -465,13 +465,16 @@ test("with AGENT_REQUEST_TIMEOUT_MS /chat answers 504 when the run passes its de
   assert.equal(events.at(-2).data.retryable, true);
 });
 
-test("with AGENT_CANCEL_ON_DISCONNECT on a client that leaves /chat/stream cancels its run; off, the run completes", { timeout: 20_000 }, async (t) => {
+test("a client that leaves /chat/stream cancels its run with AGENT_CANCEL_ON_DISCONNECT on, or when its request asked for that; else the run completes", { timeout: 20_000 }, async (t) => {
   const model = installSlowModel(t);
 
-  await t.test("on", async (t) => {
-    const { agentRunService, baseUrl } = await startMonolith(t, { env: { AGENT_CANCEL_ON_DISCONNECT: "on" } });
+  for (const [name, env, body] of [
+    ["on", { AGENT_CANCEL_ON_DISCONNECT: "on" }, {}],
+    ["asked for by the page, whose Stop button closes the connection", {}, { cancelOnDisconnect: true }],
+  ]) await t.test(name, async (t) => {
+    const { agentRunService, baseUrl } = await startMonolith(t, { env });
     const client = new AbortController();
-    const stream = await postChat(baseUrl, "/chat/stream", { signal: client.signal });
+    const stream = await postChat(baseUrl, "/chat/stream", { body, signal: client.signal });
 
     assert.equal(stream.status, 200);
 
@@ -516,7 +519,6 @@ test("with AGENT_CANCEL_ON_DISCONNECT on a client that leaves /chat/stream cance
     );
 
     assert.equal(call.aborted, false);
-    assert.equal(call.signal, undefined, "no request signal is bound by default");
     assert.equal(run.error ?? null, null);
     model.reset();
   });
