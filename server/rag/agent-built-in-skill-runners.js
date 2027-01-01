@@ -5,10 +5,7 @@ import {
   buildStepError,
   buildTextCitationStepOutput,
 } from "./agent-step-io.js";
-import {
-  buildArxivImportSkillInput,
-  buildWorkspaceActionSkillInput,
-} from "./skills/built-ins.js";
+import { buildWorkspaceActionSkillInput } from "./skills/built-ins.js";
 import { toDependencyOutageError } from "./dependency-outage.js";
 import { buildSkippedSkillResult } from "./skills/registry.js";
 import { normalizeText } from "../lib/normalize-text.js";
@@ -37,6 +34,7 @@ export const runArxivImportSkill = async ({
   addTraceStep = noop,
   arxivImportService,
   arxivImportSkill,
+  arxivInput,
   budgetState,
   buildSkillTraceDetail = (result) => result,
   capabilityRegistry,
@@ -67,7 +65,6 @@ export const runArxivImportSkill = async ({
     return null;
   }
 
-  const arxivInput = buildArxivImportSkillInput(question);
   const arxivResult = await runLifecycleStep({
     buildError: buildResultStepError("Unable to import arXiv papers."),
     execute: () =>
@@ -76,6 +73,7 @@ export const runArxivImportSkill = async ({
         {
           accessScope,
           arxivImportService,
+          arxivInput,
           capabilityRegistry,
           question,
         },
@@ -309,6 +307,7 @@ export const runInventorySkill = async ({
   capabilityRegistry,
   executeObservedSkill,
   inventorySkill,
+  question,
   ragService,
   recordSkillResult = noop,
   stepLifecycle,
@@ -329,6 +328,7 @@ export const runInventorySkill = async ({
     execute: () =>
       executeObservedSkill(inventorySkill, {
         capabilityRegistry,
+        question,
         ragService,
         accessScope,
       }),

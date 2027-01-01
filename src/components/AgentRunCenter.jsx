@@ -1,6 +1,7 @@
 import React from "react";
 import { Button } from "antd";
 import { createTranslator } from "../archiveI18n";
+import { translateServerText } from "../serverText";
 import ApprovalGatePreviewList from "./ApprovalGatePreviewList";
 import AgentRunHistory from "./AgentRunHistory";
 import { formatStatusLabel } from "./workbenchFormatters";
@@ -155,7 +156,7 @@ const getPlanItemSummary = (item, t) => {
 
   return /^[a-z]+(?:_[a-z]+)*$/.test(item.summary)
     ? formatStatusLabel(item.summary, t)
-    : item.summary;
+    : translateServerText(item.summary, t);
 };
 
 const AgentTaskPlan = ({ t, task }) => {
@@ -213,7 +214,7 @@ const AgentTaskResearchFlow = ({ t, task }) => {
             <strong>
               {phase.label || t("tasks.researchPhase", { number: index + 1 })}
             </strong>
-            <p>{phase.summary || phase.expectedSkill || phase.expectedCapability}</p>
+            <p>{translateServerText(phase.summary, t) || phase.expectedSkill || phase.expectedCapability}</p>
           </div>
           <em>{formatStatusLabel(phase.status, t)}</em>
         </div>
@@ -260,7 +261,7 @@ const AgentTaskDeliverables = ({ t, task }) => {
             <strong>
               {deliverable.label || t("tasks.deliverable", { number: index + 1 })}
             </strong>
-            <p>{deliverable.summary || getDeliverableOutputText(deliverable, t)}</p>
+            <p>{translateServerText(deliverable.summary, t) || getDeliverableOutputText(deliverable, t)}</p>
           </div>
           <span>{formatStatusLabel(deliverable.status, t)}</span>
         </div>
@@ -288,14 +289,14 @@ const AgentTaskGoalCompletion = ({ t, task }) => {
         <strong>{t("tasks.goalCompletion")}</strong>
         <span>{formatStatusLabel(completion.status, t)}</span>
       </div>
-      <p>{completion.summary || t("tasks.goalChecksReported")}</p>
+      <p>{translateServerText(completion.summary, t) || t("tasks.goalChecksReported")}</p>
       <div className="archive-agent-goal-checks">
         {checks.map((check) => (
           <span
             className={check.passed ? "is-passed" : "is-blocked"}
             key={check.id}
           >
-            {check.label}
+            {translateServerText(check.label, t)}
           </span>
         ))}
       </div>
@@ -321,7 +322,7 @@ const AgentTaskCard = ({ onTaskAction, t, task }) => {
         <div>
           <span>{formatStatusLabel(task.status, t)}</span>
           <strong>{task.label || t("tasks.agentTask")}</strong>
-          <p>{goalPlan?.goal || task.summary || t("tasks.noTaskSummary")}</p>
+          <p>{goalPlan?.goal || translateServerText(task.summary, t) || t("tasks.noTaskSummary")}</p>
         </div>
         {renderPlanMeta(task, t)}
       </header>
@@ -335,7 +336,7 @@ const AgentTaskCard = ({ onTaskAction, t, task }) => {
       <AgentTaskGoalCompletion t={t} task={task} />
 
       {goalPlan && task.summary ? (
-        <p className="archive-agent-task-summary">{task.summary}</p>
+        <p className="archive-agent-task-summary">{translateServerText(task.summary, t)}</p>
       ) : null}
 
       {showsApprovalAction ? (

@@ -29,8 +29,9 @@ import { recordTenantRefusal } from "./tenant-refusals.js";
 //   Over it: 429 TENANT_CONCURRENCY_LIMITED with Retry-After. A slot is
 //   released once, when the response finishes or the client leaves (the
 //   response's close), whichever comes first, so an error answer or a dropped
-//   connection never keeps it. A run whose client left keeps running unless
-//   AGENT_CANCEL_ON_DISCONNECT is on, after its slot was released.
+//   connection never keeps it. A run whose client left keeps running after its
+//   slot was released, unless AGENT_CANCEL_ON_DISCONNECT is on or the request
+//   asked for the same (cancelOnDisconnect, as the page's questions do).
 //
 // The tenant is the access scope's workspace, else its user, else the client
 // IP (req.ip, which TRUST_PROXY makes the client behind a reverse proxy) for a

@@ -14,6 +14,7 @@ import LocaleSwitch from "./components/LocaleSwitch";
 import AuthStatus from "./auth/AuthStatus";
 import WorkspaceSwitcher from "./auth/WorkspaceSwitcher";
 import { useAuth } from "./auth/AuthProvider";
+import { getActiveWorkspaceId } from "./auth/workspaceSelection";
 import {
   requestAnswerFeedback,
   requestTaskAction,
@@ -33,6 +34,7 @@ import {
   getInitialLocale,
   LOCALE_STORAGE_KEY,
 } from "./archiveI18n";
+import { translateServerText } from "./serverText";
 import "./App.css";
 
 const CONVERSATION_VIEWS = [
@@ -44,20 +46,24 @@ const CONVERSATION_VIEWS = [
 
 const EMPTY_ARRAY = [];
 
-const getBackendErrorMessage = (error, fallbackMessage) =>
-  error.response?.data?.error ?? fallbackMessage;
+const getBackendErrorMessage = (error, fallbackMessage, t) =>
+  translateServerText(error.response?.data?.error, t) ?? fallbackMessage;
 
 const App = () => {
   const [activeConversationView, setActiveConversationView] = useState("chat");
   const [activeWorkspaceNav, setActiveWorkspaceNav] = useState("workspace");
   const [locale, setLocale] = useState(getInitialLocale);
-  const [isWorkbenchOpen, setIsWorkbenchOpen] = useState(false);
   const [activeHomeSection, setActiveHomeSection] = useState("home");
   const [homeDraftQuestion, setHomeDraftQuestion] = useState("");
   const [pendingHomeTask, setPendingHomeTask] = useState(null);
   const [selectedHomeSkillId, setSelectedHomeSkillId] = useState("document_rag");
   const mainRef = useRef(null);
-  const { can: canUseCapability, status: authStatus } = useAuth();
+  const { can: canUseCapability, me, status: authStatus } = useAuth();
+  // Fixed for this App: another workspace or sign-in mounts a new one. A
+  // sign-in whose user is not known stores nothing.
+  const [chatOwner] = useState(() =>
+    authStatus === "disabled" || me?.userId ? `${getActiveWorkspaceId()}:${me?.userId ?? ""}` : null
+  );
   const canUpload = canUseCapability("upload");
   const canDelete = canUseCapability("delete");
   const canAdmin = canUseCapability("admin");
@@ -86,7 +92,9 @@ const App = () => {
     setActiveTurnIndex,
     setIsLoading,
     updateTurnByRunId,
-  } = useChatSession();
+    // Signed out, an answer that still arrives is not stored: the browser is about to leave.
+  } = useChatSession(authStatus === "signed_out" ? null : chatOwner);
+  const [isWorkbenchOpen, setIsWorkbenchOpen] = useState(conversation.length > 0);
   const {
     activeDocuments,
     clearDocuments: clearWorkspaceDocuments,
@@ -100,13 +108,13 @@ const App = () => {
     isTaskLogLoading,
     loadTasks,
     tasks: taskLog,
-  } = useTaskLog();
+  } = useTaskLog(t);
   const {
     clearRecoveryRuns,
     isRecoveryLoading,
     loadRecoveryRuns,
     runs: recoveryRuns,
-  } = useAgentRunRecovery();
+  } = useAgentRunRecovery(t);
   const refreshTaskLog = useCallback(
     () =>
       loadTasks({
@@ -126,7 +134,7 @@ const App = () => {
         await refreshTaskLog();
       } catch (error) {
         message.warning(
-          getBackendErrorMessage(error, t("app.taskUpdateFailed"))
+          getBackendErrorMessage(error, t("app.taskUpdateFailed"), t)
         );
       }
     },
@@ -196,6 +204,7 @@ const App = () => {
   } = useAgentRunActions({
     conversation,
     refreshAgentRunRecovery,
+    refreshDocuments,
     refreshTaskLog,
     setIsLoading,
     setSelectedSource,
@@ -702,12 +711,12 @@ const App = () => {
                 className={`archive-view-item is-${step.status ?? "completed"}`}
                 onClick={() => {
                   setActiveConversationView("chat");
-                  message.info(`${formatStepLabel(step, t)}: ${step.summary}`);
+                  message.info(`${formatStepLabel(step, t)}: ${translateServerText(step.summary, t)}`);
                 }}
               >
                 <span>{String(index + 1).padStart(2, "0")}</span>
                 <strong>{formatStepLabel(step, t)}</strong>
-                <p>{step.summary}</p>
+                <p>{translateServerText(step.summary, t)}</p>
               </button>
             ))}
           </div>

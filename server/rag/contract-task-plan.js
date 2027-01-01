@@ -1,3 +1,4 @@
+import { readTaskText } from "./action-request.js";
 import { screenUntrustedText } from "./prompt-injection-screen.js";
 import { removeFileNames } from "./text-utils.js";
 
@@ -156,8 +157,8 @@ const negated = /(?:供应商|双方)先?(?:核对|审阅|审查|检查|说明|�
 // Require the *entire* action suffix to be understood. Never take only the
 // first predicate in "if X, and also Y, create ...".
 const create = "(?:请)?(?:帮我|给我|为我)?(?:创建|生成|添加|新增|新建|建|加)";
-const action = new RegExp(`^(?:就|则|再|然后|最后|并且?)*${create}(?:一?[个条项])?(?:法务)?(?:合同)?(?:复核|审查|审核)?(?:待办|任务|事项)(?:事项)?$`);
-const englishAction = /^(?:then )?(?:please )?(?:create|add|make) (?:a )?(?:(?:legal|review|follow-?up) )*(?:task|to-?do)(?: for me)?$/i;
+const action = new RegExp(`^(?:就|则|再|然后|最后|并且?)*(?:${create}(?:一?[个条项])?(?:法务)?(?:合同)?(?:复核|审查|审核)?(?:待办|任务|事项)(?:事项)?|提醒我(?:一下)?(?:复核|审查|审核)?(?:一下)?)$`);
+const englishAction = /^(?:then )?(?:please )?(?:(?:create|add|make) (?:a )?(?:(?:legal|review|follow-?up) )*(?:task|to-?do)(?: for me)?|remind me(?: to review (?:it|them))?)$/i;
 const supportedAction = text => action.test(text.replace(/\s/g, "")) || englishAction.test(text.trim());
 const partBoundary = new RegExp(`[,，。；;]|\\.\\s|\\b(?:and|then)\\b|(?=(?:并且?|再|然后)${create})`, "i");
 // The approval always comes before the write, so "等我确认" and "ask me first" ask for nothing more:
@@ -205,7 +206,16 @@ export const detectContractTask = ({ question, signals, docIds }) => {
   const unsupported = otherClause.test(question);
   const parts = request.split(partBoundary);
   const directAction = parts.pop();
-  const write = signals.actionCapabilityId === "task.create" || taskVerb.test(question) || supportedAction(directAction);
+  // Without a condition only an order counts: "比较两份合同，不要创建待办" and "谁负责创建任务" hold the same words.
+  // "Remind me when the contract expires" and "create a task to renew the contract when it expires" are to-dos in the
+  // user's own words, whatever is selected: the condition is theirs to watch. Not "比较两份合同的解约通知期，并提醒我复核":
+  // there the comparison is asked for first.
+  const compareAt = question.search(/比较|对比|对照|\bcompare\b/i);
+  const comparesFirst = compareAt >= 0 && compareAt < question.search(/提醒我|\bremind me\b|待办|任务|\btask\b|\bto-?do\b/i);
+  const ownWords = signals.actionCapabilityId === "task.create" &&
+    !(fields.length && (docIds.length === 2 ? compare : comparesFirst)) &&
+    (/提醒我|\bremind me\b/i.test(question) || conditionalMarker.test(readTaskText(question)) && readTaskText(question) !== question.trim());
+  const write = !ownWords && (signals.actionCapabilityId === "task.create" || supportedAction(directAction) || (conditional && taskVerb.test(question)));
   // "if", "more", "两个" are everyday words: a to-do that names no clause and
   // no contract is an ordinary to-do, whatever else it says. Whole words only:
   // "contractor" and "disagreement" name no contract. Beside two documents, a bare "if …, create a to-do"

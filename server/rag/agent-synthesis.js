@@ -1,9 +1,9 @@
 import { SKILL_CHAIN_MODE } from "./agent-planner.js";
-import { detectScript } from "./query-translation.js";
+import { getLanguage } from "./query-translation.js";
 import { splitAnswerStructure } from "./self-check/claims.js";
 import { extractSourceRanks, stripSourceLabels } from "./self-check/text.js";
 import { CUSTOM_SKILL_IDS } from "./skills/registry.js";
-import { buildTermSet, normalizeSearchText, removeFileNames } from "./text-utils.js";
+import { buildTermSet, normalizeSearchText } from "./text-utils.js";
 
 const hasText = (value) => typeof value === "string" && value.trim().length > 0;
 
@@ -40,8 +40,6 @@ const MISSING_PART = {
     unverified: "这一步没有给出能用所选文档核实的答案。",
   },
 };
-const getLanguage = (text) =>
-  (detectScript(removeFileNames(text)) ?? detectScript(text)) === "han" ? "zh" : "en";
 
 /**
  * The parts that the request asked for and the checked answer does not hold, each with the line that says so. A part

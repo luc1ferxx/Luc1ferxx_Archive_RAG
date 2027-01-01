@@ -17,6 +17,7 @@ import {
   SafetyCertificateOutlined,
 } from "@ant-design/icons";
 import { formatDocumentUnitCount, getDocumentFormat } from "../documentLocation";
+import { translateServerText } from "../serverText";
 import { formatStatusLabel } from "./workbenchFormatters";
 
 // By the stored MIME type; a PDF and a document whose type is not known keep
@@ -560,7 +561,7 @@ const WorkspaceEntryPanel = ({
                 <span>{formatStatusLabel(run.status, t)}</span>
                 <strong>{run.label ?? run.goal ?? t("home.agentRun")}</strong>
                 <small>
-                  {run.summary ??
+                  {translateServerText(run.summary, t) ??
                     (run.recovery?.reason
                       ? formatStatusLabel(run.recovery.reason, t)
                       : t("home.traceAvailable"))}

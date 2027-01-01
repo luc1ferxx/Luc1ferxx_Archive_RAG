@@ -99,7 +99,10 @@ for (const prompt of [question, webQuestion]) {
 }
 
 test("web approval keeps a verified document answer", async () => {
-  const { body } = await runQuestion(webQuestion, [verified]);
+  // "latest" alone no longer asks to approve a Web search once the documents have answered.
+  assert.equal((await runQuestion(webQuestion, [verified])).body.approvalGates, undefined);
+
+  const { body } = await runQuestion(`${webQuestion} Search the web as well.`, [verified]);
   assert.equal(body.approvalGates.length, 1);
   assert.equal(body.ragAbstained, false);
   assert.equal(body.ragAnswer, verified.text);

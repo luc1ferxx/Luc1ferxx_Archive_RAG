@@ -1,6 +1,7 @@
 import { act, render, renderHook, screen } from "@testing-library/react";
 import { vi } from "vitest";
 import { createTranslator } from "../archiveI18n";
+import { writeStoredChat } from "../archiveSession";
 import RenderQA from "../components/RenderQA";
 import { buildEvidenceSpineModel } from "../components/evidenceSpine";
 import { useAgentRunActions } from "./useAgentRunActions";
@@ -35,12 +36,12 @@ const APPROVAL_OBJECT_HASH = `sha256:${"a".repeat(64)}`;
 
 // The hook on the real chat session, whose conversation holds one turn with
 // this answer, or none (the page after a reload).
-const renderWithSession = (answer) => {
+const renderWithSession = (answer, owner = null) => {
   const refreshAgentRunRecovery = vi.fn().mockResolvedValue([]);
   const refreshTaskLog = vi.fn().mockResolvedValue([]);
   const setSelectedSource = vi.fn();
   const { result } = renderHook(() => {
-    const session = useChatSession();
+    const session = useChatSession(owner);
 
     return {
       actions: useAgentRunActions({
@@ -761,5 +762,126 @@ describe("useAgentRunActions after a retry fails", () => {
     expect(messageError).toHaveBeenCalledWith(reason);
     expect(result.current.session.conversation).toEqual([]);
     expect(refreshAgentRunRecovery).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a chat brought back by a reload, whose approval was waiting", () => {
+  const WAITING_ANSWER = {
+    agentAnswer: "Approve Create Task?",
+    agentRunId: "run-1",
+    agentRunStatus: "waiting_for_user",
+    approvalGates: [{ approvalObjectHash: APPROVAL_OBJECT_HASH, id: "gate-1", status: "pending" }],
+    clarification: { needed: true, question: "Approve Create Task?" },
+    ragAnswer: "Approve Create Task?",
+  };
+  const reload = async () => {
+    writeStoredChat("w1:alice", {
+      conversation: [{ answer: WAITING_ANSWER, question: "Remind me to call Bob." }],
+      sessionId: "session-1",
+    });
+
+    let view;
+    await act(async () => {
+      view = renderWithSession(undefined, "w1:alice");
+    });
+
+    return view.result.current.session.conversation[0].answer;
+  };
+
+  it.each([
+    [
+      "the answer of an approval given in another tab",
+      { result: { answer: "Recorded: call Bob." }, status: "completed" },
+      "Recorded: call Bob.",
+    ],
+    ["a denial", { result: { approvalDenied: true }, status: "completed" }, "app.approvalDeniedAnswer"],
+    ["how the run ended", { status: "canceled" }, "app.approvalNotCompletedAnswer"],
+  ])("shows %s and asks no longer", async (_, run, text) => {
+    fetchAgentRunMock.mockResolvedValue({ approvalGates: [], runId: "run-1", steps: [], ...run });
+
+    expect(await reload()).toMatchObject({
+      agentAnswer: text,
+      agentRunStatus: run.status,
+      approvalGates: [],
+      clarification: { needed: false },
+      ragAnswer: text,
+    });
+  });
+
+  it("says that an approved action is still running, then shows its result", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const approvalGates = [{ ...WAITING_ANSWER.approvalGates[0], status: "approved" }];
+      fetchAgentRunMock.mockResolvedValue({ approvalGates, runId: "run-1", status: "running", steps: [] });
+      writeStoredChat("w1:alice", {
+        conversation: [{ answer: WAITING_ANSWER, question: "Import https://example.com/a.pdf" }],
+        sessionId: "session-1",
+      });
+      let view;
+      await act(async () => {
+        view = renderWithSession(undefined, "w1:alice");
+      });
+      const answer = () => view.result.current.session.conversation[0].answer;
+      const running = { agentAnswer: "app.approvalRunning", clarification: { needed: false }, ragAnswer: "app.approvalRunning" };
+
+      expect(answer()).toMatchObject(running);
+
+      // One failed read does not end the waiting.
+      fetchAgentRunMock.mockRejectedValueOnce(new Error("Network Error"));
+      await act(() => vi.advanceTimersByTimeAsync(3_000));
+      expect(answer()).toMatchObject(running);
+
+      fetchAgentRunMock.mockResolvedValue({
+        approvalGates,
+        result: { answer: "Imported a.pdf." },
+        runId: "run-1",
+        status: "completed",
+        steps: [],
+      });
+      await act(() => vi.advanceTimersByTimeAsync(3_000));
+      expect(answer()).toMatchObject({ agentAnswer: "Imported a.pdf.", agentRunStatus: "completed", ragAnswer: "Imported a.pdf." });
+
+      const reads = fetchAgentRunMock.mock.calls.length;
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(fetchAgentRunMock).toHaveBeenCalledTimes(reads);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks no longer when the server has lost the run", async () => {
+    fetchAgentRunMock.mockRejectedValue({ response: { status: 404 } });
+
+    expect(await reload()).toMatchObject({
+      agentAnswer: "app.approvalNotCompletedAnswer",
+      agentRunStatus: "failed",
+      clarification: { needed: false },
+    });
+  });
+
+  it("leaves a question the assistant asked back as it was", async () => {
+    const question = { ...WAITING_ANSWER, agentAnswer: "What should the to-do say?", approvalGates: [] };
+    writeStoredChat("w1:alice", { conversation: [{ answer: question, question: "加个待办" }], sessionId: "session-1" });
+    let view;
+    await act(async () => {
+      view = renderWithSession(undefined, "w1:alice");
+    });
+
+    expect(fetchAgentRunMock).not.toHaveBeenCalled();
+    expect(view.result.current.session.conversation[0].answer).toEqual(question);
+  });
+
+  it("keeps its buttons while the run still waits, or cannot be read", async () => {
+    fetchAgentRunMock.mockResolvedValue({
+      approvalGates: WAITING_ANSWER.approvalGates,
+      runId: "run-1",
+      status: "waiting_for_user",
+      steps: [],
+    });
+    expect(await reload()).toMatchObject(WAITING_ANSWER);
+
+    fetchAgentRunMock.mockRejectedValue(new Error("Network Error"));
+    expect(await reload()).toEqual(WAITING_ANSWER);
   });
 });

@@ -1105,4 +1105,52 @@ describe("RenderQA", () => {
     expect(screen.getByText("还没有对话")).toBeInTheDocument();
     expect(screen.getByText("提出一个关于文档的问题即可开始。")).toBeInTheDocument();
   });
+
+  test("an answer that asks for an approval says so, and what it was once it is decided", () => {
+    const turn = (agentRunStatus) => ({
+      question: "导入链接",
+      answer: {
+        agentAnswer: "External Import requires approval before execution.",
+        agentMode: "clarification",
+        agentRunId: "run-approval-1",
+        agentRunStatus,
+        approvalGates: [{ capabilityId: "external.import", id: "gate-1", status: "pending" }],
+      },
+    });
+
+    render(
+      <RenderQA
+        conversation={[turn("waiting_for_user"), turn("completed")]}
+        t={createTranslator("zh")}
+      />
+    );
+
+    expect(screen.getByText("等待批准")).toBeInTheDocument();
+    expect(screen.getByText("工作区操作")).toBeInTheDocument();
+    expect(screen.queryByText("澄清")).not.toBeInTheDocument();
+  });
+
+  test("a stopped question says so once and offers no feedback on an answer it has not", () => {
+    render(
+      <RenderQA
+        conversation={[
+          {
+            question: "保修期是多久？",
+            answer: {
+              agentAnswer: "已停止，没有写出回答。",
+              agentMode: "stopped",
+              agentRunStatus: "canceled",
+              mcpAnswer: "",
+              ragAnswer: "已停止，没有写出回答。",
+            },
+          },
+        ]}
+        t={createTranslator("zh")}
+      />
+    );
+
+    expect(screen.getByText("已停止，没有写出回答。")).toBeInTheDocument();
+    expect(screen.queryByText("文档回答")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "有帮助" })).not.toBeInTheDocument();
+  });
 });

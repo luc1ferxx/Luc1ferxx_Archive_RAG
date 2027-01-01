@@ -1,11 +1,103 @@
 import { XMLParser } from "fast-xml-parser";
 import { normalizeText } from "../lib/normalize-text.js";
+import { completeRewrite, sanitizeRewriteQueryText } from "./memory.js";
+import { screenUntrustedText } from "./prompt-injection-screen.js";
 
 export const DEFAULT_ARXIV_API_URL = "https://export.arxiv.org/api/query";
 export const DEFAULT_ARXIV_MAX_RESULTS = 3;
 export const MAX_ARXIV_RESULTS = 10;
 
 const ARXIV_RAW_QUERY_PATTERN = /\b(?:all|ti|au|abs|co|jr|cat|rn|id):/i;
+const ARXIV_URL_ID_PATTERN = /arxiv\.org\/(?:abs|pdf)\/((?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?\/\d{7})(?:v\d+)?)(?:\.pdf)?/gi;
+const ARXIV_MODERN_ID_PATTERN = /\b(\d{4}\.\d{4,5}(?:v\d+)?)\b/g;
+const ARXIV_LEGACY_ID_PATTERN = /\b([a-z-]+(?:\.[a-z]{2})?\/\d{7}(?:v\d+)?)\b/gi;
+const CJK_PATTERN = /[\u3400-\u9fff]/;
+
+export const extractArxivIds = (text) => {
+  const input = normalizeText(text);
+  if (!input) {
+    return [];
+  }
+
+  const ids = [];
+  const seen = new Set();
+  const addId = (rawId) => {
+    const id = normalizeText(rawId).replace(/\.pdf$/i, "");
+    const key = id.toLowerCase();
+    if (id && !seen.has(key)) {
+      seen.add(key);
+      ids.push(id);
+    }
+  };
+
+  for (const match of input.matchAll(ARXIV_URL_ID_PATTERN)) {
+    addId(match[1]);
+  }
+
+  const withoutUrls = input.replace(ARXIV_URL_ID_PATTERN, " ");
+
+  for (const match of withoutUrls.matchAll(ARXIV_MODERN_ID_PATTERN)) {
+    addId(match[1]);
+  }
+
+  for (const match of withoutUrls.matchAll(ARXIV_LEGACY_ID_PATTERN)) {
+    addId(match[1]);
+  }
+
+  return ids;
+};
+
+export const extractSearchableArxivTerms = (topic) =>
+  normalizeText(topic)
+    .split(/[^A-Za-z0-9._-]+/)
+    .map((term) => term.trim())
+    .filter(Boolean)
+    .slice(0, 8);
+
+export const hasSearchableArxivTopic = (topic) => {
+  const normalizedTopic = normalizeText(topic);
+  if (!normalizedTopic) {
+    return false;
+  }
+
+  return (
+    extractArxivIds(normalizedTopic).length > 0 ||
+    ARXIV_RAW_QUERY_PATTERN.test(normalizedTopic) ||
+    // "RAG 幻觉检测" would be searched as "RAG" alone.
+    (!CJK_PATTERN.test(normalizedTopic) && extractSearchableArxivTerms(normalizedTopic).length > 0)
+  );
+};
+
+export const translateArxivTopicToEnglish = async ({
+  completeTextImpl,
+  topic,
+} = {}) => {
+  const normalizedTopic = normalizeText(topic);
+  if (!normalizedTopic) {
+    return null;
+  }
+
+  const prompt = [
+    "Translate the following academic research topic into a short English arXiv search phrase (2 to 6 keywords).",
+    "Return only the English keywords with no quotes, punctuation, or explanation.",
+    "",
+    `Topic: ${screenUntrustedText(normalizedTopic).text}`,
+  ].join("\n");
+
+  try {
+    const raw = completeTextImpl
+      ? await completeTextImpl(prompt)
+      : await completeRewrite(prompt);
+    const cleaned = sanitizeRewriteQueryText(raw)
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .trim();
+    const terms = extractSearchableArxivTerms(cleaned);
+
+    return terms.length > 0 ? terms.join(" ") : null;
+  } catch {
+    return null;
+  }
+};
 
 const parser = new XMLParser({
   attributeNamePrefix: "",
@@ -48,14 +140,14 @@ const buildSearchQuery = (topic) => {
     return normalizedTopic;
   }
 
-  const terms = normalizedTopic
-    .split(/[^A-Za-z0-9._-]+/)
-    .map((term) => term.trim())
-    .filter(Boolean)
-    .slice(0, 8);
+  const terms = extractSearchableArxivTerms(normalizedTopic);
 
   if (terms.length === 0) {
-    throw Object.assign(new Error("An arXiv topic must contain at least one searchable term."), {
+    const message = CJK_PATTERN.test(normalizedTopic)
+      ? "arXiv 搜索仅支持英文关键词或论文编号（如 2005.11401），请提供英文主题或 arXiv 编号。"
+      : "An arXiv topic must contain at least one searchable term.";
+    throw Object.assign(new Error(message), {
+      expose: true,
       status: 400,
     });
   }
@@ -63,8 +155,22 @@ const buildSearchQuery = (topic) => {
   return terms.map((term) => `all:${term}`).join(" AND ");
 };
 
+const isIdOnlyTopic = (topic, arxivIds) => {
+  if (arxivIds.length === 0) {
+    return false;
+  }
+
+  let remainder = normalizeText(topic).replace(ARXIV_URL_ID_PATTERN, " ");
+  for (const id of arxivIds) {
+    remainder = remainder.replaceAll(id, " ");
+  }
+
+  return extractSearchableArxivTerms(remainder).length === 0;
+};
+
 export const buildArxivSearchUrl = ({
   apiUrl = DEFAULT_ARXIV_API_URL,
+  arxivIds = [],
   maxResults = DEFAULT_ARXIV_MAX_RESULTS,
   sortBy = "submittedDate",
   sortOrder = "descending",
@@ -72,6 +178,13 @@ export const buildArxivSearchUrl = ({
   topic,
 } = {}) => {
   const url = new URL(apiUrl);
+  const explicitIds = Array.isArray(arxivIds) && arxivIds.length > 0 ? arxivIds : [];
+  const detectedIds = explicitIds.length > 0 ? explicitIds : extractArxivIds(topic);
+
+  if (explicitIds.length > 0 || isIdOnlyTopic(topic, detectedIds)) {
+    url.searchParams.set("id_list", detectedIds.slice(0, MAX_ARXIV_RESULTS).join(","));
+    return url;
+  }
 
   url.searchParams.set("search_query", buildSearchQuery(topic));
   url.searchParams.set("start", String(Math.max(0, Number.parseInt(start, 10) || 0)));

@@ -1,19 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { requestSessionClear } from "../archiveApi";
-import { createSessionId } from "../archiveSession";
+import { createSessionId, readStoredChat, writeStoredChat } from "../archiveSession";
 
-export const useChatSession = () => {
-  const [conversation, setConversation] = useState([]);
+/** `owner` names whose chat it is (archiveSession.js); null keeps it in memory only. */
+export const useChatSession = (owner = null) => {
+  const [stored] = useState(() => (owner === null ? null : readStoredChat(owner)));
+  const [conversation, setConversation] = useState(stored?.conversation ?? []);
   const conversationRef = useRef(conversation);
-  const [activeTurnIndex, setActiveTurnIndex] = useState(null);
+  // From the first render: the chat scrolls to it as it opens (RenderQA.jsx).
+  const [activeTurnIndex, setActiveTurnIndex] = useState(
+    conversation.length > 0 ? conversation.length - 1 : null
+  );
   const [isLoading, setLoading] = useState(false);
-  // Held in memory only, like the conversation: a stored id would tie the next
-  // page load's questions to turns it does not show.
-  const [sessionId, setSessionId] = useState(createSessionId);
+  // Stored only with the conversation: alone it would tie the next page load's
+  // questions to turns it does not show.
+  const [sessionId, setSessionId] = useState(() => stored?.sessionId ?? createSessionId());
   const chatRequestRef = useRef(null);
   const currentSessionId = useRef(sessionId);
 
   conversationRef.current = conversation;
+
+  useEffect(() => {
+    if (owner !== null) writeStoredChat(owner, { conversation, sessionId });
+  }, [conversation, owner, sessionId]);
 
   // An approval or retry can finish after the new session starts streaming.
   const setIsLoading = useCallback((value) => {
@@ -71,7 +80,7 @@ export const useChatSession = () => {
   // a cleared workspace may have emptied the conversation and a new question
   // taken the run's old position: the turn is found by run id, and false
   // means it is gone.
-  const updateTurnByRunId = useCallback((runId, updater) => {
+  const updateTurnByRunId = useCallback((runId, updater, { activate = true } = {}) => {
     const turnIndex = conversationRef.current.findIndex(
       (turn) => turn.answer?.agentRunId === runId
     );
@@ -89,7 +98,7 @@ export const useChatSession = () => {
         return typeof updater === "function" ? updater(turn) : updater;
       })
     );
-    setActiveTurnIndex(turnIndex);
+    if (activate) setActiveTurnIndex(turnIndex);
     return true;
   }, []);
 

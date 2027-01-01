@@ -38,8 +38,9 @@ import {
 // - Switching unmounts the app first, then points every request at the new
 //   workspace (src/config.js), refreshes the OIDC permissions for that
 //   workspace, and mounts the app again: documents are listed afresh, the chat
-//   starts a new session (useChatSession), and no conversation, preview or
-//   task of the previous workspace survives on screen.
+//   is the one this tab had in that workspace, or a new session
+//   (useChatSession), and no conversation, preview or task of the previous
+//   workspace survives on screen.
 
 const HIDDEN_CHOICE = Object.freeze({
   fallback: "",

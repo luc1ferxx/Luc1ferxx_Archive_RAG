@@ -308,7 +308,7 @@ test("Continue with a new question after a completed document step answers in a 
     const paused = await runTaskToItsBudget(harness, {
       docIds: ["doc-a"],
       maxIterations: 3,
-      question: "What is the latest notice period for renewal?",
+      question: "What is the notice period for renewal? Search the web as well.",
     });
     const pausedRunId = paused.payload.agentRunId;
     const pausedRun = await harness.store.get({ accessScope, runId: pausedRunId });

@@ -673,6 +673,20 @@ export const resolveQueryWithSessionMemory = async ({
   }
 };
 
+/**
+ * The conversation's last answer with its question: what "add this to my to-do list" points at. Turns whose question
+ * `passOver` names do not count. Null when the last turn asked something back or waited for an approval: what the page
+ * showed after that is not kept here, so an older answer would be the wrong one.
+ */
+export const readLastExchange = async ({ accessScope = null, passOver = () => false, sessionId }) => {
+  const messages = (await getSession(sessionId, accessScope))?.messages ?? [];
+  const index = messages.findLastIndex(({ role }, at) => role === "assistant" && !passOver(messages[at - 1]?.text ?? ""));
+
+  return index < 0 || messages[index].routeMode === "clarification"
+    ? null
+    : { answer: messages[index].text, question: messages[index - 1]?.text ?? "" };
+};
+
 export const recordSessionTurn = async ({
   accessScope = null,
   sessionId,

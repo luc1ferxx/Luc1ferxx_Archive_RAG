@@ -229,7 +229,9 @@ export const streamChat = async ({ docIds, question, sessionId, signal, onEvent 
   const workspaceId = getActiveWorkspaceId();
   const openStream = () =>
     fetch(`${API_DOMAIN}/chat/stream`, {
-      body: JSON.stringify({ question, docIds: docIds.join(","), sessionId }),
+      // A page that closes the connection (Stop, New chat, a reload) reads no
+      // answer: the run ends with it.
+      body: JSON.stringify({ cancelOnDisconnect: true, question, docIds: docIds.join(","), sessionId }),
       headers: buildApiRequestConfig({
         headers: { Accept: "text/event-stream", "Content-Type": "application/json" },
         workspaceId,

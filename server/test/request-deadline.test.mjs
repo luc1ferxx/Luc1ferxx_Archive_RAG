@@ -19,6 +19,7 @@ import { completeText, resetOpenAIProvider } from "../rag/openai.js";
 import { requestCrossEncoderScores } from "../rag/reranker.js";
 import {
   CLIENT_CLOSED_REQUEST_STATUS,
+  DEFAULT_CHAT_TIMEOUT_MS,
   createRequestCancellation,
   getAgentRequestTimeoutMs,
   getRequestBudgetMs,
@@ -213,6 +214,22 @@ test("the agent routes bind the calling tier's deadline or AGENT_REQUEST_TIMEOUT
   for (const value of ["", "0", "-5", "soon"]) {
     assert.equal(getAgentRequestTimeoutMs({ AGENT_REQUEST_TIMEOUT_MS: value }), 0, value);
   }
+
+  // A question has five minutes when nobody set a limit. 0 turns that off, and
+  // it never cuts the longer time an operator gave the edge.
+  const chat = { arrivedAt, defaultTimeoutMs: DEFAULT_CHAT_TIMEOUT_MS };
+  const edgeDeadline = { serviceIdentity: { deadlineAt: arrivedAt + 900_000 } };
+
+  for (const value of [undefined, "", "-5", "soon"]) {
+    const env = { AGENT_REQUEST_TIMEOUT_MS: value };
+    assert.equal(resolveAgentRequestDeadline({}, { ...chat, env }), arrivedAt + 300_000, value);
+    assert.equal(resolveAgentRequestDeadline(edgeDeadline, { ...chat, env }), arrivedAt + 900_000, value);
+  }
+  assert.equal(resolveAgentRequestDeadline({}, { ...chat, env: { AGENT_REQUEST_TIMEOUT_MS: "0" } }), null);
+  assert.equal(
+    resolveAgentRequestDeadline(edgeDeadline, { ...chat, env: { AGENT_REQUEST_TIMEOUT_MS: "250" } }),
+    arrivedAt + 250
+  );
 
   for (const value of ["on", "true", "1", "ON"]) {
     assert.equal(isAgentCancelOnDisconnectEnabled({ AGENT_CANCEL_ON_DISCONNECT: value }), true, value);

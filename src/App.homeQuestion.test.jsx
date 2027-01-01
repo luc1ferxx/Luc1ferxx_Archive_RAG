@@ -104,3 +104,20 @@ test("Home New cancels the answer on its way", async () => {
   expect(next.question).toBe("And for renewal?");
   expect(next.sessionId).not.toBe(canceled.sessionId);
 });
+
+test("reloading with saved conversation turns restores the chat and sessionId", async () => {
+  const { request } = await askOnHome();
+  const { sessionId } = mockStreamChatAnswer.mock.calls[0][0];
+  await act(async () => {
+    request.resolve(ANSWER);
+  });
+  expect(await screen.findByText(ANSWER.agentAnswer)).toBeInTheDocument();
+
+  cleanup();
+  render(<App />);
+  expect(await screen.findByText(ANSWER.agentAnswer)).toBeInTheDocument();
+  expect(screen.getByText(QUESTION)).toBeInTheDocument();
+
+  await userEvent.type(screen.getByRole("searchbox"), "Follow up?{enter}");
+  expect(mockStreamChatAnswer.mock.calls[1][0].sessionId).toBe(sessionId);
+});

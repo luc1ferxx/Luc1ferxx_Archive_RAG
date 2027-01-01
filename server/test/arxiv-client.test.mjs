@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import {
   buildArxivSearchUrl,
   createArxivService,
+  extractArxivIds,
   normalizeArxivMaxResults,
   parseArxivFeed,
+  translateArxivTopicToEnglish,
 } from "../rag/arxiv-client.js";
 
 const sampleFeed = `<?xml version="1.0" encoding="UTF-8"?>
@@ -66,13 +68,32 @@ test("arxiv client refuses a topic it cannot search as the caller's error", asyn
   });
 
   await assert.rejects(service.search({ topic: "增强生成" }), {
-    message: "An arXiv topic must contain at least one searchable term.",
+    message: "arXiv 搜索仅支持英文关键词或论文编号（如 2005.11401），请提供英文主题或 arXiv 编号。",
     status: 400,
   });
   await assert.rejects(service.search({ topic: "  " }), {
     message: "An arXiv topic is required.",
     status: 400,
   });
+});
+
+test("arxiv client extracts IDs, builds id_list URLs, and translates non-ASCII topics", async () => {
+  assert.deepEqual(extractArxivIds("导入 2005.11401 和 https://arxiv.org/abs/2310.11511v1"), [
+    "2310.11511v1",
+    "2005.11401",
+  ]);
+  const idUrl = buildArxivSearchUrl({
+    apiUrl: "https://example.test/query",
+    topic: "2005.11401",
+  });
+  assert.equal(idUrl.searchParams.get("id_list"), "2005.11401");
+  assert.equal(idUrl.searchParams.get("search_query"), null);
+
+  const translated = await translateArxivTopicToEnglish({
+    completeTextImpl: async () => "retrieval augmented generation",
+    topic: "检索增强生成",
+  });
+  assert.equal(translated, "retrieval augmented generation");
 });
 
 test("arxiv service searches and validates PDF downloads", async () => {

@@ -34,6 +34,7 @@ import { runAsDatabaseSystem } from "./rag/postgres-tenant.js";
 import { createArxivEnrichmentService } from "./rag/arxiv-enrichment.js";
 import { createArxivService } from "./rag/arxiv-client.js";
 import { createArxivImportService } from "./rag/arxiv-importer.js";
+import { createExternalImportService } from "./rag/external-importer.js";
 import { createJobOrchestrator } from "./rag/job-orchestrator.js";
 import { createDefaultAgentRunStore } from "./rag/agent-run-store.js";
 import { createAgentRunRecoveryActionService } from "./rag/agent-run-recovery-actions.js";
@@ -346,6 +347,12 @@ export const createAppServices = (options = {}, { uploadsDirectory }) => {
       recommendationSnapshotStore: options.recommendationSnapshotStore,
     });
   const skillRegistry = options.skillRegistry ?? null;
+  const externalImportService =
+    options.externalImportService ??
+    createExternalImportService({
+      ragService,
+      tempDirectory: path.join(uploadsDirectory, "external-imports"),
+    });
   const capabilityRegistry =
     options.capabilityRegistry ??
     createDefaultCapabilityRegistry({
@@ -355,7 +362,7 @@ export const createAppServices = (options = {}, { uploadsDirectory }) => {
       connectorExecutors: options.connectorExecutors,
       connectorRegistry: options.connectorRegistry,
       connectors: options.connectors,
-      externalImportService: options.externalImportService,
+      externalImportService,
       ragService,
       recommendationImportService: options.recommendationImportService,
       reportExportService: options.reportExportService,

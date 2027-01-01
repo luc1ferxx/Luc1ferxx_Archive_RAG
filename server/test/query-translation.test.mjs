@@ -15,7 +15,7 @@ import {
 import { createFileDocumentRegistryStore } from "../rag/doc-registry-file.js";
 import { resetEmbeddingCache } from "../rag/embedding-cache.js";
 import { configureOpenAIProvider, resetOpenAIProvider } from "../rag/openai.js";
-import { detectScript } from "../rag/query-translation.js";
+import { detectScript, getLanguage } from "../rag/query-translation.js";
 import { configureRagDataDirectory, getRagDataDirectory } from "../rag/storage.js";
 import { buildTermSet } from "../rag/text-utils.js";
 import { resetVectorStore } from "../rag/vector-store.js";
@@ -167,6 +167,23 @@ test("the script of a text is the script most of its words are in", () => {
   assert.equal(detectScript("Срок уведомления — 30 дней"), "cyrillic");
   assert.equal(detectScript("2024？"), null);
   assert.equal(detectScript(""), null);
+});
+
+test("a request is answered in the language it is written in, whatever it names", () => {
+  for (const [language, ...requests] of [
+    [
+      "zh",
+      "从 arXiv 导入论文 Attention Is All You Need",
+      "创建待办：Review the Acme master agreement by Friday",
+      "导入 https://example.com/report.pdf 和 https://example.com/annex.pdf",
+      "“Force Majeure” 条款怎么写的？",
+    ],
+    ["en", "Create a task: review 合同.docx", "合同.docx: what is the penalty?", "Compare the 违约金 clause of both contracts", "Import https://example.com/a.pdf"],
+  ]) {
+    for (const request of requests) {
+      assert.equal(getLanguage(request), language, request);
+    }
+  }
 });
 
 test("a Chinese question over an English document also searches its English rewrite and answers", async () => {

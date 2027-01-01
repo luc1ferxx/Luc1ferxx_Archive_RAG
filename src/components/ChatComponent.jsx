@@ -7,11 +7,13 @@ import {
   PaperClipOutlined,
   SendOutlined,
   SoundOutlined,
+  StopOutlined,
 } from "@ant-design/icons";
 import SpeechRecognition, {
   useSpeechRecognition,
 } from "react-speech-recognition";
 import { streamChatAnswer } from "../archiveApi";
+import { translateServerText } from "../serverText";
 import { formatStepLabel } from "./workbenchFormatters";
 
 const { Search } = Input;
@@ -21,6 +23,11 @@ const defaultT = (key, values = {}) =>
     (result, [valueKey, value]) => result.split(`{${valueKey}}`).join(String(value)),
     key
   );
+
+// Why a request was aborted: its own code then writes the turn that says so,
+// also when the box that sent it is gone (Home, once the workbench opened).
+const STOPPED = "stopped";
+const DOUBLE_CLICK_MS = 500;
 
 // Enter that only confirms input-method text. Safari ends the composition
 // before this keydown and marks it by keyCode 229 alone.
@@ -58,6 +65,7 @@ const ChatComponent = (props) => {
   const [liveProgress, setLiveProgress] = useState(null);
   const localRequestRef = useRef(null);
   const abortControllerRef = chatRequestRef ?? localRequestRef;
+  const sentAtRef = useRef(0);
   const isUnmountingRef = useRef(false);
   const speechRef = useRef(null);
   const initPromiseRef = useRef(null);
@@ -175,7 +183,10 @@ const ChatComponent = (props) => {
       abortControllerRef.current?.abort();
       const controller = new AbortController();
       abortControllerRef.current = controller;
-      const isCurrent = () => abortControllerRef.current === controller && !controller.signal.aborted;
+      sentAtRef.current = Date.now();
+      const isStopped = () => controller.signal.reason === STOPPED;
+      const isCurrent = () =>
+        abortControllerRef.current === controller && (!controller.signal.aborted || isStopped());
 
       setIsLoading(true);
       setLiveProgress(null);
@@ -224,6 +235,20 @@ const ChatComponent = (props) => {
           return;
         }
 
+        if (isStopped()) {
+          handleResp(trimmedQuestion, {
+            agentAnswer: t("chat.stopped"),
+            agentMode: "stopped",
+            agentRunStatus: "canceled",
+            agentTrace: [],
+            mcpAnswer: "",
+            ragAnswer: t("chat.stopped"),
+            ragGapPlan: null,
+            ragSources: [],
+          });
+          return;
+        }
+
         if (error?.name === "AbortError" || error?.code === "ERR_CANCELED") {
           return;
         }
@@ -231,7 +256,7 @@ const ChatComponent = (props) => {
         console.error("Error fetching chat response:", error);
 
         const backendMessage =
-          error.response?.data?.error ?? t("chat.errorRequest");
+          translateServerText(error.response?.data?.error, t) ?? t("chat.errorRequest");
 
         handleResp(trimmedQuestion, {
           ragAnswer: t("chat.errorRagUnavailable", {
@@ -423,6 +448,14 @@ const ChatComponent = (props) => {
     chatScopeOptions.find((option) => option.id === chatScopeMode) ??
     chatScopeOptions[0];
   const sourcesMenuId = `${inputId ?? "archive-agent-search"}-sources-menu`;
+  // An approval or a retry loads too, but has no request here to stop.
+  const canStop = isLoading && Boolean(abortControllerRef.current);
+  // On Home, Stop takes the place of Ask: the second click of a double click is not meant for it.
+  const onStop = () => {
+    if (Date.now() - sentAtRef.current > DOUBLE_CLICK_MS) {
+      abortControllerRef.current?.abort(STOPPED);
+    }
+  };
 
   return (
     <div className="archive-composer-border">
@@ -607,27 +640,51 @@ const ChatComponent = (props) => {
                 >
                   <AudioOutlined aria-hidden="true" />
                 </button>
-                <button
-                  type="button"
-                  className="archive-composer-submit"
-                  aria-label={t("chat.ask")}
-                  disabled={isLoading || !searchValue.trim()}
-                  onClick={() => void onSearch(searchValue)}
-                >
-                  <SendOutlined aria-hidden="true" />
-                </button>
+                {canStop ? (
+                  <button
+                    type="button"
+                    className="archive-composer-submit"
+                    aria-label={t("chat.stop")}
+                    onClick={onStop}
+                  >
+                    <StopOutlined aria-hidden="true" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="archive-composer-submit"
+                    aria-label={t("chat.ask")}
+                    disabled={isLoading || !searchValue.trim()}
+                    onClick={() => void onSearch(searchValue)}
+                  >
+                    <SendOutlined aria-hidden="true" />
+                  </button>
+                )}
               </div>
             ) : (
-              <button
-                type="button"
-                className="archive-composer-tools-trigger"
-                aria-expanded={isToolsOpen}
-                aria-label={t("chat.composerTools")}
-                onClick={() => setIsToolsOpen((isOpen) => !isOpen)}
-              >
-                <AppstoreOutlined />
-                {t("chat.tools")}
-              </button>
+              <>
+                {canStop ? (
+                  <button
+                    type="button"
+                    className="archive-composer-tools-trigger"
+                    style={{ marginLeft: "auto" }}
+                    onClick={onStop}
+                  >
+                    <StopOutlined aria-hidden="true" />
+                    {t("chat.stop")}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="archive-composer-tools-trigger"
+                  aria-expanded={isToolsOpen}
+                  aria-label={t("chat.composerTools")}
+                  onClick={() => setIsToolsOpen((isOpen) => !isOpen)}
+                >
+                  <AppstoreOutlined />
+                  {t("chat.tools")}
+                </button>
+              </>
             )}
           </div>
 

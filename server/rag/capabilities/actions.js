@@ -14,6 +14,7 @@ import {
 } from "./shared.js";
 import { ARTIFACT_TYPES } from "../workspace-artifacts/index.js";
 import { persistCapabilityArtifact } from "./artifacts.js";
+import { validateExternalUrl } from "../safe-url-fetch.js";
 
 export const ACTION_TASK_TYPE = "agent_action";
 
@@ -401,7 +402,8 @@ export const createSummaryCreateCapability = ({
       citations: toArray(input.citations),
       docIds: normalizeTextList(input.docIds),
       metadata: normalizeRecord(input.metadata),
-      text: normalizeText(input.summary),
+      // Its line breaks are part of the text the user approved.
+      text: String(input.summary ?? "").trim(),
       title: normalizeText(input.title),
     };
     const { reference } = await persistCapabilityArtifact({
@@ -530,13 +532,20 @@ export const createExternalImportCapability = ({
         text: buildTaskText({ action: CAPABILITY_IDS.externalImport, label: "External import", task: existing }),
       };
     }
-    const importResult = externalImportService?.importExternal
-      ? await externalImportService.importExternal({
-          accessScope,
-          request: importRequest,
-          ...(idempotencyKey ? { idempotencyKey } : {}),
-        })
-      : null;
+    validateExternalUrl(importRequest.sourceUrl);
+    // Nothing is recorded as imported, or as queued, that nobody will import.
+    if (!externalImportService?.importExternal) {
+      throw Object.assign(new Error("External import service is not configured."), {
+        code: "EXTERNAL_IMPORT_UNAVAILABLE",
+        expose: true,
+        status: 503,
+      });
+    }
+    const importResult = await externalImportService.importExternal({
+      accessScope,
+      request: importRequest,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+    });
     const task = await persistActionTask({
       accessScope,
       action: CAPABILITY_IDS.externalImport,
@@ -548,15 +557,13 @@ export const createExternalImportCapability = ({
         importRequest,
         importResult,
       },
-      status: importResult ? TASK_STATUSES.completed : TASK_STATUSES.queued,
+      status: TASK_STATUSES.completed,
       subject: {
         provider: importRequest.provider,
         sourceUrl: importRequest.sourceUrl,
         type: "external_import",
       },
-      summary: importResult
-        ? `Imported ${importRequest.title}.`
-        : `Queued external import for ${importRequest.title}.`,
+      summary: `Imported ${importRequest.title}.`,
     });
 
     return {

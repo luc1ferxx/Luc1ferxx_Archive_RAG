@@ -1,5 +1,7 @@
 import { runDocumentRagLoop } from "./agent-document-loop.js";
 import { documentBoundQuestion } from "./agent-clause-fact.js";
+import { draftArxivImport, draftWorkspaceAction } from "./agent-action-draft.js";
+import { asksForWeb } from "./agent-intent-rules.js";
 import { buildEvidenceClarification } from "./agent-response-builder.js";
 import { executeContractRead } from "./agent-contract-execution.js";
 import { isAgentRunInterrupt } from "./agent-interrupts.js";
@@ -181,6 +183,7 @@ export const createAgentExecutionPlanStages = ({
   const state = {
     arxivImportAnswer: null,
     actionAnswer: null,
+    actionDraft: null,
     customSkillResults: [],
     customSkillGraphExecuted: false,
     customSkills: getCustomSkills(selectedSkills),
@@ -199,6 +202,13 @@ export const createAgentExecutionPlanStages = ({
   const stepHandlers = {
     [AGENT_EXECUTION_STEP_IDS.arxivImport]: async () => {
       const arxivImportSkill = getSelectedSkill(AGENT_SKILL_IDS.arxivImport);
+      if (!arxivImportSkill) return;
+
+      const { clarification, input: arxivInput } = await draftArxivImport({ question });
+      if (clarification) {
+        state.response = await returnClarification(clarification);
+        return;
+      }
 
       state.arxivImportAnswer = await runArxivImportSkill({
         accessScope,
@@ -206,6 +216,7 @@ export const createAgentExecutionPlanStages = ({
         addTraceStep,
         arxivImportService,
         arxivImportSkill,
+        arxivInput,
         budgetState,
         buildSkillTraceDetail,
         capabilityRegistry,
@@ -223,6 +234,26 @@ export const createAgentExecutionPlanStages = ({
       );
       if (!workspaceActionSkill || (plan.contractTask && !state.contract?.draft)) return;
 
+      if (!state.contract) {
+        state.actionDraft = await draftWorkspaceAction({
+          accessScope,
+          addTraceStep,
+          budgetState,
+          docIds,
+          plan,
+          question,
+          ragService,
+          sessionId,
+          stepLifecycle,
+        });
+        state.ragResult = state.actionDraft.ragResult ?? null;
+
+        if (state.actionDraft.clarification) {
+          state.response = await returnClarification(state.actionDraft.clarification);
+          return;
+        }
+      }
+
       state.actionAnswer = await runWorkspaceActionSkill({
         accessScope,
         addTraceStep,
@@ -230,7 +261,9 @@ export const createAgentExecutionPlanStages = ({
         capabilityRegistry,
         docIds,
         executeObservedSkill,
-        plan: state.contract ? { ...plan, taskDraft: state.contract.draft } : plan,
+        plan: state.contract
+          ? { ...plan, taskDraft: state.contract.draft }
+          : { ...plan, actionInput: state.actionDraft.input },
         question,
         recordSkillResult,
         workspaceActionSkill,
@@ -268,6 +301,7 @@ export const createAgentExecutionPlanStages = ({
         capabilityRegistry,
         executeObservedSkill,
         inventorySkill,
+        question,
         ragService,
         recordSkillResult,
         stepLifecycle,
@@ -395,12 +429,13 @@ export const createAgentExecutionPlanStages = ({
         registry?.get?.(AGENT_SKILL_IDS.webSearch) ??
         null;
 
+      // "What is the current rate?" may be planned with a Web search. Once the documents have answered it, only a
+      // request that names the Web still goes there: the approval would cover an answer that is already complete.
+      const answered = state.ragResult?.ok === true && !state.ragResult.value.abstained;
       state.shouldRunWeb =
         Boolean(webSearchSkill) &&
         !documentsOnly() &&
-        (Boolean(plannedWebSearchSkill) ||
-          (state.ragResult?.ok && state.ragResult.value.abstained) ||
-          state.ragResult?.ok === false);
+        (answered ? Boolean(plannedWebSearchSkill) && asksForWeb(question) : Boolean(plannedWebSearchSkill || state.ragResult));
 
       const webSearchResult = await runWebSearchSkill({
         accessScope,
@@ -411,7 +446,8 @@ export const createAgentExecutionPlanStages = ({
         capabilityRegistry,
         executeObservedSkill,
         plannedWebSearchSkill,
-        question,
+        // "What about the second one?" as the document search read it: the Web does not know the conversation.
+        question: state.ragResult?.value?.resolvedQuery || question,
         recordSkippedSkill,
         recordSkillResult,
         shouldRunWeb: state.shouldRunWeb,

@@ -4363,12 +4363,12 @@ test("a follow-up answer that replaces the primary one keeps the user's rewrite"
 test("a clarification keeps no resolved question", async () => {
   await ingestRemoteApprovalPolicy();
 
-  // The evidence check refuses both answers; then a Web search ("currently")
-  // waits for approval after a supported document answer, whose response
+  // The evidence check refuses both answers; then the Web search the question
+  // names waits for approval after a supported document answer, whose response
   // still reports the rewrite.
   for (const [answer, question, reason] of [
     [HR_DIRECTOR_ANSWER, FOLLOW_UP_QUESTION, "document_evidence_unresolved_after_follow_up"],
-    [LINE_MANAGER_ANSWER, "And who currently approves those requests?", "capability_approval_required"],
+    [LINE_MANAGER_ANSWER, "And who approves those requests? Search the web too.", "capability_approval_required"],
   ]) {
     configureAnswers([answer], { rewrite: rewriteFollowUp });
 

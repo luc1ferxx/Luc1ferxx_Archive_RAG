@@ -153,7 +153,7 @@ for (const { docIds, label, question } of [
   // task's approval used to plan the run again, which tried to restart that
   // completed step (409 "Invalid agent run step status transition") and
   // failed the task.
-  { docIds: DOCS, label: "a document answer and then a Web gate", question: "What is the latest notice period for renewal?" },
+  { docIds: DOCS, label: "a document answer and then a Web gate", question: "What is the notice period for renewal? Search the web as well." },
 ]) {
   test(`a task's approval after ${label} runs the Capability once and completes the task and its run`, async () => {
     await withEnv(async () => {

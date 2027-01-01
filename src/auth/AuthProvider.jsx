@@ -9,6 +9,7 @@ import React, {
 } from "react";
 import axios from "axios";
 import { apiGet } from "../apiClient";
+import { clearStoredChats } from "../archiveSession";
 import { API_DOMAIN } from "../config";
 import { resolveOidcSettings } from "./authSettings";
 import {
@@ -221,6 +222,7 @@ export const AuthProvider = ({
 
     clearRefreshTimer();
     clearOidcTokens();
+    clearStoredChats();
     setState((current) => ({ ...current, error: "", me: null, status: "signed_out" }));
 
     const endSessionUrl = buildEndSessionUrl({

@@ -153,7 +153,7 @@ export const SHEETJS_IMPLICIT_NUMBER_FORMATS = Object.freeze({
 
 // A ZIP of `parts` ([name, bytes]), stored, written by SheetJS's own ZIP
 // writer.
-const buildWorkbookZip = (parts) => {
+export const buildWorkbookZip = (parts) => {
   const container = XLSX.CFB.utils.cfb_new();
 
   for (const [name, bytes] of parts) {
