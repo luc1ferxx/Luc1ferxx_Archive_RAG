@@ -1,398 +1,206 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { getDocumentFormats } from "./config.js";
-import {
-  DOCUMENT_EXTENSIONS,
-  DOCUMENT_MIME_TYPES,
-  detectDocumentFormat,
-} from "./document-formats.js";
+import { DOCUMENT_FORMATS, getDocumentFormats, getOfficeMaxXmlBytes } from "./config.js";
+import { DOCUMENT_EXTENSIONS, DOCUMENT_MIME_TYPES, detectDocumentFormat } from "./document-formats.js";
+import { buildDocx, readHtml, readText } from "./external-page.js";
 import { refreshDocumentsIngestedElsewhere } from "./ingest-worker.js";
-import {
-  DEFAULT_EXTERNAL_FETCH_MAX_BYTES,
-  DEFAULT_EXTERNAL_FETCH_TIMEOUT_MS,
-  fetchSafeExternalResource,
-  validateExternalUrl,
-} from "./safe-url-fetch.js";
+import { startsWithZipLocalHeader } from "./office/zip-guard.js";
+import { fetchSafeExternalResource, validateExternalUrl } from "./safe-url-fetch.js";
 import { writeWorkingFile } from "./working-files.js";
-import { normalizeTrimmedText as normalizeText } from "../lib/normalize-text.js";
 
-const DEFAULT_PAGE_CHARS = 4000;
-const BINARY_MIME_TYPES = new Set(Object.values(DOCUMENT_MIME_TYPES));
-const TEXT_MIME_TYPES = new Set([
-  "application/xhtml+xml",
-  "text/html",
-  "text/markdown",
-  "text/plain",
-  "text/x-markdown",
-]);
-const HTML_NAMED_ENTITIES = Object.freeze({
-  amp: "&",
-  apos: "'",
-  gt: ">",
-  lt: "<",
-  nbsp: " ",
-  quot: '"',
-});
+// A link the user approved, as a document of their workspace: a PDF or Office file as it is, a web page or a text file
+// as a Word document of its text (external-page.js).
 
-const createImportError = (message, status = 400, code = "EXTERNAL_IMPORT_ERROR") => {
-  const error = new Error(message);
-  error.status = status;
-  error.code = code;
-  error.expose = true;
-  return error;
-};
+const HTML_TYPES = new Set(["application/xhtml+xml", "text/html"]);
+const TEXT_TYPES = new Set(["text/markdown", "text/plain", "text/x-markdown"]);
+const DOCUMENT_TYPES = new Set(Object.values(DOCUMENT_MIME_TYPES));
+// Of a page or a text file: reading one takes some 40 times its size in memory.
+const MAX_PAGE_BYTES = 10 * 1024 * 1024;
+// Around the text of a paragraph in a Word file.
+const PARAGRAPH_BYTES = 100;
 
-const getBaseMimeType = (contentType) =>
-  normalizeText(contentType).split(";")[0].trim().toLowerCase();
-
-const decodeHtmlEntities = (text) =>
-  String(text ?? "").replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (match, entity) => {
-    const lower = entity.toLowerCase();
-
-    if (lower in HTML_NAMED_ENTITIES) {
-      return HTML_NAMED_ENTITIES[lower];
-    }
-
-    if (lower.startsWith("#x")) {
-      const codePoint = Number.parseInt(lower.slice(2), 16);
-      return Number.isFinite(codePoint) && codePoint > 0 && codePoint <= 0x10ffff
-        ? String.fromCodePoint(codePoint)
-        : match;
-    }
-
-    if (lower.startsWith("#")) {
-      const codePoint = Number.parseInt(lower.slice(1), 10);
-      return Number.isFinite(codePoint) && codePoint > 0 && codePoint <= 0x10ffff
-        ? String.fromCodePoint(codePoint)
-        : match;
-    }
-
-    return match;
-  });
-
-export const extractHtmlTitleAndText = (html) => {
-  const source = String(html ?? "");
-  const titleMatch = source.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
-  const title = titleMatch
-    ? decodeHtmlEntities(titleMatch[1]).replace(/\s+/g, " ").trim()
-    : "";
-  const cleaned = source
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<(script|style|noscript|svg|template)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
-    .replace(/<\/?(?:p|div|section|article|main|header|footer|aside|li|ul|ol|h[1-6]|tr|blockquote|pre|hr|br)\b[^>]*>/gi, "\n")
-    .replace(/<[^>]+>/g, " ");
-  const text = decodeHtmlEntities(cleaned)
-    .replace(/\r\n?/g, "\n")
-    .split("\n")
-    .map((line) => line.replace(/[ \t\f\v]+/g, " ").trim())
-    .filter(Boolean)
-    .join("\n\n");
-
-  return { text, title };
-};
-
-export const splitTextIntoPages = (text, maxChars = DEFAULT_PAGE_CHARS) => {
-  const normalized = String(text ?? "").replace(/\r\n?/g, "\n").trim();
-  if (!normalized) {
-    return [];
-  }
-
-  const paragraphs = normalized.split(/\n{2,}/).map((part) => part.trim()).filter(Boolean);
-  const pages = [];
-  let current = "";
-
-  for (const paragraph of paragraphs) {
-    if (paragraph.length > maxChars) {
-      if (current) {
-        pages.push(current);
-        current = "";
-      }
-
-      for (let offset = 0; offset < paragraph.length; offset += maxChars) {
-        pages.push(paragraph.slice(offset, offset + maxChars).trim());
-      }
-      continue;
-    }
-
-    const candidate = current ? `${current}\n\n${paragraph}` : paragraph;
-    if (candidate.length > maxChars) {
-      pages.push(current);
-      current = paragraph;
-    } else {
-      current = candidate;
-    }
-  }
-
-  if (current) {
-    pages.push(current);
-  }
-
-  return pages.map((pageContent, index) => ({
-    pageContent,
-    metadata: {
-      pageNumber: index + 1,
-    },
-  }));
-};
-
-const sanitizeFileNamePart = (value, fallback) =>
-  normalizeText(value)
-    .replace(/[\\/:*?"<>|\x00-\x1f]+/g, "-")
-    .replace(/\s+/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^[-.]+|[-.]+$/g, "")
-    .slice(0, 80) || fallback;
-
-const parseContentDispositionFileName = (header) => {
-  const starMatch = header.match(/filename\*\s*=\s*UTF-8''([^;]+)/i);
-  if (starMatch) {
-    try {
-      return decodeURIComponent(starMatch[1].trim().replace(/^"|"$/g, ""));
-    } catch {
-      return "";
-    }
-  }
-
-  const plainMatch = header.match(/filename\s*=\s*(?:"([^"]+)"|([^;]+))/i);
-  return normalizeText(plainMatch?.[1] ?? plainMatch?.[2] ?? "");
-};
-
-export const deriveExternalFileName = ({
-  contentDisposition = "",
-  extension = ".txt",
-  finalUrl = "",
-  title = "",
-} = {}) => {
-  const fromHeader = parseContentDispositionFileName(contentDisposition);
-  if (fromHeader) {
-    const parsed = path.posix.parse(fromHeader);
-    const stem = sanitizeFileNamePart(parsed.name, "external-document");
-    return `${stem}${parsed.ext || extension}`;
-  }
-
-  const fromTitle = sanitizeFileNamePart(title, "");
-  if (fromTitle && !/^https?-/i.test(fromTitle)) {
-    return fromTitle.toLowerCase().endsWith(extension) ? fromTitle : `${fromTitle}${extension}`;
-  }
-
+const attempt = (read) => {
   try {
-    const url = new URL(finalUrl);
-    const lastSegment = url.pathname.split("/").filter(Boolean).pop() ?? "";
-    const parsed = path.posix.parse(lastSegment);
-    const stem = sanitizeFileNamePart(parsed.name || url.hostname, "external-document");
-    return `${stem}${extension}`;
+    return read();
   } catch {
-    return `external-document${extension}`;
+    return undefined;
   }
 };
 
-const looksLikeBinaryDocument = (baseMimeType, buffer) =>
-  BINARY_MIME_TYPES.has(baseMimeType) ||
-  buffer.subarray(0, 1024).includes(Buffer.from("%PDF")) ||
-  (buffer.length >= 4 &&
-    buffer[0] === 0x50 &&
-    buffer[1] === 0x4b &&
-    buffer[2] === 0x03 &&
-    buffer[3] === 0x04);
+const createImportError = (message, status, code) => Object.assign(new Error(message), { code, expose: true, status });
 
-const normalizeIngestOutcome = ({
-  contentType,
-  fallbackFileName,
-  finalUrl,
-  ingestResult,
-  requestedUrl,
-  title = "",
-} = {}) => {
-  const queued = Boolean(
-    ingestResult?.queued === true ||
-      ingestResult?.status === "queued" ||
-      (ingestResult?.jobId && !ingestResult?.docId)
-  );
+// A PDF may have other bytes before its header, a page or a text may be about PDFs.
+const isDocumentFile = (mimeType, bytes) =>
+  DOCUMENT_TYPES.has(mimeType) ||
+  bytes.subarray(0, HTML_TYPES.has(mimeType) || TEXT_TYPES.has(mimeType) ? 5 : 1024).includes("%PDF-") ||
+  startsWithZipLocalHeader(bytes);
 
-  return {
-    contentType,
-    docId: ingestResult?.docId ?? null,
-    duplicate: Boolean(ingestResult?.duplicate),
-    fileName: ingestResult?.fileName ?? fallbackFileName,
-    finalUrl,
-    ingestJobId: ingestResult?.jobId ?? null,
-    queued,
-    requestedUrl,
-    status: queued ? "queued" : "imported",
-    title: title || ingestResult?.fileName || fallbackFileName,
-  };
+// The encoding of a text that names none, or UTF-8, which many servers say of every page: UTF-8, unless most of its
+// special characters are broken in it. Then it is the older Chinese one, whose characters take two bytes each, or the
+// Western one.
+// shortcut: Big5, Shift_JIS and EUC-KR without a name are read as the Chinese one, tell them apart when such files come.
+const guessEncoding = (bytes) => {
+  const sample = bytes.subarray(0, 100_000);
+  const special = new TextDecoder().decode(sample, { stream: true }).match(/[^\0-\x7f]/g) ?? [];
+
+  if (special.filter((character) => character === "\uFFFD").length * 2 <= special.length) {
+    return "utf-8";
+  }
+
+  const runs = sample.toString("latin1").match(/[\x80-\xff]+/g);
+
+  return runs.filter((run) => run.length > 1).length * 2 > runs.length ? "gb18030" : "windows-1252";
 };
 
-export const importExternalResource = async ({
-  accessScope = {},
-  fetchImpl = fetchSafeExternalResource,
-  idempotencyKey = "",
-  maxBytes = DEFAULT_EXTERNAL_FETCH_MAX_BYTES,
-  ragService,
-  request = {},
-  signal,
-  tempDirectory = path.join(os.tmpdir(), "luc1ferxx-external-imports"),
-  timeoutMs = DEFAULT_EXTERNAL_FETCH_TIMEOUT_MS,
-} = {}) => {
-  const requestedUrl = normalizeText(request.sourceUrl);
-  const validatedUrl = validateExternalUrl(requestedUrl);
+const decodeText = (bytes, contentType) => {
+  const named =
+    (bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : null) ??
+    contentType.match(/charset\s*=\s*["']?([\w:.-]+)/i)?.[1] ??
+    bytes.subarray(0, 2048).toString("latin1").match(/<meta\s[^>]*charset\s*=\s*["']?([\w:.-]+)/i)?.[1];
+  const label = named && !/^utf-?8$/i.test(named) ? named : guessEncoding(bytes);
 
-  if (!ragService?.ingestDocument) {
-    throw createImportError("Document ingestion service is not configured.", 503, "EXTERNAL_IMPORT_UNAVAILABLE");
+  return (attempt(() => new TextDecoder(label)) ?? new TextDecoder(guessEncoding(bytes))).decode(bytes);
+};
+
+const createTooLargeError = () =>
+  createImportError("The page has more text than one document may hold.", 413, "EXTERNAL_IMPORT_TOO_LARGE");
+
+const readPage = ({ bytes, contentType, finalUrl, mimeType }) => {
+  if (bytes.length > MAX_PAGE_BYTES) {
+    throw createTooLargeError();
   }
 
-  const fetched = await fetchImpl(validatedUrl.toString(), {
-    maxBytes,
-    signal,
-    timeoutMs,
-  });
-  const baseMimeType = getBaseMimeType(fetched.contentType);
-  const buffer = Buffer.isBuffer(fetched.buffer) ? fetched.buffer : Buffer.from(fetched.buffer ?? []);
+  const isText = !mimeType || HTML_TYPES.has(mimeType) || TEXT_TYPES.has(mimeType);
+  const text = isText ? decodeText(bytes, contentType) : "";
 
-  if (buffer.length === 0) {
-    throw createImportError("The external URL returned an empty response.", 422, "EXTERNAL_IMPORT_EMPTY");
-  }
-
-  await refreshDocumentsIngestedElsewhere(ragService, accessScope);
-  const contentSha256 = createHash("sha256").update(buffer).digest("hex");
-  const sourceBase = {
-    contentType: baseMimeType || fetched.contentType || "application/octet-stream",
-    importedByUserConfirmation: true,
-    requestedUrl: validatedUrl.toString(),
-    sourceType: "external_url",
-    sourceUrl: fetched.finalUrl,
-    ...(idempotencyKey ? { idempotencyKey } : {}),
-  };
-
-  if (looksLikeBinaryDocument(baseMimeType, buffer)) {
-    const formats = getDocumentFormats();
-    const detected = await detectDocumentFormat(buffer, { formats });
-    const extension = DOCUMENT_EXTENSIONS[detected.format] ?? ".pdf";
-    const fileName = deriveExternalFileName({
-      contentDisposition: fetched.contentDisposition,
-      extension,
-      finalUrl: fetched.finalUrl,
-      title: request.title,
-    });
-    await mkdir(tempDirectory, { recursive: true });
-    const tempPath = path.join(tempDirectory, `${randomUUID()}-${fileName}`);
-
-    try {
-      await writeWorkingFile(tempPath, buffer, signal ? { signal } : undefined);
-      const ingestResult = await ragService.ingestDocument({
-        contentSha256,
-        deduplicate: true,
-        docId: randomUUID(),
-        fileName,
-        filePath: tempPath,
-        formats,
-        ownerUserId: accessScope.userId,
-        source: sourceBase,
-        workspaceId: accessScope.workspaceId,
-      });
-
-      return normalizeIngestOutcome({
-        contentType: detected.mimeType,
-        fallbackFileName: fileName,
-        finalUrl: fetched.finalUrl,
-        ingestResult,
-        requestedUrl: validatedUrl.toString(),
-        title: request.title,
-      });
-    } finally {
-      await rm(tempPath, { force: true });
-    }
-  }
-
-  const isText =
-    TEXT_MIME_TYPES.has(baseMimeType) ||
-    (!baseMimeType && !buffer.includes(0));
-
-  if (!isText) {
+  // A picture sent as text has null characters, a text has none.
+  if (!isText || text.includes("\0")) {
     throw createImportError(
-      `Unsupported external content type "${baseMimeType || "unknown"}". Supported types: PDF, Office (.docx/.pptx/.xlsx), HTML, Markdown, and plain text.`,
+      `The address returned "${isText ? "an unknown type" : mimeType}". Supported are PDF, Office files (.docx, .pptx, .xlsx), web pages, Markdown and plain text.`,
       415,
       "EXTERNAL_IMPORT_UNSUPPORTED_TYPE"
     );
   }
 
-  if (typeof ragService.ingestDocumentPages !== "function") {
-    throw createImportError(
-      "Text and HTML external import is unavailable because page ingestion is not configured.",
-      503,
-      "EXTERNAL_IMPORT_UNAVAILABLE"
-    );
-  }
+  const maxBytes = getOfficeMaxXmlBytes();
+  const maxBlocks = maxBytes / PARAGRAPH_BYTES;
+  const isHtml = HTML_TYPES.has(mimeType) || (!mimeType && /^\s*(?:<!doctype\s+html|<html\b)/i.test(text));
+  const { blocks, title } = isHtml
+    ? readHtml(text, { maxBlocks })
+    : readText(text, { maxBlocks, markdown: /markdown/.test(mimeType) || /\.(?:md|markdown)$/i.test(new URL(finalUrl).pathname) });
 
-  const decoded = buffer.toString("utf8");
-  const isHtml =
-    baseMimeType === "text/html" ||
-    baseMimeType === "application/xhtml+xml" ||
-    (!baseMimeType && /^\s*(?:<!doctype\s+html|<html\b)/i.test(decoded));
-  const extracted = isHtml
-    ? extractHtmlTitleAndText(decoded)
-    : { text: decoded.trim(), title: "" };
-
-  if (!extracted.text) {
+  if (blocks.length === 0) {
     throw createImportError(
-      "The external page did not contain any extractable text.",
+      "The page holds no text to import. A page that builds its text in the browser cannot be read.",
       422,
       "EXTERNAL_IMPORT_EMPTY_TEXT"
     );
   }
 
-  const isMarkdown = baseMimeType === "text/markdown" || baseMimeType === "text/x-markdown";
-  const fileName = deriveExternalFileName({
-    contentDisposition: fetched.contentDisposition,
-    extension: isMarkdown ? ".md" : ".txt",
-    finalUrl: fetched.finalUrl,
-    title: extracted.title || request.title,
-  });
-  const pages = splitTextIntoPages(
-    `Source: ${fetched.finalUrl}\n${extracted.title ? `Title: ${extracted.title}\n` : ""}\n${extracted.text}`
-  );
-  const ingestResult = await ragService.ingestDocumentPages({
-    contentSha256,
-    deduplicate: true,
-    docId: randomUUID(),
-    fileBuffer: Buffer.from(extracted.text, "utf8"),
-    fileName,
-    ownerUserId: accessScope.userId,
-    pages,
-    source: {
-      ...sourceBase,
-      ...(extracted.title ? { pageTitle: extracted.title } : {}),
-    },
-    workspaceId: accessScope.workspaceId,
-  });
+  // The Word reader refuses more than this, so it is not built first.
+  if (blocks.reduce((size, block) => size + PARAGRAPH_BYTES + block.text.length, 0) > maxBytes) {
+    throw createTooLargeError();
+  }
 
-  return normalizeIngestOutcome({
-    contentType: baseMimeType || (isHtml ? "text/html" : "text/plain"),
-    fallbackFileName: fileName,
-    finalUrl: fetched.finalUrl,
-    ingestResult,
-    requestedUrl: validatedUrl.toString(),
-    title: extracted.title || request.title,
-  });
+  return { blocks: [{ level: 0, text: [title, finalUrl].filter(Boolean).join(" – ") }, ...blocks], title };
+};
+
+const readHeaderFileName = (header) => {
+  const encoded = header.match(/filename\*\s*=\s*UTF-8'[^']*'([^;]+)/i)?.[1];
+  const plain = header.match(/filename\s*=\s*"?([^";]+)/i)?.[1] ?? "";
+
+  return (encoded && attempt(() => decodeURIComponent(encoded.trim()))) || (attempt(() => decodeURIComponent(plain)) ?? plain);
+};
+
+// Whole characters only: the header of a download cannot carry half an emoji.
+const toFileStem = (value) =>
+  [
+    ...String(value ?? "")
+      .toWellFormed()
+      .replace(/[\\/:*?"<>|\uFFFD\p{Cc}\p{Cf}]+/gu, " ")
+      .replace(/\s+/g, " ")
+      .replace(/^[ .-]+/, ""),
+  ]
+    .slice(0, 80)
+    .join("")
+    .trim();
+
+/** The name a link's file is stored under; its extension is the one of the format its bytes have. */
+export const nameExternalFile = ({ contentDisposition = "", extension, finalUrl, title = "" }) => {
+  const url = new URL(finalUrl);
+  // Known endings only: "2005.11401" is a whole name.
+  const stripExtension = (name) => name.replace(/\.(?:aspx?|docx?|html?|jsp|markdown|md|pdf|php|pptx?|txt|xhtml|xlsx?)$/i, "");
+  const candidates = [
+    stripExtension(path.posix.basename(readHeaderFileName(contentDisposition))),
+    title,
+    // A path that is not valid UTF-8 names nothing.
+    attempt(() => stripExtension(decodeURIComponent(path.posix.basename(url.pathname)))),
+    url.hostname,
+    "document",
+  ];
+
+  return `${candidates.map(toFileStem).find(Boolean)}${extension}`;
 };
 
 export const createExternalImportService = ({
-  fetchImpl,
-  maxBytes,
+  fetchResource = fetchSafeExternalResource,
   ragService,
-  tempDirectory,
-  timeoutMs,
+  tempDirectory = path.join(os.tmpdir(), "external-imports"),
 } = {}) => ({
-  importExternal: (options = {}) =>
-    importExternalResource({
-      fetchImpl,
-      maxBytes,
-      ragService,
-      tempDirectory,
-      timeoutMs,
-      ...options,
-    }),
+  importExternal: async ({ accessScope = {}, idempotencyKey = "", request = {} } = {}) => {
+    const requestedUrl = validateExternalUrl(request.sourceUrl).toString();
+    const { buffer, contentDisposition, contentType, finalUrl } = await fetchResource(requestedUrl);
+
+    if (buffer.length === 0) {
+      throw createImportError("The address returned an empty file.", 422, "EXTERNAL_IMPORT_EMPTY");
+    }
+
+    const mimeType = contentType.split(";")[0].trim().toLowerCase();
+    const page = isDocumentFile(mimeType, buffer) ? null : readPage({ bytes: buffer, contentType, finalUrl, mimeType });
+    const formats = page ? DOCUMENT_FORMATS : getDocumentFormats();
+    const format = page ? "docx" : (await detectDocumentFormat(buffer, { formats })).format;
+    const fileName = nameExternalFile({
+      contentDisposition,
+      extension: DOCUMENT_EXTENSIONS[format],
+      finalUrl,
+      title: page?.title,
+    });
+    const filePath = path.join(tempDirectory, `${randomUUID()}${DOCUMENT_EXTENSIONS[format]}`);
+
+    await refreshDocumentsIngestedElsewhere(ragService, accessScope);
+    await mkdir(tempDirectory, { recursive: true });
+
+    try {
+      await writeWorkingFile(filePath, page ? await buildDocx(page.blocks) : buffer);
+      const document = await ragService.ingestDocument({
+        deduplicate: true,
+        docId: randomUUID(),
+        fileName,
+        filePath,
+        formats,
+        ownerUserId: accessScope.userId,
+        source: {
+          contentType: mimeType,
+          importedByUserConfirmation: true,
+          requestedUrl,
+          sourceType: "external_url",
+          sourceUrl: finalUrl,
+          ...(idempotencyKey ? { idempotencyKey } : {}),
+        },
+        workspaceId: accessScope.workspaceId,
+      });
+
+      return {
+        docId: document.docId,
+        duplicate: Boolean(document.duplicate),
+        fileName: document.fileName ?? fileName,
+        finalUrl,
+      };
+    } finally {
+      await rm(filePath, { force: true });
+    }
+  },
 });

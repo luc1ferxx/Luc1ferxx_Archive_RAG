@@ -1,504 +1,259 @@
+import { isUtf8 } from "node:buffer";
 import dns from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
-import { isIP } from "node:net";
+import { BlockList, isIP } from "node:net";
+import { pipeline } from "node:stream";
+import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 
 import { normalizeTrimmedText as normalizeText } from "../lib/normalize-text.js";
 
-export const DEFAULT_EXTERNAL_FETCH_MAX_BYTES = 25 * 1024 * 1024;
-export const DEFAULT_EXTERNAL_FETCH_MAX_REDIRECTS = 5;
-export const DEFAULT_EXTERNAL_FETCH_TIMEOUT_MS = 30_000;
+// Downloads an address a user gave, from the public internet only: never from this machine, its network or a cloud's
+// metadata service, whatever the address, its DNS records or its redirects say.
 
-const BLOCKED_HOSTNAMES = new Set(["localhost", "localhost.localdomain"]);
-const BLOCKED_HOSTNAME_SUFFIXES = [".localhost", ".local", ".internal"];
+const MAX_BYTES = 25 * 1024 * 1024;
+const MAX_REDIRECTS = 5;
+// One limit for the whole download, redirects and body included.
+const TIMEOUT_MS = 60_000;
+
+const BLOCKED_HOSTNAMES = /^(?:localhost|localhost\.localdomain|.*\.(?:localhost|local|internal))$/;
 const REDIRECT_STATUS_CODES = new Set([301, 302, 303, 307, 308]);
 
-const createUrlError = (message, status = 400, code = "EXTERNAL_URL_INVALID") => {
-  const error = new Error(message);
-  error.status = status;
-  error.code = code;
-  error.expose = true;
-  return error;
-};
+const createUrlError = (message, status, code) => Object.assign(new Error(message), { code, expose: true, status });
 
-const parseIpv4Octets = (ip) => {
-  const parts = ip.split(".");
-  if (parts.length !== 4) {
-    return null;
-  }
+const blockedAddresses = new BlockList();
 
-  const octets = parts.map((part) => Number.parseInt(part, 10));
-  return octets.every((octet) => Number.isInteger(octet) && octet >= 0 && octet <= 255)
-    ? octets
-    : null;
-};
+for (const [network, prefix] of [
+  ["0.0.0.0", 8],
+  ["10.0.0.0", 8],
+  ["100.64.0.0", 10], // carrier-grade NAT
+  ["127.0.0.0", 8],
+  ["168.63.129.16", 32], // Azure's platform services
+  ["169.254.0.0", 16], // link-local, the clouds' metadata services
+  ["172.16.0.0", 12],
+  ["192.0.0.0", 24],
+  ["192.0.2.0", 24], // documentation, as 198.51.100.0 and 203.0.113.0
+  ["192.88.99.0", 24], // 6to4 relays
+  ["192.168.0.0", 16],
+  ["198.18.0.0", 15], // benchmarks
+  ["198.51.100.0", 24],
+  ["203.0.113.0", 24],
+  ["224.0.0.0", 3], // multicast, reserved, broadcast
+]) {
+  // BlockList reads "::ffff:10.0.0.1" with the IPv4 rules; the same host through NAT64 needs its own.
+  blockedAddresses.addSubnet(network, prefix, "ipv4");
+  blockedAddresses.addSubnet(`64:ff9b::${network}`, 96 + prefix, "ipv6");
+}
 
-const isDisallowedIpv4 = (ip) => {
-  const octets = parseIpv4Octets(ip);
-  if (!octets) {
-    return true;
-  }
-
-  const [a, b, c] = octets;
-
-  if (a === 0 || a === 10 || a === 127) {
-    return true;
-  }
-
-  if (a === 100 && b >= 64 && b <= 127) {
-    return true;
-  }
-
-  if (a === 169 && b === 254) {
-    return true;
-  }
-
-  if (a === 172 && b >= 16 && b <= 31) {
-    return true;
-  }
-
-  if (a === 192 && b === 0 && (c === 0 || c === 2)) {
-    return true;
-  }
-
-  if (a === 192 && b === 168) {
-    return true;
-  }
-
-  if (a === 198 && (b === 18 || b === 19)) {
-    return true;
-  }
-
-  if (a === 198 && b === 51 && c === 100) {
-    return true;
-  }
-
-  if (a === 203 && b === 0 && c === 113) {
-    return true;
-  }
-
-  return a >= 224;
-};
-
-const expandIpv6Groups = (ip) => {
-  const cleaned = ip.toLowerCase().split("%")[0];
-  const mappedDottedMatch = cleaned.match(/^(.*:)(\d+\.\d+\.\d+\.\d+)$/);
-  let normalized = cleaned;
-
-  if (mappedDottedMatch) {
-    const octets = parseIpv4Octets(mappedDottedMatch[2]);
-    if (!octets) {
-      return null;
-    }
-
-    const high = ((octets[0] << 8) | octets[1]).toString(16);
-    const low = ((octets[2] << 8) | octets[3]).toString(16);
-    normalized = `${mappedDottedMatch[1]}${high}:${low}`;
-  }
-
-  const halves = normalized.split("::");
-  if (halves.length > 2) {
-    return null;
-  }
-
-  const left = halves[0] ? halves[0].split(":").filter(Boolean) : [];
-  const right = halves.length === 2 && halves[1] ? halves[1].split(":").filter(Boolean) : [];
-  const missing = halves.length === 2 ? 8 - (left.length + right.length) : 0;
-
-  if (missing < 0 || (halves.length === 1 && left.length !== 8)) {
-    return null;
-  }
-
-  const groups = [...left, ...Array(missing).fill("0"), ...right].map((group) =>
-    Number.parseInt(group, 16)
-  );
-
-  return groups.length === 8 && groups.every((group) => Number.isInteger(group) && group >= 0 && group <= 0xffff)
-    ? groups
-    : null;
-};
-
-const groupsToIpv4 = (high, low) =>
-  `${(high >> 8) & 0xff}.${high & 0xff}.${(low >> 8) & 0xff}.${low & 0xff}`;
+for (const [network, prefix] of [
+  ["::", 96], // unspecified, loopback, IPv4-compatible
+  ["::ffff:0:0:0", 96], // IPv4-translated
+  ["64:ff9b:1::", 48], // NAT64 for local use
+  ["100::", 64], // discard
+  ["2001::", 23], // protocol assignments, Teredo among them
+  ["2001:db8::", 32], // documentation, as 3fff::
+  ["2002::", 16], // 6to4
+  ["3fff::", 20],
+  ["5f00::", 16], // segment routing
+  ["fc00::", 7], // unique local
+  ["fe80::", 10], // link-local
+  ["fec0::", 10], // site-local
+  ["ff00::", 8], // multicast
+]) {
+  blockedAddresses.addSubnet(network, prefix, "ipv6");
+}
 
 export const isDisallowedIpAddress = (rawIp) => {
-  const ip = normalizeText(rawIp).replace(/^\[|\]$/g, "");
+  const ip = normalizeText(rawIp).replace(/^\[|\]$/g, "").split("%")[0];
   const family = isIP(ip);
 
-  if (family === 4) {
-    return isDisallowedIpv4(ip);
-  }
-
-  if (family !== 6) {
-    return true;
-  }
-
-  const groups = expandIpv6Groups(ip);
-  if (!groups) {
-    return true;
-  }
-
-  const [g0, g1, g2, g3, g4, g5, g6, g7] = groups;
-  const allZeroPrefix = g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0;
-
-  // Unspecified (::), loopback (::1), IPv4-compatible (::a.b.c.d)
-  if (allZeroPrefix && g5 === 0) {
-    return true;
-  }
-
-  // IPv4-mapped IPv6 (::ffff:a.b.c.d)
-  if (allZeroPrefix && g5 === 0xffff) {
-    return isDisallowedIpv4(groupsToIpv4(g6, g7));
-  }
-
-  // NAT64 well-known prefix (64:ff9b::/96)
-  if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
-    return isDisallowedIpv4(groupsToIpv4(g6, g7));
-  }
-
-  // Unique local (fc00::/7), link-local (fe80::/10), multicast (ff00::/8)
-  if ((g0 & 0xfe00) === 0xfc00 || (g0 & 0xffc0) === 0xfe80 || (g0 & 0xff00) === 0xff00) {
-    return true;
-  }
-
-  // Documentation (2001:db8::/32)
-  if (g0 === 0x2001 && g1 === 0x0db8) {
-    return true;
-  }
-
-  return false;
+  return family === 0 || blockedAddresses.check(ip, family === 6 ? "ipv6" : "ipv4");
 };
 
+const createBlockedAddressError = (message) => createUrlError(message, 400, "EXTERNAL_URL_IP_BLOCKED");
+
+/** The URL of an address a user gave, refused (400) unless it is a public http(s) one. */
 export const validateExternalUrl = (rawUrl) => {
   const value = normalizeText(rawUrl);
-
-  if (!value) {
-    throw createUrlError("A valid http or https URL is required.", 400, "EXTERNAL_URL_REQUIRED");
-  }
-
-  let parsed;
+  let url;
 
   try {
-    parsed = new URL(value);
+    url = new URL(value);
   } catch {
-    throw createUrlError("The provided URL is invalid.", 400, "EXTERNAL_URL_INVALID");
-  }
-
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw createUrlError(
-      "Only http and https URLs are allowed for external import.",
+      value ? "The provided URL is invalid." : "A valid http or https URL is required.",
       400,
-      "EXTERNAL_URL_PROTOCOL_BLOCKED"
+      "EXTERNAL_URL_INVALID"
     );
   }
 
-  if (parsed.username || parsed.password) {
-    throw createUrlError(
-      "URLs with embedded credentials are not allowed.",
-      400,
-      "EXTERNAL_URL_CREDENTIALS_BLOCKED"
-    );
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw createUrlError("Only http and https URLs can be imported.", 400, "EXTERNAL_URL_PROTOCOL_BLOCKED");
   }
 
-  const hostname = parsed.hostname.toLowerCase().replace(/\.$/, "");
-  const unbracketedHost = hostname.replace(/^\[|\]$/g, "");
-
-  if (!unbracketedHost) {
-    throw createUrlError("The provided URL is missing a hostname.", 400, "EXTERNAL_URL_INVALID");
+  if (url.username || url.password) {
+    throw createUrlError("URLs with embedded credentials are not allowed.", 400, "EXTERNAL_URL_CREDENTIALS_BLOCKED");
   }
 
-  if (
-    BLOCKED_HOSTNAMES.has(unbracketedHost) ||
-    BLOCKED_HOSTNAME_SUFFIXES.some((suffix) => unbracketedHost.endsWith(suffix))
-  ) {
-    throw createUrlError(
-      "Local or private network hosts are not allowed for external import.",
-      400,
-      "EXTERNAL_URL_HOST_BLOCKED"
-    );
+  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$|\.$/g, "");
+
+  if (BLOCKED_HOSTNAMES.test(hostname)) {
+    throw createUrlError("Local and private network hosts cannot be imported from.", 400, "EXTERNAL_URL_HOST_BLOCKED");
   }
 
-  if (isIP(unbracketedHost) !== 0 && isDisallowedIpAddress(unbracketedHost)) {
-    throw createUrlError(
-      "Private, loopback, or reserved IP addresses are not allowed for external import.",
-      400,
-      "EXTERNAL_URL_IP_BLOCKED"
-    );
+  if (isIP(hostname) !== 0 && isDisallowedIpAddress(hostname)) {
+    throw createBlockedAddressError("Private, loopback, and reserved IP addresses cannot be imported from.");
   }
 
-  return parsed;
+  return url;
 };
 
+/** Where to connect for `rawUrl`: { address, family, url }, refused when any of the host's addresses is not public. */
 export const resolveSafeTarget = async (rawUrl, { lookup = dns.lookup } = {}) => {
   const url = validateExternalUrl(rawUrl);
   const hostname = url.hostname.replace(/^\[|\]$/g, "");
-  const literalFamily = isIP(hostname);
 
-  if (literalFamily !== 0) {
-    if (isDisallowedIpAddress(hostname)) {
+  if (isIP(hostname) !== 0) {
+    return { address: hostname, family: isIP(hostname), url };
+  }
+
+  const addresses = await lookup(hostname, { all: true, verbatim: true }).catch(() => []);
+
+  if (addresses.length === 0) {
+    throw createUrlError(`The host "${hostname}" was not found.`, 502, "EXTERNAL_URL_DNS_FAILED");
+  }
+
+  if (addresses.some(({ address }) => isDisallowedIpAddress(address))) {
+    throw createBlockedAddressError("The URL leads to a private, loopback, or reserved IP address.");
+  }
+
+  return { ...addresses[0], url };
+};
+
+// Connects to the address that was checked: a second DNS answer could be another one, and a proxy named in the
+// environment (NODE_USE_ENV_PROXY) would ask for its own, hence an agent of its own.
+const requestTarget = ({ address, family, headers, signal, url }) =>
+  new Promise((resolve, reject) => {
+    (url.protocol === "https:" ? https : http)
+      .get(
+        url,
+        {
+          agent: false,
+          headers,
+          lookup: (_hostname, options, callback) =>
+            options.all ? callback(null, [{ address, family }]) : callback(null, address, family),
+          signal,
+        },
+        resolve
+      )
+      .on("error", reject)
+      // An answer that is none ("101 Switching Protocols") only closes the request.
+      .on("close", () => reject(Object.assign(new Error("The connection was closed."), { code: "ECONNRESET" })));
+  });
+
+// Node reads header bytes as Latin-1; servers write UTF-8 there ("Location: /合同.html").
+const readHeader = (value = "") => {
+  const bytes = Buffer.from(value, "latin1");
+
+  return normalizeText(isUtf8(bytes) ? bytes.toString() : value);
+};
+
+// Some servers compress although the request asks them not to.
+const DECOMPRESSORS = { br: createBrotliDecompress, deflate: createInflate, gzip: createGunzip, "x-gzip": createGunzip };
+
+const openBody = (response) => {
+  const encoding = normalizeText(response.headers["content-encoding"]).toLowerCase();
+
+  if (!encoding || encoding === "identity") {
+    return response;
+  }
+
+  if (!Object.hasOwn(DECOMPRESSORS, encoding)) {
+    throw createUrlError(`The address sends the file compressed in a way that cannot be read ("${encoding}").`, 502, "EXTERNAL_URL_ENCODING_UNSUPPORTED");
+  }
+
+  // The reader of the body sees its errors.
+  return pipeline(response, DECOMPRESSORS[encoding](), () => {});
+};
+
+const readBody = async (response, { maxBytes, signal }) => {
+  const chunks = [];
+  let size = Number(response.headers["content-length"]) || 0;
+  const assertSize = () => {
+    if (size > maxBytes) {
       throw createUrlError(
-        "Private, loopback, or reserved IP addresses are not allowed for external import.",
-        400,
-        "EXTERNAL_URL_IP_BLOCKED"
+        `The file is larger than the ${Math.floor(maxBytes / 1024 / 1024)} MB an import may have.`,
+        413,
+        "EXTERNAL_URL_TOO_LARGE"
       );
     }
-
-    return {
-      address: hostname,
-      family: literalFamily,
-      url,
-    };
-  }
-
-  let addresses;
-
-  try {
-    addresses = await lookup(hostname, { all: true, verbatim: true });
-  } catch (error) {
-    throw createUrlError(
-      `Could not resolve host "${hostname}".`,
-      502,
-      error?.code || "EXTERNAL_URL_DNS_FAILED"
-    );
-  }
-
-  if (!Array.isArray(addresses) || addresses.length === 0) {
-    throw createUrlError(`Host "${hostname}" did not resolve to any address.`, 502, "EXTERNAL_URL_DNS_EMPTY");
-  }
-
-  for (const entry of addresses) {
-    if (isDisallowedIpAddress(entry?.address)) {
-      throw createUrlError(
-        "The target URL resolves to a private, loopback, or reserved IP address.",
-        400,
-        "EXTERNAL_URL_IP_BLOCKED"
-      );
-    }
-  }
-
-  return {
-    address: addresses[0].address,
-    family: addresses[0].family === 6 ? 6 : 4,
-    url,
   };
-};
 
-const createPinnedLookup = ({ address, family }) => (_hostname, options, callback) => {
-  if (typeof options === "function") {
-    options(null, address, family);
-    return;
+  assertSize();
+  size = 0;
+
+  for await (const chunk of openBody(response)) {
+    chunks.push(chunk);
+    size += chunk.length;
+    assertSize();
   }
 
-  if (options?.all) {
-    callback(null, [{ address, family }]);
-    return;
-  }
-
-  callback(null, address, family);
+  // The time limit ends a body without a length like its last byte does: half a page is not the page.
+  signal.throwIfAborted();
+  return Buffer.concat(chunks);
 };
 
-const defaultRequestImpl = ({ address, family, headers, signal, timeoutMs, url }) =>
-  new Promise((resolve, reject) => {
-    const transport = url.protocol === "https:" ? https : http;
-    const hostname = url.hostname.replace(/^\[|\]$/g, "");
-    const request = transport.request(
-      {
-        headers,
-        hostname,
-        lookup: createPinnedLookup({ address, family }),
-        method: "GET",
-        path: `${url.pathname}${url.search}`,
-        port: url.port || (url.protocol === "https:" ? 443 : 80),
-        servername: url.protocol === "https:" && isIP(hostname) === 0 ? hostname : undefined,
-        signal,
-        timeout: timeoutMs,
-      },
-      resolve
-    );
-
-    request.on("timeout", () => {
-      request.destroy(
-        createUrlError(
-          `External request timed out after ${timeoutMs}ms.`,
-          504,
-          "EXTERNAL_URL_TIMEOUT"
-        )
-      );
-    });
-    request.on("error", reject);
-    request.end();
-  });
-
-const readResponseBuffer = (response, { maxBytes, signal }) =>
-  new Promise((resolve, reject) => {
-    const chunks = [];
-    let totalBytes = 0;
-    let settled = false;
-
-    const fail = (error) => {
-      if (settled) {
-        return;
-      }
-
-      settled = true;
-      response.destroy();
-      reject(error);
-    };
-
-    const contentLengthHeader = response.headers?.["content-length"];
-    const declaredLength = contentLengthHeader ? Number.parseInt(String(contentLengthHeader), 10) : Number.NaN;
-
-    if (Number.isInteger(declaredLength) && declaredLength > maxBytes) {
-      fail(
-        createUrlError(
-          `External document exceeds the maximum allowed size (${maxBytes} bytes).`,
-          413,
-          "EXTERNAL_URL_TOO_LARGE"
-        )
-      );
-      return;
-    }
-
-    const onAbort = () => {
-      fail(
-        signal?.reason instanceof Error
-          ? signal.reason
-          : createUrlError("External import request was canceled.", 499, "EXTERNAL_URL_ABORTED")
-      );
-    };
-
-    if (signal) {
-      if (signal.aborted) {
-        onAbort();
-        return;
-      }
-
-      signal.addEventListener("abort", onAbort, { once: true });
-    }
-
-    response.on("data", (chunk) => {
-      if (settled) {
-        return;
-      }
-
-      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      totalBytes += buffer.length;
-
-      if (totalBytes > maxBytes) {
-        fail(
-          createUrlError(
-            `External document exceeds the maximum allowed size (${maxBytes} bytes).`,
-            413,
-            "EXTERNAL_URL_TOO_LARGE"
-          )
-        );
-        return;
-      }
-
-      chunks.push(buffer);
-    });
-
-    response.on("end", () => {
-      if (settled) {
-        return;
-      }
-
-      settled = true;
-      signal?.removeEventListener("abort", onAbort);
-      resolve(Buffer.concat(chunks));
-    });
-
-    response.on("error", (error) => {
-      signal?.removeEventListener("abort", onAbort);
-      fail(error);
-    });
-  });
-
+/** The file at `rawUrl`: { buffer, contentDisposition, contentType, finalUrl }. */
 export const fetchSafeExternalResource = async (
   rawUrl,
-  {
-    lookup = dns.lookup,
-    maxBytes = DEFAULT_EXTERNAL_FETCH_MAX_BYTES,
-    maxRedirects = DEFAULT_EXTERNAL_FETCH_MAX_REDIRECTS,
-    requestImpl = defaultRequestImpl,
-    signal,
-    timeoutMs = DEFAULT_EXTERNAL_FETCH_TIMEOUT_MS,
-    userAgent = "Luc1ferxx-Archive-RAG external importer",
-  } = {}
+  { lookup, maxBytes = MAX_BYTES, request = requestTarget, timeoutMs = TIMEOUT_MS } = {}
 ) => {
-  let currentUrl = rawUrl;
-  const deadlineAt = Date.now() + timeoutMs;
+  const signal = AbortSignal.timeout(timeoutMs);
+  let response = null;
+  let url = rawUrl;
 
-  for (let hop = 0; hop <= maxRedirects; hop += 1) {
-    if (signal?.aborted) {
-      throw signal.reason instanceof Error
-        ? signal.reason
-        : createUrlError("External import request was canceled.", 499, "EXTERNAL_URL_ABORTED");
-    }
+  try {
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+      const target = await resolveSafeTarget(url, { lookup });
 
-    const remainingMs = Math.max(1, deadlineAt - Date.now());
-    const target = await resolveSafeTarget(currentUrl, { lookup });
-    const response = await requestImpl({
-      address: target.address,
-      family: target.family,
-      headers: {
-        accept:
-          "application/pdf,application/vnd.openxmlformats-officedocument.*,text/html,text/plain,text/markdown,*/*;q=0.5",
-        "user-agent": userAgent,
-      },
-      signal,
-      timeoutMs: remainingMs,
-      url: target.url,
-    });
-    const status = Number(response.statusCode ?? 0);
+      signal.throwIfAborted();
+      response = await request({
+        ...target,
+        headers: { accept: "*/*", "accept-encoding": "identity", "user-agent": "document-importer/1.0" },
+        signal,
+      });
 
-    if (REDIRECT_STATUS_CODES.has(status)) {
-      const location = normalizeText(response.headers?.location);
-      response.resume?.();
+      const { headers, statusCode } = response;
 
-      if (!location) {
-        throw createUrlError(
-          `External server responded with redirect HTTP ${status} without a Location header.`,
-          502,
-          "EXTERNAL_URL_REDIRECT_INVALID"
-        );
+      if (REDIRECT_STATUS_CODES.has(statusCode) && headers.location) {
+        response.destroy();
+        url = URL.parse(readHeader(headers.location), target.url)?.toString();
+        continue;
       }
 
-      if (hop >= maxRedirects) {
-        throw createUrlError(
-          `External URL exceeded the maximum redirect limit (${maxRedirects}).`,
-          502,
-          "EXTERNAL_URL_TOO_MANY_REDIRECTS"
-        );
+      if (statusCode < 200 || statusCode >= 300) {
+        throw createUrlError(`The address answered with HTTP ${statusCode}.`, 502, "EXTERNAL_URL_HTTP_ERROR");
       }
 
-      currentUrl = new URL(location, target.url).toString();
-      continue;
+      return {
+        buffer: await readBody(response, { maxBytes, signal }),
+        contentDisposition: readHeader(headers["content-disposition"]),
+        contentType: normalizeText(headers["content-type"]),
+        finalUrl: target.url.toString(),
+      };
     }
 
-    if (status < 200 || status >= 300) {
-      response.resume?.();
-      throw createUrlError(
-        `Failed to fetch external URL: HTTP ${status}.`,
-        502,
-        "EXTERNAL_URL_HTTP_ERROR"
-      );
+    throw createUrlError(`The address redirects more than ${MAX_REDIRECTS} times.`, 502, "EXTERNAL_URL_TOO_MANY_REDIRECTS");
+  } catch (error) {
+    if (signal.aborted) {
+      throw createUrlError(`The download took longer than ${timeoutMs / 1000} seconds.`, 504, "EXTERNAL_URL_TIMEOUT");
     }
 
-    const buffer = await readResponseBuffer(response, { maxBytes, signal });
-
-    return {
-      buffer,
-      contentDisposition: normalizeText(response.headers?.["content-disposition"]),
-      contentType: normalizeText(response.headers?.["content-type"]).toLowerCase(),
-      finalUrl: target.url.toString(),
-      status,
-    };
+    // A refusal above names its reason; anything else is the connection's own error ("ECONNREFUSED").
+    throw error.expose
+      ? error
+      : createUrlError(`The address could not be reached (${error.code ?? "connection failed"}).`, 502, "EXTERNAL_URL_UNREACHABLE");
+  } finally {
+    response?.destroy();
   }
-
-  throw createUrlError(
-    `External URL exceeded the maximum redirect limit (${maxRedirects}).`,
-    502,
-    "EXTERNAL_URL_TOO_MANY_REDIRECTS"
-  );
 };
