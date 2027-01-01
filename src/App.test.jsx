@@ -899,6 +899,35 @@ describe("App", () => {
     expect(cardStatus(runCenter, todo.label)).toBe("Pending");
   });
 
+  test("after an approved import the new document can be selected", async () => {
+    const defaultGet = axios.get.getMockImplementation();
+    const documents = [{ docId: "doc-1", fileName: "benefits-2025.pdf", pageCount: 3 }];
+
+    axios.get.mockImplementation((url) =>
+      url.endsWith("/documents") ? Promise.resolve({ data: [...documents] }) : defaultGet(url)
+    );
+    axios.post.mockImplementation((url) => {
+      if (!url.endsWith("/agent-runs/run-1/actions/approve")) {
+        return Promise.resolve({ data: {} });
+      }
+
+      documents.push({ docId: "doc-2", fileName: "Leave policy.docx", pageCount: 1 });
+
+      return Promise.resolve({
+        data: {
+          response: { ...DOCUMENT_ANSWER, agentAnswer: "Imported Leave policy.docx.", agentRunId: "run-1" },
+          run: { approvalGates: [], runId: "run-1", status: "completed", steps: [] },
+        },
+      });
+    });
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Submit approval chat" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Mock approve" }));
+
+    expect(await screen.findByText("Leave policy.docx")).toBeInTheDocument();
+  });
+
   test("the Run Center shows a finished answer whose run matches its trace as the trace has it", async () => {
     render(<App />);
 

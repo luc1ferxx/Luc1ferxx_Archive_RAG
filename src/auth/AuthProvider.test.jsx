@@ -10,6 +10,7 @@ import { canUseCapability, decideCapability, hasPermission } from "./permissions
 import { getAccessToken, getStoredRefreshToken, resetTokenStoreForTests } from "./tokenStore";
 import WorkspaceSidebar from "../components/WorkspaceSidebar";
 import { createTranslator } from "../archiveI18n";
+import { readStoredChat, writeStoredChat } from "../archiveSession";
 
 vi.mock("../components/PdfUploader", () => ({
   default: () => <div>Uploader</div>,
@@ -366,10 +367,13 @@ describe("AuthProvider", () => {
       location,
     });
 
-    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    const signOut = await screen.findByRole("button", { name: "Sign out" });
+    writeStoredChat("w1:alice", { conversation: [{ answer: {} }], sessionId: "session-1" });
+    fireEvent.click(signOut);
 
     expect(getAccessToken()).toBe("");
     expect(getStoredRefreshToken()).toBe("");
+    expect(readStoredChat("w1:alice")).toBeNull();
     expect(location.assign.mock.calls[0][0]).toMatch(/^https:\/\/idp\.example\.test\/logout\?/);
     expect(await screen.findByRole("button", { name: "Sign in" })).toBeInTheDocument();
   });

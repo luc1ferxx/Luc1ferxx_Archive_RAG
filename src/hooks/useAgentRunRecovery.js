@@ -1,6 +1,7 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { message } from "antd";
 import { fetchAgentRunRecoveryRuns } from "../archiveApi";
+import { createTranslator } from "../archiveI18n";
 
 const getBackendMessage = (error, fallbackMessage) =>
   error.response?.data?.error ?? fallbackMessage;
@@ -22,7 +23,9 @@ const deepEqual = (a, b) => {
   return false;
 };
 
-export const useAgentRunRecovery = () => {
+export const useAgentRunRecovery = (t = createTranslator("en")) => {
+  const tRef = useRef(t);
+  tRef.current = t;
   const [isRecoveryLoading, setIsRecoveryLoading] = useState(false);
   const [runs, setRuns] = useState([]);
 
@@ -44,7 +47,7 @@ export const useAgentRunRecovery = () => {
     } catch (error) {
       if (!silent) {
         message.warning(
-          getBackendMessage(error, "Unable to load agent run recovery queue.")
+          getBackendMessage(error, tRef.current("app.recoveryQueueFailed"))
         );
       }
 

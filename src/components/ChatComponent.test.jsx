@@ -526,45 +526,95 @@ describe("ChatComponent", () => {
     expect(screen.getByTitle("全部：3 个文档")).toBeInTheDocument();
   });
 
-  test("renders a Stop button while loading and aborts the active request", async () => {
-    let seenSignal = null;
-    mockStreamChatAnswer.mockImplementation(({ signal }) => {
-      seenSignal = signal;
-      return new Promise(() => {});
+  test("Stop ends the running question, whose turn says so even when another box pressed it", async () => {
+    let signal;
+    mockStreamChatAnswer.mockImplementation((request) => {
+      signal = request.signal;
+      return new Promise((_, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason))
+      );
     });
     const chatRequestRef = { current: null };
-    const { rerender } = render(
+    const box = (isLoading) => (
       <ChatComponent
         chatRequestRef={chatRequestRef}
         docIds={["doc-1"]}
         handleResp={handleResp}
-        isLoading={false}
+        isLoading={isLoading}
         setIsLoading={setIsLoading}
         showQuickActions
         t={createTranslator("zh")}
       />
     );
+    const home = render(box(false));
 
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "总结这份文档" } });
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "违约责任是什么？" } });
     fireEvent.click(screen.getByRole("button", { name: "提问" }));
-    expect(seenSignal.aborted).toBe(false);
+    // Opening the workbench replaces the box that asked.
+    home.unmount();
+    render(box(true));
+    fireEvent.click(screen.getByRole("button", { name: "停止" }));
 
-    rerender(
+    expect(signal.aborted).toBe(true);
+    await waitFor(() => expect(setIsLoading).toHaveBeenLastCalledWith(false));
+    expect(handleResp).toHaveBeenCalledExactlyOnceWith(
+      "违约责任是什么？",
+      expect.objectContaining({ agentAnswer: "已停止，没有写出回答。", agentMode: "stopped" })
+    );
+    expect(chatRequestRef.current).toBeNull();
+  });
+
+  test("the second click of a double click on Ask does not stop the question", () => {
+    vi.useFakeTimers();
+
+    try {
+      let signal;
+      mockStreamChatAnswer.mockImplementation((request) => {
+        signal = request.signal;
+        return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+      });
+      const chatRequestRef = { current: null };
+      const box = (isLoading) => (
+        <ChatComponent
+          chatRequestRef={chatRequestRef}
+          docIds={["doc-1"]}
+          handleResp={handleResp}
+          isLoading={isLoading}
+          setIsLoading={setIsLoading}
+          showQuickActions
+          t={createTranslator("en")}
+        />
+      );
+      const { rerender } = render(box(false));
+
+      fireEvent.change(screen.getByRole("textbox"), { target: { value: "What is the rent?" } });
+      fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+      rerender(box(true));
+      vi.advanceTimersByTime(120);
+      fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+      expect(signal.aborted).toBe(false);
+
+      vi.advanceTimersByTime(1_000);
+      fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+      expect(signal.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("an approval that is running has nothing to stop", () => {
+    render(
       <ChatComponent
-        chatRequestRef={chatRequestRef}
         docIds={["doc-1"]}
         handleResp={handleResp}
         isLoading
         setIsLoading={setIsLoading}
         showQuickActions
-        t={createTranslator("zh")}
+        t={createTranslator("en")}
       />
     );
-    fireEvent.click(screen.getByRole("button", { name: "停止" }));
-    expect(seenSignal.aborted).toBe(true);
-    expect(handleResp).toHaveBeenCalledWith(
-      "总结这份文档",
-      expect.objectContaining({ agentAnswer: "已停止生成。", agentMode: "canceled" })
-    );
+
+    expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ask" })).toBeDisabled();
   });
 });

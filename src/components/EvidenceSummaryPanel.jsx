@@ -1,3 +1,4 @@
+import { translateServerText } from "../serverText";
 import {
   isPlainObject,
 } from "./AgentTraceDetail";
@@ -42,7 +43,7 @@ const EvidenceSummaryPanel = ({ summary, sourceCount, t, variant = "card" }) => 
         </div>
       ) : null}
 
-      {details.reasons[0] ? <p>{details.reasons[0]}</p> : null}
+      {details.reasons[0] ? <p>{translateServerText(details.reasons[0], t)}</p> : null}
     </div>
   );
 };

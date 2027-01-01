@@ -1,3 +1,4 @@
+import { translateServerText } from "../serverText";
 import { formatStatusLabel, toTitleWords, translateCode } from "./workbenchFormatters";
 
 // The answer's agent mode by its mode.* label, or as the server names it.
@@ -75,7 +76,7 @@ export const getSkillVersion = (skill = {}) =>
   skill.skillVersion ?? skill.version ?? null;
 
 export const getSkillLabel = (skill = {}, t) =>
-  skill.label ?? getSkillId(skill) ?? t("trace.unknownSkill");
+  translateCode("step", skill.label, t) ?? skill.label ?? getSkillId(skill) ?? t("trace.unknownSkill");
 
 export const formatSkillRef = (skill = {}, t) => {
   const label = getSkillLabel(skill, t);
@@ -117,7 +118,9 @@ export const formatGapType = (gap = {}, t) => {
 };
 
 export const getGapTitle = (gap = {}, index, t) =>
-  gap.claim ?? gap.message ?? gap.reason ?? `${formatGapType(gap, t)} ${index + 1}`;
+  gap.claim ??
+  translateServerText(gap.message ?? gap.reason, t) ??
+  `${formatGapType(gap, t)} ${index + 1}`;
 
 export const formatMissingAnchors = (anchors, t) =>
   Array.isArray(anchors) && anchors.length > 0
@@ -137,10 +140,17 @@ export const getGapCopy = (gap = {}, t) => {
   return parts.join(" · ");
 };
 
-// The query list's line under each query: the query, its skill, its phase.
+export const formatQueryLabel = (query, index, t) =>
+  translateServerText(query.label, t) ??
+  query.queryId ??
+  query.id ??
+  t("trace.query", { number: index + 1 });
+
+// The query list's line under each query: the query (the user's own words in
+// the first one), its skill, its phase.
 export const formatQueryCopy = (query = {}, t) =>
   [
-    query.query,
+    query.label === "Original request" ? query.query : translateServerText(query.query, t),
     query.skillId
       ? `${query.skillId}${formatMaybeVersion(query.skillVersion)}`
       : null,
@@ -281,7 +291,7 @@ export const TraceRetrievalQueries = ({ queries, t }) => {
       label={t("trace.retrievalQueries")}
       items={queries}
       getTitle={(query, index) =>
-        query.label ?? query.queryId ?? query.id ?? t("trace.query", { number: index + 1 })
+        formatQueryLabel(query, index, t)
       }
       getCopy={(query) => formatQueryCopy(query, t)}
     />
@@ -328,7 +338,7 @@ const TraceReasonList = ({ reasons, t }) => {
       <div className="archive-agent-reason-list">
         {reasons.map((reason) => (
           <span key={reason} className="archive-agent-detail-chip">
-            {reason}
+            {translateServerText(reason, t)}
           </span>
         ))}
       </div>
@@ -376,7 +386,9 @@ const TraceClaimSupport = ({ claimSupport, t }) => {
       <TraceActionList
         label={t("trace.unsupportedClaims")}
         items={unsupportedClaims}
-        getTitle={(claim, index) => claim.text ?? t("trace.claim", { number: index + 1 })}
+        getTitle={(claim, index) =>
+          translateServerText(claim.text, t) ?? t("trace.claim", { number: index + 1 })
+        }
         getCopy={(claim) => formatMissingAnchors(claim.missingAnchors, t)}
       />
     </div>
@@ -433,9 +445,9 @@ const AgentTraceDetail = ({ step, t }) => {
           label={t("trace.actions")}
           items={detail.actions}
           getTitle={(action, index) =>
-            action.label ?? action.id ?? t("trace.action", { number: index + 1 })
+            translateServerText(action.label, t) ?? action.id ?? t("trace.action", { number: index + 1 })
           }
-          getCopy={(action) => action.summary}
+          getCopy={(action) => translateServerText(action.summary, t)}
         />
         <TraceBudgetSnapshot budget={detail.budget} t={t} />
       </div>
@@ -485,7 +497,7 @@ const AgentTraceDetail = ({ step, t }) => {
           getTitle={(question, index) =>
             question.id ?? t("trace.question", { number: index + 1 })
           }
-          getCopy={(question) => question.question}
+          getCopy={(question) => translateServerText(question.question, t)}
         />
       </div>
     );
@@ -498,7 +510,10 @@ const AgentTraceDetail = ({ step, t }) => {
           rows={[
             { label: t("common.citations"), value: formatDetailValue(detail.citations, t) },
             { label: t("trace.abstained"), value: formatDetailValue(detail.abstained, t) },
-            { label: t("common.error"), value: formatDetailValue(detail.error, t) },
+            {
+              label: t("common.error"),
+              value: formatDetailValue(translateServerText(detail.error, t), t),
+            },
           ]}
         />
       </div>
@@ -621,7 +636,7 @@ const AgentTraceDetail = ({ step, t }) => {
         <TraceGapList gaps={detail.gaps} t={t} />
         <TracePromptText
           label={t("trace.clarificationQuestion")}
-          value={detail.clarificationQuestion}
+          value={translateServerText(detail.clarificationQuestion, t)}
         />
       </div>
     );
@@ -648,7 +663,10 @@ const AgentTraceDetail = ({ step, t }) => {
         <TraceDetailRows
           rows={[
             { label: t("trace.tool"), value: formatDetailValue(detail.tool, t) },
-            { label: t("trace.reason"), value: formatDetailValue(detail.reason, t) },
+            {
+              label: t("trace.reason"),
+              value: formatDetailValue(translateServerText(detail.reason, t), t),
+            },
           ]}
         />
       </div>

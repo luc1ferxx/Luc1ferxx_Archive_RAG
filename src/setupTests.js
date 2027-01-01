@@ -1,6 +1,4 @@
 import '@testing-library/jest-dom/vitest';
-import { afterEach } from 'vitest';
 
-afterEach(() => {
-  window.sessionStorage?.clear();
-});
+// Each test is a new tab: the page keeps its chat in sessionStorage.
+afterEach(() => sessionStorage.clear());

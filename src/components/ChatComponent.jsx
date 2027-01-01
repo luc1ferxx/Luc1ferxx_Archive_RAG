@@ -13,6 +13,7 @@ import SpeechRecognition, {
   useSpeechRecognition,
 } from "react-speech-recognition";
 import { streamChatAnswer } from "../archiveApi";
+import { translateServerText } from "../serverText";
 import { formatStepLabel } from "./workbenchFormatters";
 
 const { Search } = Input;
@@ -22,6 +23,11 @@ const defaultT = (key, values = {}) =>
     (result, [valueKey, value]) => result.split(`{${valueKey}}`).join(String(value)),
     key
   );
+
+// Why a request was aborted: its own code then writes the turn that says so,
+// also when the box that sent it is gone (Home, once the workbench opened).
+const STOPPED = "stopped";
+const DOUBLE_CLICK_MS = 500;
 
 // Enter that only confirms input-method text. Safari ends the composition
 // before this keydown and marks it by keyCode 229 alone.
@@ -59,35 +65,7 @@ const ChatComponent = (props) => {
   const [liveProgress, setLiveProgress] = useState(null);
   const localRequestRef = useRef(null);
   const abortControllerRef = chatRequestRef ?? localRequestRef;
-  const activeQuestionRef = useRef("");
-  const onStop = useCallback(() => {
-    const controller = abortControllerRef.current;
-
-    if (!controller) {
-      return;
-    }
-
-    abortControllerRef.current = null;
-    controller.abort();
-    setIsLoading(false);
-    setLiveProgress(null);
-
-    const stoppedQuestion = activeQuestionRef.current;
-    activeQuestionRef.current = "";
-
-    if (stoppedQuestion) {
-      handleResp(stoppedQuestion, {
-        agentAnswer: t("chat.stopped"),
-        agentMode: "canceled",
-        agentRunStatus: "canceled",
-        agentTrace: [],
-        mcpAnswer: "",
-        ragAnswer: t("chat.stoppedNote"),
-        ragGapPlan: null,
-        ragSources: [],
-      });
-    }
-  }, [abortControllerRef, handleResp, setIsLoading, t]);
+  const sentAtRef = useRef(0);
   const isUnmountingRef = useRef(false);
   const speechRef = useRef(null);
   const initPromiseRef = useRef(null);
@@ -201,12 +179,14 @@ const ChatComponent = (props) => {
       }
 
       setSearchValue("");
-      activeQuestionRef.current = trimmedQuestion;
 
       abortControllerRef.current?.abort();
       const controller = new AbortController();
       abortControllerRef.current = controller;
-      const isCurrent = () => abortControllerRef.current === controller && !controller.signal.aborted;
+      sentAtRef.current = Date.now();
+      const isStopped = () => controller.signal.reason === STOPPED;
+      const isCurrent = () =>
+        abortControllerRef.current === controller && (!controller.signal.aborted || isStopped());
 
       setIsLoading(true);
       setLiveProgress(null);
@@ -255,6 +235,20 @@ const ChatComponent = (props) => {
           return;
         }
 
+        if (isStopped()) {
+          handleResp(trimmedQuestion, {
+            agentAnswer: t("chat.stopped"),
+            agentMode: "stopped",
+            agentRunStatus: "canceled",
+            agentTrace: [],
+            mcpAnswer: "",
+            ragAnswer: t("chat.stopped"),
+            ragGapPlan: null,
+            ragSources: [],
+          });
+          return;
+        }
+
         if (error?.name === "AbortError" || error?.code === "ERR_CANCELED") {
           return;
         }
@@ -262,7 +256,7 @@ const ChatComponent = (props) => {
         console.error("Error fetching chat response:", error);
 
         const backendMessage =
-          error.response?.data?.error ?? t("chat.errorRequest");
+          translateServerText(error.response?.data?.error, t) ?? t("chat.errorRequest");
 
         handleResp(trimmedQuestion, {
           ragAnswer: t("chat.errorRagUnavailable", {
@@ -281,7 +275,6 @@ const ChatComponent = (props) => {
       } finally {
         if (isCurrent()) {
           abortControllerRef.current = null;
-          activeQuestionRef.current = "";
           setIsLoading(false);
           setLiveProgress(null);
         }
@@ -455,6 +448,14 @@ const ChatComponent = (props) => {
     chatScopeOptions.find((option) => option.id === chatScopeMode) ??
     chatScopeOptions[0];
   const sourcesMenuId = `${inputId ?? "archive-agent-search"}-sources-menu`;
+  // An approval or a retry loads too, but has no request here to stop.
+  const canStop = isLoading && Boolean(abortControllerRef.current);
+  // On Home, Stop takes the place of Ask: the second click of a double click is not meant for it.
+  const onStop = () => {
+    if (Date.now() - sentAtRef.current > DOUBLE_CLICK_MS) {
+      abortControllerRef.current?.abort(STOPPED);
+    }
+  };
 
   return (
     <div className="archive-composer-border">
@@ -639,10 +640,10 @@ const ChatComponent = (props) => {
                 >
                   <AudioOutlined aria-hidden="true" />
                 </button>
-                {isLoading ? (
+                {canStop ? (
                   <button
                     type="button"
-                    className="archive-composer-submit is-stop"
+                    className="archive-composer-submit"
                     aria-label={t("chat.stop")}
                     onClick={onStop}
                   >
@@ -653,7 +654,7 @@ const ChatComponent = (props) => {
                     type="button"
                     className="archive-composer-submit"
                     aria-label={t("chat.ask")}
-                    disabled={!searchValue.trim()}
+                    disabled={isLoading || !searchValue.trim()}
                     onClick={() => void onSearch(searchValue)}
                   >
                     <SendOutlined aria-hidden="true" />
@@ -661,12 +662,12 @@ const ChatComponent = (props) => {
                 )}
               </div>
             ) : (
-              <div className="archive-composer-end-actions">
-                {isLoading ? (
+              <>
+                {canStop ? (
                   <button
                     type="button"
-                    className="archive-composer-quick-action is-stop"
-                    aria-label={t("chat.stop")}
+                    className="archive-composer-tools-trigger"
+                    style={{ marginLeft: "auto" }}
                     onClick={onStop}
                   >
                     <StopOutlined aria-hidden="true" />
@@ -683,7 +684,7 @@ const ChatComponent = (props) => {
                   <AppstoreOutlined />
                   {t("chat.tools")}
                 </button>
-              </div>
+              </>
             )}
           </div>
 

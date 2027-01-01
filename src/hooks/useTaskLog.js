@@ -1,6 +1,7 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { message } from "antd";
 import { fetchTasks } from "../archiveApi";
+import { createTranslator } from "../archiveI18n";
 
 const getBackendMessage = (error, fallbackMessage) =>
   error.response?.data?.error ?? fallbackMessage;
@@ -31,7 +32,9 @@ export const ACTIVE_TASK_STATUSES = new Set(["queued", "running"]);
 export const hasActiveTasks = (tasks = []) =>
   tasks.some((task) => ACTIVE_TASK_STATUSES.has(task.status));
 
-export const useTaskLog = () => {
+export const useTaskLog = (t = createTranslator("en")) => {
+  const tRef = useRef(t);
+  tRef.current = t;
   const [tasks, setTasks] = useState([]);
   const [isTaskLogLoading, setIsTaskLogLoading] = useState(false);
 
@@ -52,7 +55,7 @@ export const useTaskLog = () => {
       return nextTasks;
     } catch (error) {
       if (!silent) {
-        message.warning(getBackendMessage(error, "Unable to load task log."));
+        message.warning(getBackendMessage(error, tRef.current("app.taskLogFailed")));
       }
 
       return [];

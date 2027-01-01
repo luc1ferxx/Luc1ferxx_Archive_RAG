@@ -16,8 +16,6 @@ import WorkspaceSwitcher from "./auth/WorkspaceSwitcher";
 import { useAuth } from "./auth/AuthProvider";
 import { getActiveWorkspaceId } from "./auth/workspaceSelection";
 import {
-  fetchAgentRun,
-  fetchPendingApprovalRuns,
   requestAnswerFeedback,
   requestTaskAction,
 } from "./archiveApi";
@@ -36,6 +34,7 @@ import {
   getInitialLocale,
   LOCALE_STORAGE_KEY,
 } from "./archiveI18n";
+import { translateServerText } from "./serverText";
 import "./App.css";
 
 const CONVERSATION_VIEWS = [
@@ -47,21 +46,24 @@ const CONVERSATION_VIEWS = [
 
 const EMPTY_ARRAY = [];
 
-const getBackendErrorMessage = (error, fallbackMessage) =>
-  error.response?.data?.error ?? fallbackMessage;
+const getBackendErrorMessage = (error, fallbackMessage, t) =>
+  translateServerText(error.response?.data?.error, t) ?? fallbackMessage;
 
 const App = () => {
   const [activeConversationView, setActiveConversationView] = useState("chat");
   const [activeWorkspaceNav, setActiveWorkspaceNav] = useState("workspace");
   const [locale, setLocale] = useState(getInitialLocale);
-  const [isWorkbenchOpen, setIsWorkbenchOpen] = useState(false);
   const [activeHomeSection, setActiveHomeSection] = useState("home");
   const [homeDraftQuestion, setHomeDraftQuestion] = useState("");
   const [pendingHomeTask, setPendingHomeTask] = useState(null);
   const [selectedHomeSkillId, setSelectedHomeSkillId] = useState("document_rag");
   const mainRef = useRef(null);
-  const { can: canUseCapability, me: authMe, status: authStatus } = useAuth();
-  const chatStorageKey = `${getActiveWorkspaceId() || authMe?.workspaceId || "default"}:${authMe?.userId || "anon"}`;
+  const { can: canUseCapability, me, status: authStatus } = useAuth();
+  // Fixed for this App: another workspace or sign-in mounts a new one. A
+  // sign-in whose user is not known stores nothing.
+  const [chatOwner] = useState(() =>
+    authStatus === "disabled" || me?.userId ? `${getActiveWorkspaceId()}:${me?.userId ?? ""}` : null
+  );
   const canUpload = canUseCapability("upload");
   const canDelete = canUseCapability("delete");
   const canAdmin = canUseCapability("admin");
@@ -84,14 +86,15 @@ const App = () => {
     conversation,
     currentTurn,
     isLoading,
-    mergePendingApprovalTurns,
     resetConversation,
     rotateSession,
     sessionId,
     setActiveTurnIndex,
     setIsLoading,
     updateTurnByRunId,
-  } = useChatSession({ storageKey: chatStorageKey });
+    // Signed out, an answer that still arrives is not stored: the browser is about to leave.
+  } = useChatSession(authStatus === "signed_out" ? null : chatOwner);
+  const [isWorkbenchOpen, setIsWorkbenchOpen] = useState(conversation.length > 0);
   const {
     activeDocuments,
     clearDocuments: clearWorkspaceDocuments,
@@ -105,13 +108,13 @@ const App = () => {
     isTaskLogLoading,
     loadTasks,
     tasks: taskLog,
-  } = useTaskLog();
+  } = useTaskLog(t);
   const {
     clearRecoveryRuns,
     isRecoveryLoading,
     loadRecoveryRuns,
     runs: recoveryRuns,
-  } = useAgentRunRecovery();
+  } = useAgentRunRecovery(t);
   const refreshTaskLog = useCallback(
     () =>
       loadTasks({
@@ -131,7 +134,7 @@ const App = () => {
         await refreshTaskLog();
       } catch (error) {
         message.warning(
-          getBackendErrorMessage(error, t("app.taskUpdateFailed"))
+          getBackendErrorMessage(error, t("app.taskUpdateFailed"), t)
         );
       }
     },
@@ -201,6 +204,7 @@ const App = () => {
   } = useAgentRunActions({
     conversation,
     refreshAgentRunRecovery,
+    refreshDocuments,
     refreshTaskLog,
     setIsLoading,
     setSelectedSource,
@@ -298,65 +302,6 @@ const App = () => {
     () => activeDocuments.map((document) => document.docId).join("\n"),
     [activeDocuments]
   );
-
-  useEffect(() => {
-    if (conversation.length > 0) {
-      setIsWorkbenchOpen(true);
-    }
-    // Restores the workbench view when a refreshed tab reloads a saved chat.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    const controller = new AbortController();
-
-    const restorePendingApprovals = async () => {
-      try {
-        const response = await fetchPendingApprovalRuns(controller.signal);
-        const summaries = Array.isArray(response)
-          ? response
-          : Array.isArray(response?.runs)
-            ? response.runs
-            : [];
-
-        if (summaries.length === 0 || controller.signal.aborted) {
-          return;
-        }
-
-        const detailedRuns = (
-          await Promise.all(
-            summaries.slice(0, 10).map(async (entry) => {
-              if (!entry?.runId) {
-                return null;
-              }
-
-              if (Array.isArray(entry.approvalGates) && entry.approvalGates.length > 0) {
-                return entry;
-              }
-
-              try {
-                return await fetchAgentRun(entry.runId, controller.signal);
-              } catch {
-                return null;
-              }
-            })
-          )
-        ).filter(Boolean);
-
-        if (!controller.signal.aborted && detailedRuns.length > 0) {
-          mergePendingApprovalTurns(detailedRuns);
-        }
-      } catch {
-        // Ignore missing/unauthorized run listings during bootstrap.
-      }
-    };
-
-    void restorePendingApprovals();
-
-    return () => {
-      controller.abort();
-    };
-  }, [chatStorageKey, mergePendingApprovalTurns]);
 
   useEffect(() => {
     if (!activeDocumentIdsKey) {
@@ -766,12 +711,12 @@ const App = () => {
                 className={`archive-view-item is-${step.status ?? "completed"}`}
                 onClick={() => {
                   setActiveConversationView("chat");
-                  message.info(`${formatStepLabel(step, t)}: ${step.summary}`);
+                  message.info(`${formatStepLabel(step, t)}: ${translateServerText(step.summary, t)}`);
                 }}
               >
                 <span>{String(index + 1).padStart(2, "0")}</span>
                 <strong>{formatStepLabel(step, t)}</strong>
-                <p>{step.summary}</p>
+                <p>{translateServerText(step.summary, t)}</p>
               </button>
             ))}
           </div>

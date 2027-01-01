@@ -6,12 +6,14 @@ import {
   getLocationUnit,
   hasInlineDocumentPreview,
 } from "../documentLocation";
+import { translateServerText } from "../serverText";
 import {
   formatBudgetCounter,
   formatDetailValue,
   formatGapType,
   formatMissingAnchors,
   formatQueryCopy,
+  formatQueryLabel,
   formatSkillMetricCopy,
   formatSkillRef,
   formatTracePhase,
@@ -111,8 +113,7 @@ const buildSkillItems = (skills = [], t) =>
 const buildQueryItems = (queries = [], t) =>
   queries.map((query, index) => ({
     id: query.queryId ?? query.id ?? `query-${index}`,
-    title:
-      query.label ?? query.queryId ?? query.id ?? t("trace.query", { number: index + 1 }),
+    title: formatQueryLabel(query, index, t),
     copy: formatQueryCopy(query, t),
     meta: formatTracePhase(query.phase, t),
   }));
@@ -128,7 +129,7 @@ const buildGapItems = (gaps = [], t) =>
 const buildUnsupportedClaimItems = (claims = [], t) =>
   claims.map((claim, index) => ({
     id: claim.id ?? `unsupported-${index}`,
-    title: claim.text ?? t("trace.claim", { number: index + 1 }),
+    title: translateServerText(claim.text, t) ?? t("trace.claim", { number: index + 1 }),
     copy: formatMissingAnchors(claim.missingAnchors, t),
     meta: t("trace.tagUnsupported"),
   }));
@@ -144,7 +145,7 @@ const buildRemovedClaimItems = (claims = [], t) =>
 const buildEvidenceQualityItems = (details, t) => [
   ...details.reasons.map((reason, index) => ({
     id: `reason-${index}`,
-    title: reason,
+    title: translateServerText(reason, t),
     meta: t("trace.tagReason"),
   })),
   ...details.requirements.map((requirement, index) => ({

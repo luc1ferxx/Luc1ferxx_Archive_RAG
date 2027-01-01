@@ -61,6 +61,7 @@ describe("streamChat", () => {
     // credential's user (none with auth off); a random one of its own hid
     // every unowned upload from chat.
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      cancelOnDisconnect: true,
       docIds: "doc-1",
       question: "Q?",
       sessionId: "s",

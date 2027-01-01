@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Spin } from "antd";
 import { createTranslator } from "../archiveI18n";
 import { formatDocumentLocation, getLocationUnit } from "../documentLocation";
+import { translateServerText } from "../serverText";
 import AgentTraceDetail, { formatAgentMode } from "./AgentTraceDetail";
 import AgentTraceOverview from "./AgentTraceOverview";
 import { ChatReplay } from "./AgentExecutionReplay";
@@ -270,7 +271,9 @@ const AgentRunControlPanel = ({
             <div key={step.id} className="archive-run-retry-item">
               <div>
                 <strong>{formatStepLabel(step, t)}</strong>
-                <span>{step.error?.message ?? step.summary ?? t("run.stepFailed")}</span>
+                <span>
+                  {translateServerText(step.error?.message ?? step.summary, t) ?? t("run.stepFailed")}
+                </span>
               </div>
               {onStepRetry && runId && retryableSteps.has(step) ? (
                 <button
@@ -370,7 +373,9 @@ const AgentRunTimeline = ({ steps, t }) => {
                   ) : null}
                 </div>
                 {step.summary ? (
-                  <div className="archive-run-timeline-copy">{step.summary}</div>
+                  <div className="archive-run-timeline-copy">
+                    {translateServerText(step.summary, t)}
+                  </div>
                 ) : null}
               </div>
             </div>
@@ -461,14 +466,15 @@ const RenderQA = (props) => {
         const agentTrace = each.answer?.agentTrace ?? [];
         const agentRunSteps = getAgentRunSteps(each.answer);
         const approvalGates = getApprovalGates(each.answer);
-        const canDecide =
-          !each.answer?.agentRunStatus ||
-          each.answer.agentRunStatus === "waiting_for_user";
-        const hasPendingApproval = canDecide && approvalGates.some(isPendingGate);
+        // Stopped by the user: no evidence, document or web answer to show.
+        const isStopped = each.answer.agentMode === "stopped";
+        // An approval is asked for as a clarification, but asks no question.
         const modeLabel =
-          hasPendingApproval && each.answer.agentMode === "clarification"
-            ? t("mode.awaitingApproval")
-            : formatAgentMode(each.answer.agentMode, t);
+          each.answer.agentMode !== "clarification" || approvalGates.length === 0
+            ? formatAgentMode(each.answer.agentMode, t)
+            : each.answer.agentRunStatus === "waiting_for_user"
+              ? t("mode.awaitingApproval")
+              : t("mode.workspace_action");
         const evidenceSummary = each.answer?.ragEvidenceSummary;
         const researchBrief = each.answer?.researchBrief;
         const ragSourceCount = Array.isArray(each.answer?.ragSources)
@@ -518,7 +524,7 @@ const RenderQA = (props) => {
                   <AgentRunRail steps={agentRunSteps} t={t} />
 
                   <div className="archive-answer-text archive-agent-answer">
-                    {each.answer.agentAnswer}
+                    {translateServerText(each.answer.agentAnswer, t)}
                   </div>
 
                   <ChatReplay
@@ -545,13 +551,15 @@ const RenderQA = (props) => {
 
                   <AgentRunTimeline steps={agentRunSteps} t={t} />
 
-                  <AgentTraceOverview
-                    answer={each.answer}
-                    evidenceSummary={evidenceSummary}
-                    sourceCount={ragSourceCount}
-                    stepCount={agentTrace.length}
-                    t={t}
-                  />
+                  {isStopped ? null : (
+                    <AgentTraceOverview
+                      answer={each.answer}
+                      evidenceSummary={evidenceSummary}
+                      sourceCount={ragSourceCount}
+                      stepCount={agentTrace.length}
+                      t={t}
+                    />
+                  )}
 
                   {agentTrace.length > 0 ? (
                     <div className="archive-agent-trace">
@@ -568,7 +576,7 @@ const RenderQA = (props) => {
                               <span>{formatStatusLabel(stepStatus, t)}</span>
                             </div>
                             <div className="archive-agent-step-copy">
-                              {step.summary}
+                              {translateServerText(step.summary, t)}
                             </div>
                             <AgentTraceDetail step={step} t={t} />
                           </div>
@@ -600,7 +608,7 @@ const RenderQA = (props) => {
                             key={question.id}
                             className={`archive-research-question is-${question.status}`}
                           >
-                            <span>{question.question}</span>
+                            <span>{translateServerText(question.question, t)}</span>
                             <span>{formatStatusLabel(question.status, t)}</span>
                           </div>
                         ))}
@@ -610,183 +618,191 @@ const RenderQA = (props) => {
                 </SpotlightCard>
               ) : null}
 
-              <SpotlightCard
-                as="div"
-                className="archive-response-section"
-                spotlightColor="rgba(39, 110, 241, 0.08)"
-              >
-                <div className="archive-answer-label-wrap">
-                  <div className="archive-answer-label">{t("answer.document")}</div>
-                  {each.answer?.ragMemoryApplied ? (
-                    <span className="archive-answer-chip">{t("answer.memory")}</span>
-                  ) : null}
-                </div>
-
-                <div className="archive-answer-text">{each.answer.ragAnswer}</div>
-
-                {!each.answer?.agentAnswer ? (
-                  <EvidenceSummaryPanel
-                    summary={evidenceSummary}
-                    sourceCount={ragSourceCount}
-                    t={t}
-                  />
-                ) : null}
-
-                {gapPlan ? (
-                  <div className="archive-gap-panel">
-                    {gapPlan.missingAspects?.length > 0 ? (
-                      <div className="archive-gap-block">
-                        <div className="archive-source-section-label">
-                          {t("answer.missingEvidence")}
-                        </div>
-                        <div className="archive-gap-list">
-                          {gapPlan.missingAspects.map((aspect) => (
-                            <div key={aspect.label} className="archive-gap-item">
-                              <div className="archive-gap-item-title">{aspect.label}</div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    ) : null}
-
-                    {gapPlan.supplementalSearches?.length > 0 ? (
-                      <div className="archive-gap-block">
-                        <div className="archive-source-section-label">
-                          {t("answer.extraLookups")}
-                        </div>
-                        <div className="archive-gap-list">
-                          {gapPlan.supplementalSearches.map((lookup) => (
-                            <div
-                              key={`${lookup.label}-${lookup.query}`}
-                              className="archive-gap-item"
-                            >
-                              <div className="archive-gap-item-head">
-                                <div className="archive-gap-item-title">
-                                  {lookup.label}
-                                </div>
-                                <span className="archive-gap-badge">
-                                  {formatLookupCount(lookup.resultCount, t)}
-                                </span>
-                              </div>
-                              <div className="archive-gap-item-copy">
-                                {t("answer.search", { query: lookup.query })}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    ) : null}
-                  </div>
-                ) : null}
-
-                {each.answer.ragSources?.length > 0 && (
-                  <div className="archive-source-list">
-                    <div className="archive-source-section-label">
-                      {t("common.citations")}
+              {isStopped ? null : (
+                <>
+                  <SpotlightCard
+                    as="div"
+                    className="archive-response-section"
+                    spotlightColor="rgba(39, 110, 241, 0.08)"
+                  >
+                    <div className="archive-answer-label-wrap">
+                      <div className="archive-answer-label">{t("answer.document")}</div>
+                      {each.answer?.ragMemoryApplied ? (
+                        <span className="archive-answer-chip">{t("answer.memory")}</span>
+                      ) : null}
                     </div>
 
-                    {each.answer.ragSources.map((source, sourceIndex) => (
-                      <button
-                        key={`${source.docId}-${source.chunkIndex}-${source.rank}`}
-                        type="button"
-                        className={`archive-source-item ${
-                          selectedSource?.docId === source.docId &&
-                          selectedSource?.chunkIndex === source.chunkIndex
-                            ? "is-selected"
-                            : ""
-                        }`}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          onSelectTurn?.(index);
-                          onSelectSource?.(source);
-                        }}
-                      >
-                        <div className="archive-source-head">
-                          <span>
-                            {sourceIndex + 1}. {source.fileName}
-                          </span>
-                          {/* A slide title, sheet name or section heading keeps
-                              its own case (the badge is upper-cased). */}
-                          <span
-                            className={
-                              getLocationUnit(source)
-                                ? "archive-source-location"
-                                : undefined
+                    <div className="archive-answer-text">
+                      {translateServerText(each.answer.ragAnswer, t)}
+                    </div>
+
+                    {!each.answer?.agentAnswer ? (
+                      <EvidenceSummaryPanel
+                        summary={evidenceSummary}
+                        sourceCount={ragSourceCount}
+                        t={t}
+                      />
+                    ) : null}
+
+                    {gapPlan ? (
+                      <div className="archive-gap-panel">
+                        {gapPlan.missingAspects?.length > 0 ? (
+                          <div className="archive-gap-block">
+                            <div className="archive-source-section-label">
+                              {t("answer.missingEvidence")}
+                            </div>
+                            <div className="archive-gap-list">
+                              {gapPlan.missingAspects.map((aspect) => (
+                                <div key={aspect.label} className="archive-gap-item">
+                                  <div className="archive-gap-item-title">{aspect.label}</div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        ) : null}
+
+                        {gapPlan.supplementalSearches?.length > 0 ? (
+                          <div className="archive-gap-block">
+                            <div className="archive-source-section-label">
+                              {t("answer.extraLookups")}
+                            </div>
+                            <div className="archive-gap-list">
+                              {gapPlan.supplementalSearches.map((lookup) => (
+                                <div
+                                  key={`${lookup.label}-${lookup.query}`}
+                                  className="archive-gap-item"
+                                >
+                                  <div className="archive-gap-item-head">
+                                    <div className="archive-gap-item-title">
+                                      {lookup.label}
+                                    </div>
+                                    <span className="archive-gap-badge">
+                                      {formatLookupCount(lookup.resultCount, t)}
+                                    </span>
+                                  </div>
+                                  <div className="archive-gap-item-copy">
+                                    {t("answer.search", { query: lookup.query })}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {each.answer.ragSources?.length > 0 && (
+                      <div className="archive-source-list">
+                        <div className="archive-source-section-label">
+                          {t("common.citations")}
+                        </div>
+
+                        {each.answer.ragSources.map((source, sourceIndex) => (
+                          <button
+                            key={`${source.docId}-${source.chunkIndex}-${source.rank}`}
+                            type="button"
+                            className={`archive-source-item ${
+                              selectedSource?.docId === source.docId &&
+                              selectedSource?.chunkIndex === source.chunkIndex
+                                ? "is-selected"
+                                : ""
+                            }`}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              onSelectTurn?.(index);
+                              onSelectSource?.(source);
+                            }}
+                          >
+                            <div className="archive-source-head">
+                              <span>
+                                {sourceIndex + 1}. {source.fileName}
+                              </span>
+                              {/* A slide title, sheet name or section heading keeps
+                                  its own case (the badge is upper-cased). */}
+                              <span
+                                className={
+                                  getLocationUnit(source)
+                                    ? "archive-source-location"
+                                    : undefined
+                                }
+                              >
+                                {formatDocumentLocation(source, t)}
+                              </span>
+                            </div>
+                            <div className="archive-source-meta-row">
+                              {Number.isFinite(source.rank) ? (
+                                <span>{t("common.rankNumber", { rank: source.rank })}</span>
+                              ) : null}
+                              {Number.isFinite(source.chunkIndex) ? (
+                                <span>
+                                  {t("common.chunkNumber", { number: source.chunkIndex })}
+                                </span>
+                              ) : null}
+                              {Number.isFinite(source.score) ? (
+                                <span>
+                                  {t("answer.score", { score: source.score.toFixed(2) })}
+                                </span>
+                              ) : null}
+                            </div>
+                            <div className="archive-source-copy">{source.excerpt}</div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <div
+                      className="archive-feedback-panel"
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      <input
+                        className="archive-feedback-input"
+                        placeholder={t("answer.feedbackNote")}
+                        value={feedbackNotes[index] ?? ""}
+                        onChange={(event) =>
+                          updateFeedbackNote(index, event.target.value)
+                        }
+                      />
+                      <div className="archive-feedback-actions">
+                        {FEEDBACK_TYPES.map((feedbackType) => (
+                          <button
+                            key={feedbackType}
+                            type="button"
+                            className="archive-feedback-button"
+                            onClick={() =>
+                              submitFeedback({
+                                turnIndex: index,
+                                feedbackType,
+                                turn: each,
+                              })
                             }
                           >
-                            {formatDocumentLocation(source, t)}
-                          </span>
-                        </div>
-                        <div className="archive-source-meta-row">
-                          {Number.isFinite(source.rank) ? (
-                            <span>{t("common.rankNumber", { rank: source.rank })}</span>
-                          ) : null}
-                          {Number.isFinite(source.chunkIndex) ? (
-                            <span>
-                              {t("common.chunkNumber", { number: source.chunkIndex })}
-                            </span>
-                          ) : null}
-                          {Number.isFinite(source.score) ? (
-                            <span>
-                              {t("answer.score", { score: source.score.toFixed(2) })}
-                            </span>
-                          ) : null}
-                        </div>
-                        <div className="archive-source-copy">{source.excerpt}</div>
-                      </button>
-                    ))}
-                  </div>
-                )}
+                            {t(`answer.feedback.${feedbackType}`)}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </SpotlightCard>
 
-                <div
-                  className="archive-feedback-panel"
-                  onClick={(event) => event.stopPropagation()}
-                >
-                  <input
-                    className="archive-feedback-input"
-                    placeholder={t("answer.feedbackNote")}
-                    value={feedbackNotes[index] ?? ""}
-                    onChange={(event) =>
-                      updateFeedbackNote(index, event.target.value)
-                    }
-                  />
-                  <div className="archive-feedback-actions">
-                    {FEEDBACK_TYPES.map((feedbackType) => (
-                      <button
-                        key={feedbackType}
-                        type="button"
-                        className="archive-feedback-button"
-                        onClick={() =>
-                          submitFeedback({
-                            turnIndex: index,
-                            feedbackType,
-                            turn: each,
-                          })
-                        }
-                      >
-                        {t(`answer.feedback.${feedbackType}`)}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </SpotlightCard>
+                  <div className="archive-response-divider" />
 
-              <div className="archive-response-divider" />
+                  <SpotlightCard
+                    as="div"
+                    className="archive-response-section archive-response-section-secondary"
+                    spotlightColor="rgba(105, 120, 240, 0.08)"
+                  >
+                    <div className="archive-answer-label-wrap">
+                      <div className="archive-answer-label">{t("answer.web")}</div>
+                      {each.answer?.errors?.mcp ? (
+                        <span className="archive-answer-chip is-muted">{t("answer.fallback")}</span>
+                      ) : null}
+                    </div>
 
-              <SpotlightCard
-                as="div"
-                className="archive-response-section archive-response-section-secondary"
-                spotlightColor="rgba(105, 120, 240, 0.08)"
-              >
-                <div className="archive-answer-label-wrap">
-                  <div className="archive-answer-label">{t("answer.web")}</div>
-                  {each.answer?.errors?.mcp ? (
-                    <span className="archive-answer-chip is-muted">{t("answer.fallback")}</span>
-                  ) : null}
-                </div>
-
-                <div className="archive-answer-text">{each.answer.mcpAnswer}</div>
-              </SpotlightCard>
+                    <div className="archive-answer-text">
+                      {translateServerText(each.answer.mcpAnswer, t)}
+                    </div>
+                  </SpotlightCard>
+                </>
+              )}
             </section>
           </article>
         );

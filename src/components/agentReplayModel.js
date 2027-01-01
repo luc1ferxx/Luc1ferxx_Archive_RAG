@@ -1,3 +1,4 @@
+import { translateServerText } from "../serverText";
 import { formatStatusLabel, formatStepLabel, translateCode } from "./workbenchFormatters";
 
 export const list = (value) => (Array.isArray(value) ? value : []);
@@ -81,7 +82,7 @@ const buildNodes = (plan, graph, steps, t) => {
         status: execution?.status ?? (graph.executed === false ? "not_run" : "unknown"),
         dependsOn: node.dependsOn ?? execution?.dependsOn,
         summary: savedEmptyRead ? t("replay.savedEmptyRead")
-          : / completed with \d+ citations?\.?$/.test(summary) ? null : summary,
+          : / completed with \d+ citations?\.?$/.test(summary) ? null : translateServerText(summary, t),
         citationCount: execution?.citationCount,
       };
     });
@@ -91,7 +92,7 @@ const buildNodes = (plan, graph, steps, t) => {
   return steps.map((step, index) => ({
     id: step.id || String(index + 1),
     label: formatStepLabel(step, t),
-    summary: step.summary,
+    summary: translateServerText(step.summary, t),
     status: step.status,
     dependsOn: unique([step.parentStepId, step.retryOfStepId]),
   }));
